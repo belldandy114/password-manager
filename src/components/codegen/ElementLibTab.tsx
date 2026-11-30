@@ -26,6 +26,16 @@ import { HitTestPanel } from './HitTestPanel';
 import { elementUsage, canDeleteElement, scanElementRefs } from '../../utils/codegen/elementUsage';
 import type { ElementUsage, UiRecording } from '../../utils/codegen/elementUsage';
 import { PasteImportDialog } from './PasteImportDialog';
+import type { PasteImportPayload } from './PasteImportDialog';
+// 1.37.0（B9 / [E3]）：录制步骤入库的唯一纯函数收口（脱敏 / 回填 / 悬空引用 / 上限）
+import {
+  MAX_STEPS, checkStepRefs, sanitizeUrl, tooManyStepsText, trimRecordingsForWrite,
+  isSingleOverflowRecording, singleOverflowText,
+  type DroppedStep, type UiRecordingRecord, type UiStepRecord,
+} from '../../utils/codegen/recorderSteps';
+import { newId } from '../../utils/id';
+// 1.37.0（B9 / [E2]）：登录态体检 + profile 桶管理（Q2：列体积、只手动清理）
+import { AuthCheckPanel } from './AuthCheckPanel';
 // 1.36.0（B8）：试跑结果的行类型（主进程 t20 已定稿，渲染层只消费）
 import type { ElTrialInputItem, ElTrialItem } from '../../types';
 import { copyPlain } from '../../utils/clipboard';
@@ -245,6 +255,42 @@ export function trialStateOf(item: ElTrialItem): TrialState {
    页签②：元素库 → POM
    ================================================================ */
 
+/**
+ * 1.37.0（B9 / [E3]）：一次导入带回来的「待入库步骤」。
+ *
+ * 之所以还要在组件里留一份 state（而不是导入时一次写完就算）：
+ * `ws:set` 是两次非原子调用（[C-119a] 已知限制），录制写失败时元素已经进库了 ——
+ * 这时必须留一条**可重试**的路（用户点「保存页面」再写一次），否则步骤就静默丢了。
+ *
+ * t25 / R11：**被闸门拦下的原因必须记下来**，因为不同原因出路不同 ——
+ * - `over-limit`（>300 步）：**重试永远不会成功**（保存页面不会减少步数），只能「放弃」；
+ *   以前这种记录会永远躺在 `pending` 里、点保存每次都失败，是个死胡同；
+ * - `dangling` / `write-failed`：可以靠「保存页面」重试；
+ * - 三种状态都额外给「放弃这批步骤」出口（`discardPending`），不留永远存活的记录。
+ */
+interface PendingSteps {
+  pageId: string;
+  steps: UiStepRecord[];
+  skipped: number;
+  dropped: DroppedStep[];
+  /** 上一次为什么没写成（决定横幅文案与「重试」是否可用） */
+  blocked: 'over-limit' | 'dangling' | 'write-failed';
+  /** 给人看的原因（主进程或校验器原话） */
+  message: string;
+}
+
+/** 录制的名字：`录制 · 页面名 · 09-30 10:20`（≤80，`name` 的契约上限） */
+function recordingNameOf(page: PomPage, iso: string): string {
+  const head = `录制 · ${(page.name || '未命名页面').trim()}`;
+  const t = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = Number.isNaN(t.getTime())
+    ? ''
+    : ` · ${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`;
+  const full = `${head}${stamp}`;
+  return full.length > 80 ? `${full.slice(0, 79)}…` : full;
+}
+
 export function ElementLibTab({
   addToast,
   ask,
@@ -254,10 +300,11 @@ export function ElementLibTab({
 }) {
   const { items, save, loading } = useCollection<PomPage>('pomPages');
   /**
-   * 录制集合：**只读**，只用于「来源 / 上次校验」两列的派生（不参与 `pomPages` 的写入路径）。
-   * 没解锁 / 读失败时退回空数组：两列显示「手工添加 / 未校验」，不影响元素库本身。
+   * 录制集合：**读**它派生「来源 / 上次校验」两列；1.37.0 起**写**它也在这里
+   * （导入录制步骤 → 与元素同一次保存的第二步，写序 `pomPages → uiRecordings`；反序会造出悬空
+   * `elementId`，见 [C-119a]）。读失败时退回空数组：两列显示「手工添加 / 未校验」，不影响元素库本身。
    */
-  const { items: recordings } = useCollection<UiRecording>('uiRecordings');
+  const { items: recordings, save: saveRecordings } = useCollection<UiRecording>('uiRecordings');
   const [activeId, setActiveId] = useState('');
   const [draft, setDraft] = useState<PomPage | null>(null);
   const [err, setErr] = useState('');
@@ -273,6 +320,23 @@ export function ElementLibTab({
   const [pasteOpen, setPasteOpen] = useState(false);
   /** 1.36.0（B8）：试跑（`el:trial-run`）—— 结果与忙碌态 */
   const [trialBusy, setTrialBusy] = useState(false);
+  /**
+   * 1.37.0（[E3]）：本次导入带回来的步骤（写失败时留着重试）；`null` = 没有待写的步骤。
+   * 成功后立刻清空 —— 它只是「还没落库的那一份」，不是第二份真源。
+   */
+  const [pending, setPending] = useState<PendingSteps | null>(null);
+  /**
+   * 1.37.0（[E3]）「录完立刻校验」：刚导入的元素 id。
+   *
+   * 有这个 state 才能「导入确认后直接对刚入库的元素发起试跑」，不用用户再在 200 行的表里
+   * 手选一遍（那正是这次需求的起点：不想手敲）。它只影响**试跑选哪几条**，不改任何数据。
+   */
+  const [justImported, setJustImported] = useState<{ ids: string[]; elements: number; steps: number } | null>(null);
+  /** 1.37.0（[E2]）：登录态体检要用的工作目录（来自 localStorage，不进 vault） */
+  const [workDir, setWorkDir] = useState('');
+  useEffect(() => {
+    try { setWorkDir(localStorage.getItem(EL_WORK_DIR_KEY) || ''); } catch { setWorkDir(''); }
+  }, []);
   const [trial, setTrial] = useState<{
     at: string;
     /** 与「参与试跑的元素」一一对应的结果（顺序一致，空 = 需要登录 / 依赖缺失） */
@@ -333,6 +397,23 @@ export function ElementLibTab({
    */
   const metaOf = useMemo(() => buildMetaOf(recordings, draft ? draft.elements : []), [recordings, draft]);
 
+  /**
+   * t25 / A-05：**本页录制的列表**（只读）。
+   *
+   * 为什么加这一块：契约 §5.7（M12）要求「单条超 1536 KB 时在该条右侧展示逐字文案」，
+   * 而这个界面此前根本没有录制列表 —— 文案函数于是成了死代码，验收判据「按文本能查到节点」
+   * 永远是假绿。这里以 `pageId` 过滤到当前页（老录制没有 `pageId` 时退回「全部」，宁可多列也不漏提示）。
+   */
+  const pageRecordings = useMemo(() => {
+    const all = Array.isArray(recordings) ? recordings : [];
+    if (!draft) return [];
+    const own = all.filter((rec) => {
+      const pid = (rec as { pageId?: string }).pageId;
+      return pid ? pid === draft.id : true;
+    });
+    return own;
+  }, [recordings, draft]);
+
   const patchElement = (index: number, patch: Partial<PomElementRow>) => {
     setDraft((prev) => {
       if (!prev) return prev;
@@ -351,7 +432,7 @@ export function ElementLibTab({
    * 3. `loginRequired` 时**不写任何 hitCount**（页面根本没打开，写 0 就是把「没验」说成「没中」）；
    * 4. `trial === 'skip'` 时同样不写 hitCount —— 只在**真跑过**（ok / fail）时才回填。
    */
-  const runTrial = async () => {
+  const runTrial = async (onlyIds?: string[]) => {
     if (!draft) return;
     const active = draft.elements;
     if (!active.length) {
@@ -370,7 +451,15 @@ export function ElementLibTab({
       addToast('这个页面还没填「页面地址（baseUrl）」，试跑不知道打开哪个页面', 'error');
       return;
     }
-    const picked = active.slice(0, 20);
+    // 「录完立刻校验」：给了 id 集合就只跑这几条（刚导入的元素），没给就是整页
+    const scoped = onlyIds && onlyIds.length
+      ? active.filter((el) => onlyIds.indexOf(String(el.id || '')) >= 0)
+      : active;
+    if (!scoped.length) {
+      addToast('这些元素已经不在这个页面里了（试跑没发出去）', 'error');
+      return;
+    }
+    const picked = scoped.slice(0, 20);
     const items: ElTrialInputItem[] = picked.map((el) => ({
       kind: el.kind,
       locator: el.locator,
@@ -471,13 +560,72 @@ export function ElementLibTab({
   };
 
   /**
-   * 1.36.0（B6）：把粘贴导入的行写进当前页面。
+   * 1.37.0（[E3]）：把一次解析出来的录制步骤写进 `uiRecordings`。
+   *
+   * **只能在 `pomPages` 写成功之后调用**（写序固定，[C-119a]）——反序会造出悬空 `elementId`。
+   * 四道闸门，每一道都**阻断保存并说清原因**，不静默裁剪：
+   * 1. 单条 >300 步 → 拒绝（录制是用户刚做的动作，丢了必须让他知道，契约 §5.7）；
+   * 2. `checkStepRefs` → 有悬空引用就拒绝（指出是第几步、哪个元素）；
+   * 3. `trimRecordingsForWrite` → 超 20 条 /1536 KB 时从最旧丢，但**钉住刚保存的这条**；
+   * 4. 写失败 → 把这份步骤留在 `pending` 里，用户点「保存页面」可以重试（元素已经进库了）。
+   *
+   * t25 / R11：返回值从 `boolean` 改成**带原因的联合**——调用方要据此决定这条 pending 能不能重试。
+   * `over-limit` 是**永久性**的（保存页面不会让 300 步变少），只能放弃；把它当成普通失败留着，
+   * 用户点多少次保存都会失败，等于一条永远存活的僵尸记录。
+   */
+  const writeRecording = async (
+    page: PomPage,
+    payload: { steps: UiStepRecord[]; skipped: number },
+  ): Promise<{ ok: true } | { ok: false; blocked: PendingSteps['blocked']; message: string }> => {
+    if (!payload.steps.length) return { ok: true };
+
+    if (payload.steps.length > MAX_STEPS) {
+      const msg = tooManyStepsText(payload.steps.length);
+      setErr(msg);
+      addToast(msg, 'error');
+      return { ok: false, blocked: 'over-limit', message: msg };
+    }
+
+    const refs = checkStepRefs(payload.steps, page);
+    if (!refs.ok) {
+      setErr(refs.message);
+      addToast(refs.message, 'error');
+      return { ok: false, blocked: 'dangling', message: refs.message };
+    }
+
+    const now = new Date().toISOString();
+    const rec: UiRecordingRecord = {
+      id: newId('rec-'),
+      name: recordingNameOf(page, now),
+      pageId: page.id,
+      // [C-119] 第 5 款：入库前脱敏（丢 userinfo、query 白名单、#fragment 整段丢）
+      baseUrl: sanitizeUrl(page.baseUrl),
+      startedAt: now,
+      updatedAt: now,
+      steps: payload.steps,
+    };
+
+    const plan = trimRecordingsForWrite([...recordings, rec], rec.id);
+    const r = await saveRecordings(plan.items as unknown as UiRecording[]);
+    if (!r.success) {
+      const msg = r.error || '录制保存失败（元素已进库，点「保存页面」可重试）';
+      addToast(msg, 'error');
+      return { ok: false, blocked: 'write-failed', message: msg };
+    }
+    if (plan.dropped) addToast(plan.notice, 'info');
+    return { ok: true };
+  };
+
+  /**
+   * 1.36.0（B6）：把粘贴导入的行写进当前页面；1.37.0（[E3]）同一次里把步骤也写进去。
    *
    * **唯一写入路径**（渲染层契约 §6.2）：合并草稿 → `validatePage` → `cleanPageForWrite`
    * （字段白名单，透传 id / source）→ `trimPagesForWrite`（上限裁剪，钉住刚保存的这条）→ `save`
-   * （就是 `useCollection('pomPages')` 那一条 `ws:set`）。**不新开写库通道、不新增 IPC**。
+   * （就是 `useCollection('pomPages')` 那一条 `ws:set`），然后才写 `uiRecordings`。
+   * **不新开写库通道、不新增 IPC**。
    */
-  const importPasted = async (rows: PomElementRow[]) => {
+  const importPasted = async (payload: PasteImportPayload) => {
+    const rows = payload.rows;
     if (!draft || !rows.length) return; // 认不出/没勾 → 一条都不写
     const merged: PomPage = {
       ...draft,
@@ -496,7 +644,7 @@ export function ElementLibTab({
       const exists = items.some((p) => p.id === clean.id);
       const next = exists ? items.map((p) => (p.id === clean.id ? clean : p)) : [clean, ...items];
       const plan = trimPagesForWrite(next, clean.id);
-      const r = await save(plan.items);
+      const r = await save(plan.items); // ① pomPages
       noteTrim(plan);
       if (!r.success) {
         setErr(r.error || '导入失败');
@@ -505,10 +653,49 @@ export function ElementLibTab({
       }
       setDraft(clean);
       setActiveId(clean.id);
-      addToast(`已导入 ${rows.length} 条元素（还要点「保存页面」才会写进加密库）`, 'success');
+
+      // ② checkStepRefs ③ uiRecordings —— 顺序不许反（[C-119a]）
+      const w = await writeRecording(clean, { steps: payload.steps, skipped: payload.skipped });
+      setPending(w.ok ? null : {
+        pageId: clean.id,
+        steps: payload.steps,
+        skipped: payload.skipped,
+        dropped: payload.dropped,
+        blocked: w.blocked,
+        message: w.message,
+      });
+
+      const importedIds = rows.map((row) => String(row.id || '')).filter(Boolean);
+      setJustImported({
+        ids: importedIds,
+        elements: rows.length,
+        steps: w.ok ? payload.steps.length : 0,
+      });
+
+      addToast(
+        payload.steps.length && w.ok
+          ? `已导入 ${rows.length} 条元素 + ${payload.steps.length} 步录制`
+          : `已导入 ${rows.length} 条元素（还要点「保存页面」才会写进加密库）`,
+        'success',
+      );
+      if (payload.skipped) addToast(`另有 ${payload.skipped} 步未入库（本版只入库 navigate / click / fill）`, 'info');
+      if (payload.dropped.length) addToast(`${payload.dropped.length} 步因对应元素未导入而未保存`, 'info');
     } finally {
       setBusy(false);
     }
+  };
+
+  /**
+   * t25 / R11：放弃「待写入步骤」。
+   *
+   * 只清掉这份内存里的记录（元素与已保存的页面都不受影响）——**这是 pending 的第三个出口**：
+   * 可重试的走「重试」，永久拦截的（>300 步）走这里，两者都不会留下永远存活的僵尸记录。
+   */
+  const discardPending = () => {
+    if (!pending) return;
+    const n = pending.steps.length;
+    setPending(null);
+    addToast(`已放弃这 ${n} 步录制（元素与页面不受影响）`, 'info');
   };
 
   const savePage = async () => {
@@ -538,6 +725,24 @@ export function ElementLibTab({
       }
       setDraft(clean);
       setActiveId(clean.id);
+
+      // 1.37.0（[E3]）：上一次导入的步骤还没落库（写失败 / 被闸门拦下）→ 这里重试，写序仍是先页面后录制
+      if (pending && pending.pageId === clean.id) {
+        // t25 / R11：`over-limit` 是永久性拦截（保存页面不会让步数变少），重试只会再失败一次 —— 直接告诉用户去放弃
+        if (pending.blocked === 'over-limit') {
+          addToast(`${tooManyStepsText(pending.steps.length)}；这条待写入记录不会自己消失，请点「放弃这批步骤」`, 'error');
+          return;
+        }
+        const w = await writeRecording(clean, { steps: pending.steps, skipped: pending.skipped });
+        if (w.ok) {
+          setPending(null);
+          addToast(`补写了 ${pending.steps.length} 步录制`, 'success');
+        } else {
+          // 失败原因可能变了（比如元素刚被删 → 从 write-failed 变 dangling）：同步记下来
+          setPending((prev) => (prev ? { ...prev, blocked: w.blocked, message: w.message } : prev));
+        }
+        return;
+      }
       addToast(exists ? '页面已更新' : '页面已保存到加密库', 'success');
     } finally {
       setBusy(false);
@@ -847,6 +1052,102 @@ export function ElementLibTab({
                   pageSaved={items.some((p) => p.id === draft.id)}
                   addToast={addToast}
                 />
+
+                {/*
+                  1.37.0（B9 / [E3]）「录完立刻校验」：导入确认后直接对**刚入库的那几条**发起试跑。
+                  没有这一步，用户得在 200 行的表里再手选一遍才有意义 —— 而这次需求的起点就是
+                  「不想手敲、录完立刻校验」。按钮只影响「试跑选哪几条」，不改任何数据。
+                */}
+                {justImported && justImported.ids.length > 0 && (
+                  /* 窄屏（390）下「校验刚导入的 N 条」按钮会顶出视口右沿：允许整条横幅换行即可
+                     （只加内联 flex-wrap，不新增样式类 —— src/styles 不属本片 inScope） */
+                  <div className="dev-banner is-info mt-8" role="status" data-el="just-imported" style={{ flexWrap: 'wrap' }}>
+                    <Icons.check size={14} />
+                    <div className="text-sm">
+                      <div>
+                        刚导入 <b>{justImported.elements}</b> 条元素
+                        {justImported.steps ? <> + <b>{justImported.steps}</b> 步录制</> : null}。
+                      </div>
+                      <div className="text-muted">
+                        {pending
+                          ? (pending.blocked === 'over-limit'
+                            ? '录制没写进库：这批步骤超过单条上限，点「保存页面」也不会成功，见下面的处理入口。'
+                            : '录制还没写进库：点上面「保存页面」重试（元素已进库，不会重复加）。')
+                          : '可以直接对这几条发起试跑（只会试跑刚导入的元素，不用再手选）。'}
+                      </div>
+                    </div>
+                    <span className="dev-banner-act">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => void runTrial(justImported.ids)}
+                        disabled={trialBusy}
+                        data-el="verify-imported"
+                      >
+                        <Icons.search size={13} /> 校验刚导入的 {justImported.ids.length} 条
+                      </button>
+                    </span>
+                  </div>
+                )}
+
+                {/*
+                  t25 / R11：被闸门拦下的「待写入步骤」必须有**明确出口**。
+                  以前只在「刚导入」横幅里提一句「点保存页面重试」：对 >300 步那种**永久性**拦截，
+                  保存几次都不会成功，记录永远活着 = 死胡同。现在按原因给不同出路：
+                  - 可重试的（dangling / write-failed）→ 「重试（保存页面）」
+                  - 任何情况下都有「放弃这批步骤」（清掉记录，元素与页面不受影响）
+                */}
+                {pending && (
+                  <div className="dev-banner is-warn mt-8" role="alert" data-el="pending-steps" data-pending-blocked={pending.blocked} style={{ flexWrap: 'wrap' }}>
+                    <Icons.clock size={14} />
+                    <div className="text-sm">
+                      <div>
+                        <b>{pending.steps.length} 步录制还没写进库</b>
+                        <span className="text-muted">
+                          {pending.blocked === 'over-limit' ? '（超过单条上限，重试无效）' : '（可重试）'}
+                        </span>
+                      </div>
+                      <div className="text-muted">{pending.message}</div>
+                    </div>
+                    <span className="dev-banner-act">
+                      {pending.blocked !== 'over-limit' && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => void savePage()}
+                          disabled={busy}
+                          data-el="pending-retry"
+                        >
+                          <Icons.refresh size={13} /> 重试（保存页面）
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => discardPending()}
+                        data-el="pending-discard"
+                        title="只丢掉这批还没写进库的步骤；元素与已保存的页面都不受影响"
+                      >
+                        <Icons.close size={13} /> 放弃这批步骤
+                      </button>
+                    </span>
+                  </div>
+                )}
+
+                {/*
+                  1.37.0（B9 / [E2]）：登录态体检 + profile 桶管理。
+                  放在点验之后、试跑结果之前：这三个面板是同一条链（先知道「登录态在不在」，
+                  再决定「定位器对不对」）。它**不弹窗**（Q1：登录动作只指向试跑）。
+                */}
+                <div className="mt-16">
+                  <AuthCheckPanel
+                    workDir={workDir}
+                    url={draft.baseUrl}
+                    addToast={addToast}
+                    ask={ask}
+                    onGoTrial={() => void runTrial()}
+                  />
+                </div>
                 {/*
                   1.36.0（B8）：试跑结果。四种状态（命中 1 / 未命中 / 命中多个 / 未执行）各占一行，
                   「未执行」与「需要登录」**不显示成 0 命中**（裁定 Z9：假命中比不显示更糟）。
@@ -967,6 +1268,55 @@ export function ElementLibTab({
                   应用内通过 ≠ CI 通过。
                 </div>
 
+                {/*
+                  t25 / A-05（修 E3-31 假绿）：**本页录制的列表**。
+                  契约 §5.7（M12）要求「在录制列表该条右侧展示」逐字文案
+                  `这条录制已超过单条上限（1536 KB），保存时不会被裁剪`。
+                  以前 `singleOverflowText()` 只有定义、没有任何组件调用（死代码），
+                  所以「按文本能查到节点」这条判据必然假绿；这里按条渲染即真正接线。
+                  列表只读：不提供删除/改名（录制写入路径仍只有「保存页面」那一条）。
+                */}
+                {pageRecordings.length > 0 && (
+                  <div className="mt-16" data-el="page-recordings">
+                    <div className="text-sm">
+                      <b>本页录制</b>
+                      <span className="text-muted"> · {pageRecordings.length} 条（只读，写入走「保存页面」）</span>
+                    </div>
+                    <div className="mt-8">
+                      {pageRecordings.map((rec) => {
+                        const over = isSingleOverflowRecording(rec);
+                        return (
+                          <div
+                            key={String(rec.id)}
+                            className="tool-inline"
+                            style={{ alignItems: 'flex-start', gap: 8, padding: '4px 0', flexWrap: 'wrap' }}
+                            data-el="recording-row"
+                          >
+                            <span className="text-sm" style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+                              {String(rec.name || rec.id || '未命名录制')}
+                            </span>
+                            <span className="text-sm text-muted" data-el="recording-steps">
+                              {Array.isArray(rec.steps) ? rec.steps.length : 0} 步
+                              {(() => {
+                                // 读取端容错：`UiRecording`（elementUsage 的最小形状）没有声明 updatedAt，
+                                // 但库里那条确实有（落库时必带）。缺失就只显示步数，不编时间。
+                                const at = (rec as { updatedAt?: string }).updatedAt;
+                                return at ? ` · ${shortAt(String(at))}` : '';
+                              })()}
+                            </span>
+                            {/* 逐字文案就挂在这一条的右侧（M12 的位置要求） */}
+                            {over && (
+                              <span className="text-sm text-muted" data-el="recording-overflow">
+                                {singleOverflowText()}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {genErr && (
                   <div className="dev-banner is-error mt-8" role="alert">
                     <Icons.bug size={14} />
@@ -998,11 +1348,11 @@ export function ElementLibTab({
             </>
           )}
       </div>
-      {/* 粘贴导入弹窗：只在有草稿时可开；写入走 importPasted → 唯一那条 ws:set */}
+      {/* 粘贴导入弹窗：只在有草稿时可开；写入走 importPasted → 唯一那条 ws:set（再写 uiRecordings） */}
       <PasteImportDialog
         open={pasteOpen && !!draft}
         onClose={() => setPasteOpen(false)}
-        onImport={(rows) => { void importPasted(rows); }}
+        onImport={(payload) => { void importPasted(payload); }}
         existing={draft ? draft.elements : []}
         remaining={draft ? MAX_ELEMENTS - draft.elements.length : 0}
       />

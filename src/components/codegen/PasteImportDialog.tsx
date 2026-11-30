@@ -22,12 +22,28 @@ import { Icons } from '../ui';
 import { KINDS, blankElement } from './pomModel';
 import type { PomElementRow } from './pomModel';
 import {
-  detectElementPaste, parseBySource,
-  type ElementPasteCandidate, type PasteSource,
+  detectElementPaste, parseBySource, parseRecorderFull,
+  type ElementPasteCandidate, type PasteSource, type RecorderStepDraft, type RecorderParseResult,
 } from '../../utils/codegen/elementPaste';
+import { finalizeSteps, type DroppedStep, type UiStepRecord } from '../../utils/codegen/recorderSteps';
 
 /** 解析器下拉的取值（`auto` = 自动识别，其余 = 手动指定） */
 type SourceChoice = 'auto' | PasteSource;
+
+/**
+ * 「确认导入」一次交回去的东西（1.37.0 / [E3]）。
+ *
+ * `rows` 是元素行（id 在这一刻由 `blankElement()` 生成，契约 §5.5）；
+ * `steps` 是**已经按 idMap 回填过 `elementId`** 的落库步骤；`dropped` 是「对应元素没导入」被丢掉的步骤。
+ * 弹窗自己**不写库**——写库仍然只有父组件那一条 `ws:set` 路径。
+ */
+export interface PasteImportPayload {
+  rows: PomElementRow[];
+  steps: UiStepRecord[];
+  dropped: DroppedStep[];
+  /** 这一批解析里被 skip 的步骤（只读回显，界面已显示「N 步未入库」） */
+  skipped: number;
+}
 
 const SOURCE_LABEL: Record<PasteSource, string> = {
   'recorder-json': 'DevTools Recorder JSON',
@@ -41,6 +57,11 @@ const CONFIDENCE_CLS = { exact: 'is-ok', guess: 'is-warn', unknown: 'is-unknown'
 /** 预览表里的一行：候选 + 用户的勾选与改名 */
 interface Row {
   c: ElementPasteCandidate;
+  /**
+   * 1.37.0（[E3] / 契约 §5.5）：这条候选在 `RecorderParseResult.steps[].candidateKey` 里的键。
+   * 它就是候选在解析结果里的下标字符串；`doImport()` 用它建 `idMap`，把元素 id 回填到步骤上。
+   */
+  candidateKey: string;
   name: string;
   checked: boolean;
   /** 与当前页已有元素 `kind+locator` 相同 → 默认不勾，并标出来 */
@@ -56,7 +77,7 @@ export function PasteImportDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onImport: (rows: PomElementRow[]) => void;
+  onImport: (payload: PasteImportPayload) => void;
   /** 当前页已有的元素（只用于判重，不改任何数据） */
   existing: PomElementRow[];
   /** 还能加几条（MAX_ELEMENTS − 已有），用于超额提示 */
@@ -67,6 +88,15 @@ export function PasteImportDialog({
   /** 上一次识别/解析的结论（null = 还没点过「识别」） */
   const [result, setResult] = useState<{ source: PasteSource | null; reason: string } | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
+  /**
+   * 1.37.0（[E3]）：这次解析出来的**录制步骤草稿**与被跳过的步骤。
+   *
+   * 只有「按 DevTools Recorder JSON 解析」时才有内容（另外两种格式没有 steps 序列，
+   * 它们本来就只是元素来源）。`run()` 会整份替换它，避免上一份的步骤跟着新一次的导入走。
+   */
+  const [parsed, setParsed] = useState<RecorderParseResult>({ candidates: [], steps: [], skippedSteps: [] });
+  /** t30 / R10：导入过程（finalizeSteps 抛错）的可见错误；空串 = 无错 */
+  const [err, setErr] = useState('');
 
   // 每次打开都从空白开始：留着上次的粘贴内容，用户会以为「已经识别过了」
   useEffect(() => {
@@ -75,6 +105,7 @@ export function PasteImportDialog({
     setChoice('auto');
     setResult(null);
     setRows([]);
+    setParsed({ candidates: [], steps: [], skippedSteps: [] });
   }, [open]);
 
   const dupKey = (kind: string, locator: string) => `${kind}|${String(locator ?? '').trim()}`;
@@ -83,10 +114,12 @@ export function PasteImportDialog({
     [existing],
   );
 
-  const buildRows = (candidates: ElementPasteCandidate[]): Row[] => candidates.map((c) => {
+  const buildRows = (candidates: ElementPasteCandidate[]): Row[] => candidates.map((c, i) => {
     const duplicate = existingKeys.has(dupKey(c.kind, c.locator));
     return {
       c,
+      // 与 `parseRecorderFull().steps[].candidateKey` 同源：都是「候选在解析结果里的下标」
+      candidateKey: String(i),
       name: c.name,
       // 默认：确定的、推定的都勾；认不出的与重复的不勾（用户可手动勾）
       checked: c.confidence !== 'unknown' && !duplicate,
@@ -97,14 +130,39 @@ export function PasteImportDialog({
   /**
    * 解析。`next` 与当前 `choice` 不同时表示用户刚改了下拉 —— 那是**只重解析、不重新识别**
    * （契约 §6.2：改选解析器不能偷偷把格式判成别的）。
+   *
+   * 1.37.0（[E3]）：Recorder JSON 这条分支改用 `parseRecorderFull()`（`parseRecorder` 现在是它的
+   * 转调，两者候选逐条深相等），这样同一次解析里还能拿到 **steps 序列**与被 skip 的步骤。
+   * 另外两种格式没有步骤序列，`parsed` 保持空。
    */
   const run = (next: SourceChoice = choice) => {
+    const empty: RecorderParseResult = { candidates: [], steps: [], skippedSteps: [] };
     if (next === 'auto') {
       const r = detectElementPaste(text);
       setResult({ source: r.source, reason: r.reason });
+      if (r.source === 'recorder-json') {
+        const full = parseRecorderFull(text);
+        setParsed(full);
+        setRows(buildRows(full.candidates));
+        return;
+      }
+      setParsed(empty);
       setRows(buildRows(r.candidates));
       return;
     }
+    if (next === 'recorder-json') {
+      const full = parseRecorderFull(text);
+      setParsed(full);
+      setResult({
+        source: next,
+        reason: full.candidates.length
+          ? `按你选的「${SOURCE_LABEL[next]}」解析（只是重新解析，没有重新识别格式）`
+          : `按你选的「${SOURCE_LABEL[next]}」解析后没有得到元素 —— 换一种格式试试`,
+      });
+      setRows(buildRows(full.candidates));
+      return;
+    }
+    setParsed(empty);
     const candidates = parseBySource(next, text);
     setResult({
       source: next,
@@ -117,19 +175,54 @@ export function PasteImportDialog({
 
   const checked = rows.filter((r) => r.checked);
   const overQuota = checked.length > remaining;
+  const skippedCount = parsed.skippedSteps.length;
 
+  /**
+   * 「确认导入」：**id 就在这一刻生成**（`blankElement()`，契约 §5.5 / `[C-110]`），
+   * 同一次里建 `idMap: candidateKey → elementId`，再 `finalizeSteps()` 把步骤的引用补上。
+   *
+   * 三种步骤的去向在这里分完，且都不静默：
+   * - 被勾选的候选 → 元素行 + 步骤（`elementId` 指向刚生成的那一行）；
+   * - 没被勾选的候选 → 该步骤进 `dropped`（界面显示「N 步因对应元素未导入而未保存」）；
+   * - 解析阶段就 skip 的（keydown / select / assert / 白名单外）→ 界面已显示「N 步未入库」。
+   */
   const doImport = () => {
     if (!checked.length || overQuota) return;
-    const payload = checked.map((r) => ({
+    const idMap = new Map<string, string>();
+    const payload = checked.map((r) => {
       // id 走 `blankElement()` 同一条路径（[C-110] 写端必填，新建那一刻就定下来）
-      ...blankElement(),
-      name: r.name.trim() || r.c.name,
-      locator: r.c.locator,
-      kind: r.c.kind,
-      ...(r.c.role ? { role: r.c.role } : {}),
-      source: 'paste' as const,
-    }));
-    onImport(payload);
+      const row: PomElementRow = {
+        ...blankElement(),
+        name: r.name.trim() || r.c.name,
+        locator: r.c.locator,
+        kind: r.c.kind,
+        ...(r.c.role ? { role: r.c.role } : {}),
+        source: 'paste' as const,
+      };
+      if (row.id) idMap.set(r.candidateKey, row.id);
+      return row;
+    });
+    /*
+     * t30 / R10：`finalizeSteps` 是**会抛**的纯函数（契约 §5.2 不变量 4：`valueMeta.length`
+     * 非「非负整数」时抛「步骤值长度不合法」）。以前这里裸调，抛出来直接冲进 React 事件循环
+     * ——用户看到的是「点了没反应」+ 控制台一条红字，弹窗还杵在那儿。现在接住它：
+     * 弹窗内给可见错误、**不关弹窗、不写库**（元素 id 白生成也无所谓，没落盘）。
+     */
+    let finalized: ReturnType<typeof finalizeSteps>;
+    try {
+      finalized = finalizeSteps(parsed.steps, idMap);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setErr(`导入失败：${msg}（没有写库，可以修好后再试一次）`);
+      return;
+    }
+    setErr('');
+    onImport({
+      rows: payload,
+      steps: finalized.steps,
+      dropped: finalized.dropped,
+      skipped: skippedCount,
+    });
     onClose();
   };
 
@@ -154,7 +247,7 @@ export function PasteImportDialog({
 
   return (
     <Modal open={open} onClose={onClose} title="粘贴导入元素" className="paste-import" footer={footer}>
-      <div className="text-sm text-muted mb-8">
+      <div className="text-sm text-muted mb-8" style={{ paddingRight: 32 }}>
         支持三种来源：DevTools Recorder 导出的 JSON、Playwright codegen 脚本、Elements 面板复制的 HTML。
         粘进来点「识别」，确认后再导入；导入会把勾选的行并入当前页面并落库（走的就是「保存页面」那一条路径：cleanPageForWrite → trimPagesForWrite → 唯一一次 ws:set）。
       </div>
@@ -199,6 +292,14 @@ export function PasteImportDialog({
           <div className="text-sm">{result.reason}</div>
         </div>
       )}
+
+      {/* t30 / R10：导入过程抛错（finalizeSteps 的非法值长度）时给可见错误，弹窗不关、不写库 */}
+      {err && (
+        <div className="dev-banner is-error mt-8" role="alert" data-paste="error">
+          <Icons.bug size={14} />
+          <div className="text-sm">{err}</div>
+        </div>
+      )}
       {result && result.source !== null && (
         <div className="dev-banner is-warn mt-8" role="status">
           <Icons.copy size={14} />
@@ -210,6 +311,33 @@ export function PasteImportDialog({
 
       {result && result.source !== null && rows.length === 0 && (
         <div className="text-sm text-muted mt-8">这段内容里没有解析出可导入的元素（写 0 条）。</div>
+      )}
+
+      {/*
+        1.37.0（[E3] / 契约 §5.4）：被跳过的步骤必须**如实报数**，不许静默消失。
+        按 Recorder JSON 解析时才有内容；其余两种格式本来就没有 steps 序列，不显示这块。
+      */}
+      {skippedCount > 0 && (
+        <div className="dev-banner is-warn mt-8" role="status" data-paste="skipped">
+          <Icons.list size={14} />
+          <div className="text-sm">
+            <div><b>{skippedCount} 步未入库</b>（本版只入库 navigate / click / fill，其余步骤不编造）</div>
+            <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              {parsed.skippedSteps.slice(0, 5).map((s) => (
+                <li key={`${s.index}-${s.type}`}>第 {s.index + 1} 步：{s.reason}</li>
+              ))}
+              {skippedCount > 5 ? <li>…等 {skippedCount} 步</li> : null}
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {parsed.steps.length > 0 && (
+        <div className="text-sm text-muted mt-8">
+          识别出 {parsed.steps.length} 条可入库步骤（打开页面 / 点击 / 填写）。
+          导入后它们会跟元素一起落库，可以直接对刚导入的元素发起试跑。
+          填写类步骤只保存「填了几个字符」与环境变量名，**不保存输入内容**。
+        </div>
       )}
 
       {rows.length > 0 && (

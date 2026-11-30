@@ -391,6 +391,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   elDeps: (input) => ipcRenderer.invoke('el:deps', input),
   elPickDir: () => ipcRenderer.invoke('el:pick-dir'),
   elProfileClear: (input) => ipcRenderer.invoke('el:profile-clear', input),
+  /* 1.37.0 · 登录态分桶与体检（契约 [E1] §3.6 / [E2] §4.2）。
+   * 两条都是「调用即返回」的请求型通道；`dir` 每次由渲染层传，主进程不保存目录状态。
+   * 桶的路径**永远由主进程算**（渲染层不许自己拼 `p-<hash>`，契约 §2.5）。 */
+  elProfileBucket: (input) => ipcRenderer.invoke('el:profile-bucket', input),
+  elAuthCheck: (input) => ipcRenderer.invoke('el:auth-check', input),
   /* 元素库 A₂ · CDP 点验（契约 [A2-1]）：**一条通道三个 op**（verify / status / stop，缺省 verify）。
    * 不拆成三条的理由：单会话单例的状态判断只能有一处，否则必然漂移。 */
   elHitTest: (input) => ipcRenderer.invoke('el:hit-test', input),

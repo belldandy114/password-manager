@@ -44,8 +44,10 @@ describe('signJwt (HS256)', () => {
 
   it('空 secret / 非对象 payload 报错', async () => {
     expect((await signJwt({ payload: { a: 1 }, secret: '' })).ok).toBe(false);
-    // @ts-expect-error 故意传错类型
-    expect((await signJwt({ payload: [1, 2], secret: 's' })).ok).toBe(false);
+    // 故意传错类型：数组不是 JwtPayload，但这里要验的是**运行时**拒绝，不是类型系统。
+    // 用「先落到变量再断言」的写法，代替原来那条类型抑制注释（抑制注释在声明补齐后会反过来报「未使用」）。
+    const wrongTyped = { payload: [1, 2], secret: 's' } as unknown as { payload: { a?: number }; secret: string };
+    expect((await signJwt(wrongTyped)).ok).toBe(false);
   });
 
   it('自定义 header 合并', async () => {

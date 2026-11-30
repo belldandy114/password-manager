@@ -71,3 +71,17 @@ scripts/.tmp-bg.png
 /jmeter.log
 *.jtl
 *-engine.log
+
+# ---- 元素库 · 登录态 profile（review-sec S-06，2026-11-30）----
+# 为什么必须忽略：`.pm-profile/` 里是 Chrome 的整份 cookie 库（含 `Default/Network/Cookies`、
+# `Local State` 里的加密密钥封装）。用户选的「Playwright 工作目录」常常就是一个 git 仓库
+# （本仓的 DATA_DIR 默认也落在工作目录下），一条 `git add -A` 就会把整份登录态提交上去 ——
+# 与 AGENTS.md「仓库卫生」记录的 2026-10-29 事故（真实禅道地址 + 账号 + 密码进了 7 个脚本）同类，
+# 且这次泄露的是**可被重放的会话凭证**，性质更重。
+# 覆盖范围：profile 根目录本体 + 桶索引（明文 origin/别名）+ 索引原子写盘的半成品。
+.pm-profile/
+.pm-profile*
+**/.pm-profile/
+**/__buckets.json
+**/__buckets.json.tmp
+

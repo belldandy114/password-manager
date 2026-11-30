@@ -5,6 +5,7 @@
 
 export type {
   PasteSource, PasteConfidence, PasteTarget, PasteReport, SkippedLine, ElementPasteCandidate,
+  RecorderStepDraft, SkippedStep, RecorderParseResult,
 } from './types';
 export {
   PASTE_UNKNOWN_REASON, PASTE_TARGET_LABEL, NAME_HINT_MAX, nameHint,
@@ -12,7 +13,7 @@ export {
 export {
   detectElementPaste, parseBySource, detectTarget, looksLikePlaywrightScript, type DetectResult,
 } from './detect';
-export { parseRecorder } from './parseRecorder';
+export { parseRecorder, parseRecorderFull, SKIP_NO_URL } from './parseRecorder';
 export { parsePlaywright, parsePlaywrightReport } from './parsePlaywright';
 export { parsePython } from './parsePython';
 export { parseJava } from './parseJava';

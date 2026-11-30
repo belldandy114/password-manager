@@ -1158,6 +1158,184 @@ export interface ElTrialResult {
   message?: string;
 }
 
+/* ------------------------------------------------------------------ *
+ * 元素库 1.37：登录态分桶（契约 [E1] §3）与登录态体检（契约 [E2] §4）
+ *
+ * 三条口径写死：
+ *   1. 桶目录**永远由主进程算**（`<工作目录>/.pm-profile/p-<16hex>`），渲染层只传
+ *      「工作目录 + origin + 账号别名」这类语义，不许自己拼路径（契约 §2.5）；
+ *   2. 登录态目录与桶索引**不进 vault / 备份 / 导出**（`.pm-profile/` 是 Chrome 自己加密的）；
+ *   3. 体检结论只有四种且互斥：`logged-in | logged-out | unknown | env-missing`，
+ *      `unknown` **不许**被界面渲染成「已登录」或「选择器未命中」（契约 §12.6 / §4.5 文案红线）。
+ * ------------------------------------------------------------------ */
+
+/** 索引里的一只桶（`el:profile-bucket op:'list'` 的一条） */
+export interface ElProfileBucketRef {
+  /** sha256(`origin|账号别名`) 的前 16 个小写 hex */
+  hash: string;
+  /** 索引明文里的 origin（索引损坏时由磁盘反推，此时为空串） */
+  origin: string;
+  accountAlias: string;
+  createdAt: string;
+  lastUsedAt: string;
+  /** 索引里有、磁盘上还有没有（用户手删目录 → false） */
+  exists: boolean;
+  /** 从 legacy 旧单 profile 迁移来的 */
+  migratedFrom?: string;
+  /** 磁盘上有、索引里没有（索引损坏或被人改过）——**绝不自动删** */
+  orphan?: boolean;
+  /**
+   * 桶体积（字节；裁决 Q8）。
+   *
+   * `null` 的语义写死 = **算不出来**（权限不足 / 遍历文件数超上限 / 单桶耗时超预算 /
+   * 目录已不存在），**不是 0**：界面必须显示「未知」，不许渲染成「0 B」
+   * （把「没算到」说成「空桶」会引导用户去删一个其实有几十 MB 的桶）。
+   */
+  sizeBytes: number | null;
+}
+
+/** 正在跑（试跑 / 体检）的桶（界面据此把按钮置灰） */
+export interface ElProfileBucketOpenSession {
+  hash: string;
+  /** ISO 时间串 */
+  since: string;
+  kind: 'trial' | 'auth';
+}
+
+/** `el:profile-bucket op:'list'` 的出参（只读，幂等，不改索引、不建目录） */
+export interface ElProfileBucketListResult {
+  /** 已脱敏：`<工作目录>/.pm-profile` */
+  root: string;
+  /** 旧单 profile 是否还在（`<root>/Default` 是目录） */
+  legacyPresent: boolean;
+  /** 索引损坏：已按磁盘目录反推，**未删任何文件** */
+  indexCorrupt: boolean;
+  buckets: ElProfileBucketRef[];
+  openSession: ElProfileBucketOpenSession[];
+  message?: string;
+}
+
+/** `el:profile-bucket op:'ensure'` 的出参 */
+export interface ElProfileBucketEnsureResult {
+  bucket: { hash: string; key?: string; origin: string; accountAlias: string };
+  /** 本次是否**新建**了桶目录（同 key 第二次必为 false） */
+  created: boolean;
+  migratedLegacy: boolean;
+  /** 旧登录态目录还在 → 界面必须提示「如需沿用，请勾选『迁移旧登录态』」 */
+  legacyAvailable: boolean;
+  message?: string;
+  indexCorrupt?: boolean;
+}
+
+/** `el:profile-bucket` 的入参（两种 op 都**不接受** `profileDir`/`path` 之类的目录入参） */
+export interface ElProfileBucketInput {
+  dir: string;
+  /** 缺省 `'list'` */
+  op?: 'list' | 'ensure';
+  origin?: string;
+  url?: string;
+  accountAlias?: string;
+  create?: boolean;
+  migrateLegacy?: boolean;
+}
+
+/** 体检结论（唯一结论字段；界面只渲染它） */
+export type ElAuthVerdict = 'logged-in' | 'logged-out' | 'unknown' | 'env-missing';
+
+/**
+ * 体检理由（契约 v2 §4.3-1 的 11 个值；每个 verdict 只允许表内取值）。
+ *
+ * 与 v1 相比的改名（都是裁决直接改的，**新写入不再产出旧名**）：
+ * - `criterion-miss` → `login-feature-absent`（M7：旧名读起来就是「选择器没命中」，踩 §12.6 红线）；
+ * - `both-miss` → `both-feature-absent`（同上，且与 `no-criterion` 一起从 `unknown` 移到 `logged-out`，Q6）；
+ * - `bucket-missing` 从 `env-missing` 移到 `logged-out`（Q2）；
+ * - `launch-failed` / `nav-failed` → `browser-launch-failed` / `navigation-failed`（M7 + Q7）。
+ */
+export type ElAuthReason =
+  | 'criterion-hit'
+  | 'login-form'
+  | 'login-url'
+  | 'login-feature-absent'
+  | 'logout-criterion-hit'
+  | 'both-feature-absent'
+  | 'no-criterion'
+  | 'bucket-missing'
+  | 'browser-launch-failed'
+  | 'navigation-failed'
+  | 'script-error'
+  | 'env-missing';
+
+/** 体检的特征定位器（与 `ElTrialInputItem` 同一套 kind；`pw` 链不接受） */
+export interface ElAuthCriterion {
+  kind: 'css' | 'xpath' | 'text' | 'role' | 'label' | 'placeholder' | 'alttext' | 'title' | 'testid' | 'pw';
+  locator: string;
+  roleName?: string;
+}
+
+/**
+ * 子进程回报的**原始事实**（契约 v2 §4.3-0，8 个字段；判据全部在主进程纯函数里）。
+ *
+ * `null` = 没量到 / 未配置，与 `0` = 量到了但没命中，是**两件事**（混用会把
+ * 「没测到」说成「没命中」，正是 §12.6 明令禁止的假结论方向）。
+ */
+export interface ElAuthFacts {
+  /**
+   * 页面最终 URL —— **已脱敏**（`origin + pathname`，去掉了 query 与 hash）。
+   *
+   * 原始 `facts.url` 来自子进程的 `String(location.href)`，SSO 回调常带 `?code=…` /
+   * `#access_token=…`；主进程在出参前统一走 `sanitizeAuthFacts` → `maskUrl`（契约 §4.3-0
+   * 「主进程再按 [C-119] 脱敏后才出参」，review-sec S-01/A-02）。
+   * 求值用的是**原始** facts（登录判据要看真实 URL），脱敏只发生在回包/日志这一层。
+   */
+  url: string;
+  hasPasswordInput: boolean | null;
+  criterionHit: number | null;
+  logoutCriterionHit: number | null;
+  readyState: 'loading' | 'interactive' | 'complete' | '' | string;
+  /** 导航失败归纳成的一句话 —— **已脱敏**（`?query` / `#fragment` 已抹掉） */
+  navError: string | null;
+  /** 脚本异常归纳成的一句话 —— **已脱敏**（同上） */
+  scriptError: string | null;
+  ms: number | null;
+}
+
+/** `el:auth-check` 的入参（`origin` / `url` 至少给一个；都给以 `url` 打开） */
+export interface ElAuthCheckInput {
+  dir: string;
+  origin?: string;
+  url?: string;
+  accountAlias?: string;
+  /** 已登录特征 */
+  criterion?: ElAuthCriterion;
+  /** 未登录特征（配上更保守：两者都不命中 → both-feature-absent） */
+  logoutCriterion?: ElAuthCriterion;
+  /** 只能压小（总墙默认 15s，下限 5s） */
+  timeoutMs?: number;
+  /** 缺省 true：桶不存在就先建空桶 */
+  createBucket?: boolean;
+  migrateLegacy?: boolean;
+}
+
+/** `el:auth-check` 的成功出参 */
+export interface ElAuthCheckResult {
+  verdict: ElAuthVerdict;
+  reason: ElAuthReason;
+  /** 逐字文案（`logged-out` 里不许出现「选择器未命中」/「弹出的窗口」） */
+  message: string;
+  bucket: { hash: string; origin: string; accountAlias: string; created: boolean };
+  /** 环境自检四盏（缺项时 `verdict='env-missing'`，且**没起过浏览器**） */
+  shell: { node: boolean; playwright: boolean; workDir: boolean; browser: boolean };
+  /** 脚本文本回报的原始事实（复核「为什么是这个结论」用） */
+  facts: ElAuthFacts;
+  /** 已脱敏：`origin + pathname`（不含 query / hash） */
+  url: string;
+  ms: number;
+  budget: { launch: number; goto: number; detect: number; total: number };
+  /** 到 `budget.total` 硬墙时为 true（已拿到的判定照回） */
+  truncated?: boolean;
+  truncatedReason?: 'timeout';
+}
+
 /** 点验事实的 7 个 reason（契约 [A2-3]：每个值只对应一种事实，界面文案逐字） */
 export type ElHitReason =
   | 'ok'
@@ -1912,15 +2090,44 @@ export interface ElectronAPI {
    * 主进程写临时 `.mjs` → `which('node')` 跑 Playwright 持久 profile → 解析 stdout → 删脚本；
    * 总超时 50s，超时杀进程树并回 `truncated:true` + `truncatedReason:'timeout'`（已完成的结果照回）。
    */
-  elTrialRun: (input: { dir: string; url: string; items: ElTrialInputItem[]; withStyle?: boolean; timeoutMs?: number })
-    => Promise<{ success: boolean; data?: ElTrialResult; error?: string }>;
+  elTrialRun: (input: { dir: string; url: string; items: ElTrialInputItem[]; withStyle?: boolean; timeoutMs?: number; accountAlias?: string; migrateLegacy?: boolean })
+    => Promise<{
+      success: boolean;
+      data?: ElTrialResult & {
+        /** 1.37：本次用的桶（`<工作目录>/.pm-profile/p-<hash>`，路径不回渲染层） */
+        bucket?: { hash: string; origin: string; accountAlias: string; created: boolean };
+        migratedLegacy?: boolean;
+        legacyAvailable?: boolean;
+      };
+      error?: string;
+      code?: string;
+    }>;
   /** 两盏灯（node / playwright 包）；**只回脱敏目录**，缺项即红 + `fixHint` */
   elDeps: (input: { dir: string }) => Promise<{ success: boolean; data?: ElDepsResult; error?: string }>;
   /** 选「Playwright 工作目录」；取消时 `success:false, data:null` */
   elPickDir: () => Promise<{ success: boolean; data?: string | null; error?: string }>;
-  /** 清空 profile（= 退出登录）；只允许 `<dir>/.pm-profile`，外部路径一律拒绝 */
-  elProfileClear: (input: { dir: string; target?: string })
-    => Promise<{ success: boolean; data?: { cleared: boolean; path: string }; error?: string }>;
+  /**
+   * 清空登录态（= 退出登录）。
+   * - `scope:'all'`（缺省，与 1.36 同义）= 删 `<dir>/.pm-profile` 整目录（含 legacy、索引、所有桶）；
+   * - `scope:'bucket'` = 只删一个 `p-<16hex>`（目录名与层级由主进程二次校验）。
+   * 幂等：目录不存在也回 `cleared:true` + `removedBuckets:0`。
+   */
+  elProfileClear: (input: { dir: string; scope?: 'all' | 'bucket'; bucket?: { origin?: string; accountAlias?: string; hash?: string }; target?: string })
+    => Promise<{ success: boolean; data?: { cleared: boolean; scope: 'all' | 'bucket'; removedBuckets: number; path: string }; error?: string; code?: string }>;
+  /**
+   * 1.37 · 登录态分桶（契约 [E1] §3.6：**一条通道 2 个 op**，桶状态判断只有一处）。
+   *
+   * - `op:'list'` 只读幂等（不改索引、不建目录、不删任何东西）；
+   * - `op:'ensure'` 桶标识幂等（同 key 永远同 hash / 同目录 / `created:false`），不启动浏览器。
+   */
+  elProfileBucket: (input: ElProfileBucketInput)
+    => Promise<{ success: boolean; data?: ElProfileBucketListResult | ElProfileBucketEnsureResult; error?: string; code?: string }>;
+  /**
+   * 1.37 · 登录态体检（契约 [E2] §4.2）：一次**只读探测**，四态 `verdict` 互斥。
+   * 预算 15s 总墙（试跑 50s 的 30%）；环境缺项时不起浏览器就回 `env-missing`。
+   */
+  elAuthCheck: (input: ElAuthCheckInput)
+    => Promise<{ success: boolean; data?: ElAuthCheckResult; error?: string; code?: string }>;
   /**
    * 元素库 A₂ · CDP 点验（契约 [A2-1]：一条通道三个 op）。
    *
