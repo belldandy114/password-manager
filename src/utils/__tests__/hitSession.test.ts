@@ -50,6 +50,27 @@ describe('hit-session · 进程双校验后的 kill 编排（[A2-10]：未通过
     expect(calls).toEqual([]);
     expect(r.killed).toEqual([]);
     expect(r.skipped.map((s) => s.pid)).toEqual([201, 202, 203, 0]);
+    // 跳过原因要与命中的那道校验一一对应（*扫描到 pid* ≠ *可以杀*）
+    expect(r.skipped.map((s) => s.why)).toEqual([
+      '不是 msedge/chrome/chromium 进程（notepad.exe）',
+      '命令行里没有本次 profile，不认识的 pid 不碰',
+      '创建时间早于本次会话（pid 可能被复用）',
+      '不是有效 pid',
+    ]);
+  });
+
+  it('账本缺开始时间 → 全部跳过并给出明确原因（SEC-06：不许静默跳过创建时间校验）', () => {
+    const calls: number[] = [];
+    const r = killOurs(
+      [{ pid: 204, name: 'chrome.exe', cmd: `--user-data-dir=${profileDir}`, creation: '2026-11-27T10:00:04' }],
+      { profileDir, startedAt: '' },
+      (pid) => calls.push(pid)
+    );
+    expect(calls).toEqual([]);
+    expect(r.killed).toEqual([]);
+    expect(r.skipped).toEqual([
+      { pid: 204, why: '没有本次会话的开始时间（账本不可信），无法排除 pid 复用' },
+    ]);
   });
 
   it('三项全过的才被杀；用户的普通浏览器（同机另一个 chrome.exe）不受影响', () => {
@@ -205,7 +226,8 @@ describe('hit-session · 三个 op 的分流（[A2-1]/[A2-4]）', () => {
       url: '',
       startedAt: '',
       lastHitAt: '',
-      idleStopInMs: 600000,
+      // 1.39 评审：带登录态的调试端口空闲 2 分钟自停（原 10 分钟已废弃）
+      idleStopInMs: 120000,
     });
   });
 
@@ -253,11 +275,17 @@ describe('hit-session · B-1 修复：生产接线必须给真 spawn / spawnSync
 
   it('真实 spawnSync 冒烟：活 pid 判活、不存在的 pid 判死（走真的 tasklist）', () => {
     configure({ spawn, spawnSync, now: () => Date.now(), log: () => {}, audit: () => {} });
-    expect(isPidAlive(process.pid)).toBe(true);
+    // 外部命令超时说明：isPidAlive 内部每次 `spawnSync('tasklist')` 的 timeout=3000ms，
+    // 全量并发下本机偶发 ETIMEDOUT（实测日志：STATUS null / ERR Error: spawnSync tasklist ETIMEDOUT / OUT ""）。
+    // 这是环境抖动不是产品缺陷：活 pid 最多探测 3 次（≤9s），再加 1 次 999999 反例（≤3s），
+    // 最坏约 12s；用例单列 15s 超时，避免被 vitest 默认 5s 误杀。三次仍假才失败，真回归照抓。
+    let alive = false;
+    for (let i = 0; i < 3 && !alive; i += 1) alive = isPidAlive(process.pid);
+    expect(alive, 'tasklist 连续 3 次超时/查无此进程，活 pid 判活失败').toBe(true);
     // 999999 基本不可能存在；关键是它会返回 tasklist 的 INFO 提示行，
     // 而这行**不再**被当成进程名（B-2 根因）。
     expect(isPidAlive(999999)).toBe(false);
-  });
+  }, 15000);
 });
 
 describe('hit-session · B-2 修复：stop 在 L1 之后进程已不在 → stopped:true / killed:false', () => {

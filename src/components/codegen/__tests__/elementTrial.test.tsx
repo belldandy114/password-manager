@@ -197,15 +197,29 @@ describe('B8-B ③ 试跑结果面板与字段回填', () => {
     expect(skipRow.textContent).not.toContain('命中 0');
   });
 
-  it('「上次校验」列：真跑过的元素读自带 hitCount，skip 元素保持「—」（不回填、不冒充 0）', async () => {
+  it('显式「写回元素库」后：「上次校验」列读 hitCount，skip 元素保持「—」（不回填、不冒充 0）', async () => {
     localStorage.setItem(EL_WORK_DIR_KEY, 'D:\\pm-el');
     const booted = await boot();
     const panel = await runTrial(booted.container);
     await waitFor(() => expect(panel.querySelectorAll('tbody tr').length).toBe(4));
-    // 元素表（.el-trial 之外那张）里的「上次校验」列
+
+    // 试跑结束只出结果，不写库 —— 元素表仍是「未校验」
+    const before = booted.container.querySelector('table.tbl') as HTMLElement;
+    const beforeText = [...before.querySelectorAll('tbody tr')].map((tr) => tr.lastElementChild!.previousElementSibling!.textContent || '');
+    expect(beforeText[0]).toBe('未校验');
+
+    // 显式点按钮才写回（只覆盖 hitCount / checkedAt）
+    const writeback = btn(panel, '写回元素库');
+    expect(writeback).toBeTruthy();
+    fireEvent.click(writeback!);
+    await waitFor(() => {
+      const t = booted.container.querySelector('table.tbl') as HTMLElement;
+      const first = t.querySelector('tbody tr')!.lastElementChild!.previousElementSibling!.textContent || '';
+      expect(first).toMatch(/命中 1/);
+    });
+
     const table = booted.container.querySelector('table.tbl') as HTMLElement;
     const cellText = [...table.querySelectorAll('tbody tr')].map((tr) => tr.lastElementChild!.previousElementSibling!.textContent || '');
-    expect(cellText[0]).toMatch(/命中 1/);
     expect(cellText[1]).toMatch(/未命中/);
     expect(cellText[2]).toMatch(/命中 3 个/);
     // pw + 没有 hitCount → 既有固定口径，不显示数字；t22 起这两格允许换行（不裁切、不缩文案）
@@ -239,7 +253,7 @@ describe('B8-B ④ 页面需要登录', () => {
     const booted = await boot({ trial: { results: [], loginRequired: true, message: '停在登录页' } });
     const panel = await runTrial(booted.container);
     expect(panel.querySelector('[data-trial="login"]')).toBeTruthy();
-    expect(panel.textContent).toContain('页面需要登录：请在弹出的窗口里登录后点「重试」');
+    expect(panel.textContent).toContain('已打开登录页：登录完成后会自动继续');
     expect(btn(panel, '重试')).toBeTruthy();
     // 不显示成命中 0
     expect(panel.textContent).not.toContain('选择器未命中');

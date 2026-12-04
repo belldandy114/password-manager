@@ -451,7 +451,14 @@ function registerEntriesIpc(deps) {
     return {
       clipboardClearDelay: s.clipboardClearDelay || defaultSettings.clipboardClearDelay,
       passwordAutoHideDelay: s.passwordAutoHideDelay || defaultSettings.passwordAutoHideDelay,
-      autoLockDelay: s.autoLockDelay || defaultSettings.autoLockDelay,
+      // 永不锁定：老配置没有这个键时按「开启自动锁定」兼容，显式 false 才关闭。
+      autoLockEnabled: s.autoLockEnabled !== false,
+      // autoLockDelay 的取值范围是 1..60 分钟；0 不再被 `||` 误判成 5 —— 0 是「永不锁定」
+      // 的历史写法，由 settings:save 归一化成 autoLockEnabled=false，这里只读回旧值兜底。
+      autoLockDelay: (() => {
+        const n = Number(s.autoLockDelay);
+        return Number.isInteger(n) && n >= 1 && n <= 60 ? n : defaultSettings.autoLockDelay;
+      })(),
       defaultViewMode: s.defaultViewMode || defaultSettings.defaultViewMode,
       defaultEnvFilter: s.defaultEnvFilter || defaultSettings.defaultEnvFilter,
       theme: s.theme || defaultSettings.theme,
@@ -517,7 +524,7 @@ function registerEntriesIpc(deps) {
    * 现在只放行「确实是用户偏好」的键，认证字段一律拒绝。
    */
   const SETTINGS_WRITABLE = new Set([
-    'clipboardClearDelay', 'passwordAutoHideDelay', 'autoLockDelay',
+    'clipboardClearDelay', 'passwordAutoHideDelay', 'autoLockEnabled', 'autoLockDelay',
     'defaultViewMode', 'defaultEnvFilter', 'theme', 'accent', 'density',
     'minimizeToTray', 'closeToTray', 'contentProtection', 'launchAtLogin',
     'lastPage', 'updateCheckOnStart', 'updateNotifiedVersion',
@@ -538,6 +545,24 @@ function registerEntriesIpc(deps) {
     const s = loadSettings() || {};
     // 只合并白名单里的键：认证字段（masterPasswordHash / salt / recoveryData …）永远不接受渲染层写入
     if (prefs && typeof prefs === 'object') {
+      // 永不锁定（1.39 / R3）：边界层做严格校验。非法值**整单拒绝**，旧值一个字都不写；
+      // 历史值 0 不是合法延时，而是「关掉自动锁定」的信号：归一化后保留旧 delay，绝不落盘 0。
+      if (Object.prototype.hasOwnProperty.call(prefs, 'autoLockEnabled')
+        && typeof prefs.autoLockEnabled !== 'boolean') {
+        return { success: false, error: '自动锁定开关必须是布尔值，已保留原设置' };
+      }
+      if (Object.prototype.hasOwnProperty.call(prefs, 'autoLockDelay')) {
+        const raw = prefs.autoLockDelay;
+        const n = Number(raw);
+        if (raw === 0 || n === 0) {
+          prefs = { ...prefs, autoLockEnabled: false };
+          delete prefs.autoLockDelay; // 保留 s.autoLockDelay 的旧值
+        } else if (!Number.isInteger(n) || n < 1 || n > 60) {
+          return { success: false, error: '自动锁定延时必须是 1～60 的整数分钟，已保留原设置' };
+        } else {
+          prefs = { ...prefs, autoLockDelay: n };
+        }
+      }
       for (const key of Object.keys(prefs)) {
         if (SETTINGS_WRITABLE.has(key)) s[key] = prefs[key];
       }

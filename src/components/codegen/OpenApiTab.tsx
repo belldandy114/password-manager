@@ -9,6 +9,7 @@
 
 import { useState, useMemo, useCallback } from 'react';
 import { Panel, Empty, Field, BusyProgress, Icons } from '../ui';
+import { ElGroup } from './elGroup';
 import { parseOpenApi } from '../../utils/openapi';
 import { generateRestAssured } from '../../utils/codegen/restassured';
 import type { GeneratedFile } from '../../utils/codegen/escape';
@@ -153,9 +154,20 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
     <div>
       {busy && <BusyProgress active label="处理中…" />}
 
-      <Panel
+      {/*
+        ⑤（1.39 / 契约 §5）：四组 + 同一个 `ElGroup`（②⑤ 共用 `panelState` 的键与默认表）。
+        `openapi-input` 默认展开（导入是主流程）；**不做**「解析成功后自动收起」——
+        那会让刚点完「解析文本」的焦点丢失，且需要给组换 key 重挂载，收益不值这个风险。
+        收起交给用户（摘要写「已解析 N 个接口」，一眼能看出状态）。
+      */}
+      <ElGroup
+        groupId="openapi-input"
         title="① 导入接口文档"
-        meta={source || undefined}
+        meta={
+          parsed
+            ? `已解析 ${parsed.requests.length} 个接口`
+            : specText.trim() ? '有文本、未解析' : source || '未导入'
+        }
         tools={
           <div className="tool-inline" style={{ gap: 8 }}>
             <button className="btn btn-secondary btn-sm" onClick={() => void pickFile()} disabled={busy}>
@@ -194,12 +206,21 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
             <div className="text-sm">{parseErr}</div>
           </div>
         )}
-      </Panel>
+      </ElGroup>
 
-      {/* ---- 解析预览：接口数 / 分组 / 告警（告警常显，不折叠） ---- */}
+      {/* ---- ② 解析结果：接口数 / 分组 / 告警（**默认展开**；告警不许被折叠藏掉，见下） ---- */}
       {parsed && (
         <>
-          <Panel title="② 解析预览" meta={`${parsed.requests.length} 个接口`}>
+          <ElGroup
+            groupId="openapi-parsed"
+            title="② 解析结果"
+            meta={
+              /* AC-API-04：摘要**必须带告警数** —— 用户就算手动收起这一组，
+                 也要在表头看见「这份文档有缺口」。告警不藏是 1.38 `OpenApiTab:232-234` 的既有裁决。 */
+              `${parsed.requests.length} 个接口${groups.length ? ` · ${groups.map(([g, n]) => `${g}(${n})`).join(' · ')}` : ''}`
+              + (parsed.warnings.length > 0 ? ` · ${parsed.warnings.length} 条告警` : '')
+            }
+          >
             <div className="tool-inline" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
               <span className="dev-tag is-ok">
                 <Icons.check size={13} />
@@ -260,7 +281,7 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
                   <div className="text-sm text-muted" style={{ marginBottom: 6 }}>
                     分组：{groups.map(([g, n]) => `${g}（${n}）`).join(' · ')}
                   </div>
-                  <div className="dev-scroll" style={{ maxHeight: 300 }}>
+                  <div className="dev-scroll" style={{ maxHeight: 280 }}>
                     <table className="tbl" style={{ tableLayout: 'fixed', width: '100%' }}>
                       <thead>
                         <tr>
@@ -286,14 +307,20 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
                   </div>
                 </>
               )}
-          </Panel>
+          </ElGroup>
 
-          {/* ---- 生成参数 + 生成 ---- */}
+          {/*
+            ③ `openapi-params`（默认**收起**，契约 §5.1）：4 个生成参数是「过挤」的主要来源。
+            「生成代码」按钮放在组头 `pnl-tools`（折叠按钮的兄弟节点）→ 收起状态下**仍然可见**，
+            也不随长内容滚走（1.39 / ⑤：表头按钮不许滚出视野）。
+          */}
           {parsed.requests.length > 0 && (
-            <Panel
-              title="③ 生成 RestAssured 骨架"
+            <ElGroup
+              groupId="openapi-params"
+              title="③ 生成参数"
+              meta={`${className || 'ApiTest'} · ${packageName || 'api'}`}
               tools={
-                <button className="btn btn-primary btn-sm" onClick={() => void generate()} disabled={busy}>
+                <button className="btn btn-primary btn-sm" onClick={() => void generate()} disabled={busy} data-api="generate">
                   <Icons.tool size={13} /> 生成代码
                 </button>
               }
@@ -342,33 +369,43 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
                   <div className="text-sm">{genErr}</div>
                 </div>
               )}
+            </ElGroup>
+          )}
 
-              {files.length > 0 && (
-                <>
-                  <div className="dev-banner is-info" style={{ marginTop: 8 }}>
-                    <Icons.check size={14} />
-                    <div className="text-sm">
-                      已生成 {files.length} 个文件。**先看一眼再保存**：保存会弹系统保存框，逐个文件写入，
-                      不会覆盖你原来的工程（代码生成从不自动写盘）。
-                    </div>
-                  </div>
-                  <div style={{ marginTop: 8 }}>
-                    <GeneratedFilesView files={files} defaultSaveName={`${className || 'ApiTest'}.java`} onSave={(f, n) => void saveFile(f, n)} />
-                  </div>
-                  {Object.keys(savedAt).length > 0 && (
-                    <div className="text-sm text-muted" style={{ marginTop: 6 }}>
-                      已保存：{Object.entries(savedAt).map(([p, abs]) => `${p.split('/').pop()} → ${abs}`).join('；')}
-                    </div>
-                  )}
-                </>
+          {/*
+            ④ `openapi-files`（生成产物）：**独立成组**，把原来混在 ③ 里的文件预览分出来。
+            为什么必须分：以前生成一次，③ 就从 336 px 涨到 865 px（+157%），把「生成参数」顶出首屏，
+            而表头那个「生成代码」跟着面板一起滚走。分开之后 ③ 高度恒定，④ 自己长大。
+          */}
+          {parsed.requests.length > 0 && files.length > 0 && (
+            <ElGroup
+              groupId="openapi-files"
+              title="④ 生成产物"
+              meta={`${files.length} 个文件`}
+            >
+              <div className="dev-banner is-info">
+                <Icons.check size={14} />
+                <div className="text-sm">
+                  已生成 {files.length} 个文件。**先看一眼再保存**：保存会弹系统保存框，逐个文件写入，
+                  不会覆盖你原来的工程（代码生成从不自动写盘）。
+                </div>
+              </div>
+              <div style={{ marginTop: 8 }}>
+                <GeneratedFilesView files={files} defaultSaveName={`${className || 'ApiTest'}.java`} onSave={(f, n) => void saveFile(f, n)} />
+              </div>
+              {Object.keys(savedAt).length > 0 && (
+                <div className="text-sm text-muted" style={{ marginTop: 6 }}>
+                  已保存：{Object.entries(savedAt).map(([p, abs]) => `${p.split('/').pop()} → ${abs}`).join('；')}
+                </div>
               )}
-            </Panel>
+            </ElGroup>
           )}
         </>
       )}
 
+      {/* ⑤-03：空态保持现状（不产生空折叠组）—— 无 parsed 时仍是普通 Panel + Empty */}
       {!parsed && !parseErr && (
-        <Panel title="② 解析预览">
+        <Panel title="② 解析结果">
           <Empty
             icon={<Icons.upload size={22} />}
             title="还没有导入接口文档"

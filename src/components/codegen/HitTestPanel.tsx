@@ -29,8 +29,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 
 import { Icons } from '../ui';
-import type { ElHitSession, ElHitTestInput, ElHitTestResult } from '../../types';
-import { HIT_NOTE_IFRAME, HIT_NOTE_TRIAL, hitViewOf, runLabelOf } from './hitPanelModel';
+import type { ElHitSession, ElHitTestInput, ElHitTestResult, ElProfileBucketListResult } from '../../types';
+import { HIT_NOTE_IFRAME, HIT_NOTE_TRIAL, hitSummaryOf, hitViewOf, runLabelOf } from './hitPanelModel';
+import { PanelNote } from './elGroup';
+import { EL_WORK_DIR_KEY } from './pomModel';
 import type { PomElementRow } from './pomModel';
 
 /* 状态机与文案已下沉到 `hitPanelModel.ts`（纯函数，可单测）。
@@ -47,6 +49,19 @@ type CallResult =
   | { ok: true; data: ElHitTestResult }
   | { ok: false; fail: { error: string; code?: string } };
 
+/** 直接复用渲染层 IPC 类型，避免本地再抄一份字段导致 killed:boolean 这类漂移 */
+type BrowserSessionData = NonNullable<Awaited<ReturnType<typeof window.electronAPI.elBrowserSession>>['data']>;
+
+/** `el:browser-session status` 的开放判定：source='hit' 已收窄范围，只认 sessions 里的 hit 行 */
+function hitSessionOpen(data?: BrowserSessionData): boolean {
+  if (!data) return false;
+  const rows = Array.isArray(data.sessions)
+    ? data.sessions
+    : (data.session?.sessions || []);
+  const hit = rows.find((s) => s && s.source === 'hit');
+  return hit ? hit.open === true : false;
+}
+
 export interface HitTestPanelProps {
   /** 库里的页面 id（`pageSaved === false` 时不用它） */
   pageId: string;
@@ -56,9 +71,20 @@ export interface HitTestPanelProps {
   /** 这个页面是否已经存进库：存过才用「库里那条」来源（pageId + elementId），否则用草稿来源 */
   pageSaved: boolean;
   addToast?: (msg: string, type?: 'info' | 'success' | 'error') => void;
+  /**
+   * 1.40（方案 §3.2 决策 1）：把「组头摘要那一截」上抛给父组件（`ElGroup` 的 `meta` 在父层渲染）。
+   *
+   * 与 `AuthCheckPanel` 的 `onSummary` **同一套机制**，理由也一样：面板的 `busy / fail / result / session`
+   * 四个事实是本组件的内部 state（`ElGroup` 常挂不卸载，见 `elGroup.tsx` 文件头），
+   * 父组件拿不到；把状态提到父层会把 12 态判定拆成两处，正是本文件第 41 行那条教训。
+   *
+   * 传的是 `hitSummaryOf(view)` 的结果（纯字符串），父组件只负责套族前缀 + 渲染，不再做判断。
+   * 可选：单测里直接渲染本组件时不传也不会炸。
+   */
+  onSummary?: (detail: string) => void;
 }
 
-export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast }: HitTestPanelProps) {
+export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast, onSummary }: HitTestPanelProps) {
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState<{ error: string; code?: string } | null>(null);
   const [result, setResult] = useState<ElHitTestResult | null>(null);
@@ -70,10 +96,31 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast }:
   const [logOpen, setLogOpen] = useState(false);
   const [logText, setLogText] = useState('');
   const [picked, setPicked] = useState('');
+  /** 「关闭浏览器」只认 `el:browser-session status`，不再只看 `el:hit-test` 的 session.open */
+  const [sessionOpen, setSessionOpen] = useState(false);
+  const [sessionReason, setSessionReason] = useState('');
+  const [stopBusy, setStopBusy] = useState(false);
+  /** 关闭失败时保留 verdict，并把 reason 常驻在面板上（配日志入口） */
+  const [stopFailure, setStopFailure] = useState('');
+  const [importBusy, setImportBusy] = useState(false);
   const sectionRef = useRef<HTMLElement | null>(null);
   const runRef = useRef<HTMLButtonElement | null>(null);
+  const stoppingRef = useRef(false);
 
   const view = hitViewOf({ busy, fail, result, session });
+
+  /**
+   * 1.40（方案 §3.2 决策 1）：组头摘要上抛。
+   *
+   * `hitSummaryOf` 是文案唯一真源（与本文件 12 态同一个模型文件），这里只做搬运 ——
+   * 若在这段再写一遍 `if (state === …)`，摘要就成了第 13 份状态判断。
+   *
+   * 依赖项是**字符串** `summaryDetail` 而不是 `view` 对象：`view` 每次渲染都是新对象，
+   * 用它会每次渲染都跑一遍 effect；字符串只在状态真变时才变。
+   * 父层的 `setHitMeta` 又做了「同值不 set」的短路，所以不会形成 渲染→effect→setState→渲染 的环。
+   */
+  const summaryDetail = hitSummaryOf(view);
+  useEffect(() => { onSummary?.(summaryDetail); }, [onSummary, summaryDetail]);
 
   /** 默认选第一条；元素被删/换页时回落到第一条（不让 select 变成空白） */
   const pickedId = useMemo(() => {
@@ -115,6 +162,22 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast }:
     }
   }, []);
 
+  /** 会话状态：只读 `el:browser-session status(source:'hit')`，绝不拉起浏览器 */
+  const refreshSessionStatus = useCallback(async () => {
+    try {
+      const r = await window.electronAPI.elBrowserSession({ op: 'status', source: 'hit' });
+      if (!r.success) {
+        setSessionOpen(false);
+        return;
+      }
+      setSessionOpen(hitSessionOpen(r.data as BrowserSessionData | undefined));
+      setSessionReason(r.data?.reason || '');
+    } catch (e) {
+      setSessionOpen(false);
+      setSessionReason('读取浏览器会话失败：' + (e instanceof Error ? e.message : String(e)));
+    }
+  }, []);
+
   /** 挂载即问一次会话状态（`op:'status'` 只读，**绝不拉起浏览器**，见 [A2-5]） */
   useEffect(() => {
     let alive = true;
@@ -123,9 +186,10 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast }:
       if (!alive || !r.ok) return;
       setResult(null);
       setBusy(false);
+      await refreshSessionStatus();
     })();
     return () => { alive = false; };
-  }, [call]);
+  }, [call, refreshSessionStatus]);
 
   const runOne = useCallback(async (el: PomElementRow) => {
     setBusy(true);
@@ -136,12 +200,13 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast }:
     setBusy(false);
     if (r.ok) {
       setResult(r.data);
+      await refreshSessionStatus();
       return true;
     }
     setFail(r.fail);
     setResult(null);
     return false;
-  }, [bodyOf, call]);
+  }, [bodyOf, call, refreshSessionStatus]);
 
   const onRun = useCallback(async () => {
     const el = elements[indexOfPicked];
@@ -191,27 +256,48 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast }:
     setSummary(
       `本轮：命中 ${tally.ok} / 未命中 ${tally.miss} / 其它 ${tally.other}（共 ${elements.length} 条；点验不写库）`,
     );
-  }, [addToast, bodyOf, call, elements]);
+    await refreshSessionStatus();
+  }, [addToast, bodyOf, call, elements, refreshSessionStatus]);
 
-  /** 结束校验：一次收干净（关浏览器 + 清结果/进度/汇总/日志），不留半截状态 */
+  /**
+   * 关闭浏览器：按钮常显，仅请求在飞时防重复。
+   * 成功才清结果/失败/进度/汇总/日志；失败保留 verdict，并把 reason 常驻 + 日志入口给用户。
+   */
   const onStop = useCallback(async () => {
-    const r = await call({ op: 'stop' });
-    setResult(null);
-    setFail(null);
-    setProgress(null);
-    setSummary('');
-    setLogOpen(false);
-    setLogText('');
-    if (!r.ok) {
-      addToast?.(r.fail.error, 'error');
-      return;
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    setStopBusy(true);
+    try {
+      const r = await window.electronAPI.elBrowserSession({ op: 'stop', source: 'hit' });
+      if (r.success) {
+        setResult(null);
+        setFail(null);
+        setProgress(null);
+        setSummary('');
+        setLogOpen(false);
+        setLogText('');
+        setStopFailure('');
+        addToast?.(
+          r.data?.alreadyStopped
+            ? '浏览器已经关了'
+            : `浏览器已关闭${r.data?.killed ? '（有进程是强制结束的）' : ''}`,
+          'info',
+        );
+      } else {
+        const reason = r.data?.reason || r.error || '关闭浏览器失败（主进程未给出原因）';
+        setStopFailure(reason);
+        addToast?.(reason, 'error');
+      }
+    } catch (e) {
+      const reason = '关闭浏览器调用失败：' + (e instanceof Error ? e.message : String(e));
+      setStopFailure(reason);
+      addToast?.(reason, 'error');
+    } finally {
+      stoppingRef.current = false;
+      setStopBusy(false);
+      await refreshSessionStatus();
     }
-    const killed = r.data.killed === true;
-    const already = r.data.alreadyStopped === true;
-    if (r.data.stopped) {
-      addToast?.(already ? '浏览器已经关了' : `浏览器已关闭${killed ? '（有进程是强制结束的）' : ''}`, 'info');
-    }
-  }, [addToast, call]);
+  }, [addToast, refreshSessionStatus]);
 
   /** 失败态的日志尾部：复用既有 `log:tail`（**不加 IPC**，也不读文件系统） */
   const onLog = useCallback(async () => {
@@ -229,6 +315,53 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast }:
     setLogOpen(true);
   }, [logOpen]);
 
+  /**
+   * 导入当前登录态：沿用 ElementLibTab 的桶定位方式（工作目录只从 localStorage 取，
+   * hash 从 `el:profile-bucket list` 拿，按当前页面 origin 匹配），绝不自己拼 profile 路径。
+   * 拿不到目录/桶时给明确提示，不静默失败。
+   */
+  const importLoginState = useCallback(async () => {
+    if (importBusy) return;
+    let dir = '';
+    try { dir = localStorage.getItem(EL_WORK_DIR_KEY) || ''; } catch { dir = ''; }
+    if (!dir) {
+      addToast?.('还没选 Playwright 工作目录：去「设置 → 数据与备份 → Playwright 工作目录」选一个，再导入登录态', 'error');
+      return;
+    }
+    setImportBusy(true);
+    try {
+      const listed = await window.electronAPI.elProfileBucket({ dir, op: 'list' });
+      if (!listed.success || !listed.data) {
+        addToast?.(listed.error || '读取登录态桶失败', 'error');
+        return;
+      }
+      const buckets = (listed.data as ElProfileBucketListResult).buckets || [];
+      let origin = '';
+      try { origin = new URL(baseUrl).origin; } catch { origin = ''; }
+      const bucket = buckets.find((b) => !!origin && b.origin === origin && b.exists !== false)
+        || buckets.find((b) => b.exists !== false)
+        || buckets[0];
+      if (!bucket || !bucket.hash) {
+        addToast?.('没找到可导入的登录态桶：先在「登录态体检」里选账号登录一次，再回来导入', 'error');
+        return;
+      }
+      const r = await window.electronAPI.elSessionImport({
+        op: 'import',
+        source: { dir, hash: bucket.hash },
+        target: 'hit',
+      });
+      if (!r.success) {
+        addToast?.(r.error || '导入登录态失败', 'error');
+        return;
+      }
+      addToast?.(`已导入 ${r.data?.imported ?? 0} 个登录态文件到点验 profile`, 'success');
+    } catch (e) {
+      addToast?.('导入当前登录态失败：' + (e instanceof Error ? e.message : String(e)), 'error');
+    } finally {
+      setImportBusy(false);
+    }
+  }, [addToast, baseUrl, importBusy]);
+
   /** Esc 关面板：只收展开区，不清结论；挂在本区块上（不挂 window，避免与 Modal / 命令面板抢事件） */
   const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
     if (e.key !== 'Escape') return;
@@ -239,7 +372,8 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast }:
     runRef.current?.focus();
   };
 
-  const canStop = !!session?.open;
+  /** canStop 只由 `el:browser-session status` 决定，不再只看 `el:hit-test` 的 session.open */
+  const canStop = sessionOpen;
   const facts = view.facts;
   const approx = !!facts?.approx;
 
@@ -312,11 +446,26 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast }:
           type="button"
           className="btn btn-ghost btn-sm"
           onClick={() => void onStop()}
-          disabled={!canStop}
+          disabled={stopBusy}
           data-el-hit="stop"
-          title={canStop ? '关闭点验会话的浏览器窗口（一次收干净）' : '当前没有正在运行的点验会话'}
+          title={stopBusy
+            ? '正在关闭浏览器…'
+            : canStop
+              ? '关闭点验会话的浏览器窗口（幂等；按 el:browser-session status 判断）'
+              : `当前没有活跃的点验会话；仍可点此做幂等清理${sessionReason ? `（${sessionReason}）` : ''}`}
         >
-          <Icons.close size={13} /> 关闭浏览器
+          <Icons.close size={13} /> {stopBusy ? '关闭中…' : '关闭浏览器'}
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={() => void importLoginState()}
+          disabled={importBusy}
+          data-el-hit="import-login"
+          title="把试跑/体检 profile 的登录态导入点验 profile（按工作目录 + 站点 hash 定位）"
+        >
+          <Icons.folder size={13} /> {importBusy ? '导入中…' : '导入当前登录态'}
         </button>
 
         {progress && (
@@ -330,6 +479,23 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast }:
       <p className="el-hit-verdict" data-hit-verdict aria-live="polite" aria-atomic="true">
         {view.verdict}
       </p>
+
+      {/* 关闭失败：不清上面的 verdict，常驻后端 reason + 复用 log:tail 的日志入口 */}
+      {stopFailure && (
+        <div className="dev-banner is-error mt-8" role="alert" data-hit-stop-failure>
+          <Icons.bug size={14} />
+          <div className="text-sm">{stopFailure}</div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => void onLog()}
+            data-el-hit="stop-log"
+            aria-expanded={logOpen}
+          >
+            <Icons.note size={13} /> {logOpen ? '收起日志尾部' : '查看日志尾部'}
+          </button>
+        </div>
+      )}
 
       {/* 失败态：错误码 + 日志尾部入口。**不显示任何命中数字**（[A2-4]） */}
       {view.state === 'failed' && view.error && (
@@ -378,15 +544,22 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast }:
         </div>
       )}
 
-      {/* 两条常驻说明（[N-2] / [A2-14]；idle 态也必须在，玻璃扫描才扫得到本面板） */}
-      <div className="dev-banner is-info" role="note" data-hit-note="iframe">
-        <Icons.db size={14} />
-        <div>{HIT_NOTE_IFRAME}</div>
-      </div>
-      <div className="dev-banner is-info" role="note" data-hit-note="trial">
-        <Icons.tool size={14} />
-        <div>{HIT_NOTE_TRIAL}</div>
-      </div>
+      {/*
+        两条常驻说明（[N-2] / [A2-14]）。
+        1.39.0：原来是**两条独立的 `dev-banner`**（实测 35 + 55 px，各带 8/12 内距与 3px 左边条），
+        且与 `AuthCheckPanel` 那句「不会替你登录」把同一件事说了两遍 —— 「密集」的第 3 条成因。
+        契约 §2.2 把「说明归入折叠的『口径』小字」列为允许的密度收益来源，于是这里：
+        ① 合成一个块（去掉两套横幅外壳与图标）；② 作为「口径说明」的一行入口，默认收起。
+        事实**一字未删**，三个 `data-hit-note` 钩子仍在（回归与门禁照旧能定位）。
+        C4（1.39 裁决）另加第三句：点验窗口的登录不算数。
+      */}
+      <PanelNote label="点验口径 · 登录请在试跑/体检窗口做">
+        <div data-hit-notes>
+          <div data-hit-note="iframe">{HIT_NOTE_IFRAME}</div>
+          <div className="mt-8" data-hit-note="trial">{HIT_NOTE_TRIAL}</div>
+          <div className="mt-8" data-hit-note="login">点验与试跑登录态相互隔离；如需复用请点『导入当前登录态』</div>
+        </div>
+      </PanelNote>
     </section>
   );
 }

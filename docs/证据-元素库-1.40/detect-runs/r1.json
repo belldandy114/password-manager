@@ -1,0 +1,14 @@
+{
+  "findings": [],
+  "waived": [
+    {
+      "rule": "cramped-padding",
+      "severity": "warning",
+      "category": "quality",
+      "where": "dist/ui-el-steps-settled-1200x800.html:23",
+      "message": "<span> \"pnl-meta\": children flush against border+bg on top/bottom (no inset)"
+    }
+  ],
+  "unverified": [],
+  "summary": "🔴 0 · 🟡 1"
+}

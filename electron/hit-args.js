@@ -30,6 +30,9 @@ const path = require('path');
 const {
   ERR,
   pwChainPlan,
+  AUTH_LOGIN_RE_SOURCE,
+  SIGNED_IN_MARKER_SELECTOR,
+  VISIBLE_PREDICATE_SRC,
   MAX_LOCATOR_LEN: ERR_MAX_LOCATOR_LEN,
   MAX_ROLE_NAME_LEN: ERR_MAX_ROLE_NAME_LEN,
 } = require('./element-args');
@@ -75,14 +78,24 @@ const HIT_KINDS = [
 const APPROX_KINDS = ['text', 'role', 'pw'];
 
 /**
- * 点验的 8 个隐式角色（[A2-7]）。
+ * 点验支持的 **role 白名单**（1.40 ADR-2：从 8 扩到 25，并**改名**）。
  *
- * **只有这 8 个**：上游 implicitRole 认 30+ 个 tag/type，本项目只认这一张表，
- * 表外的角色一律 unsupported —— 否则点验比 Playwright 宽松，会出现
- * 「点验说命中、试跑说 0 命中」（[A2-7] 证伪形态）。
- * HIT_SCRIPT 里的 IMPLICIT 数组由本常量序列化生成，单测断言两者同步。
+ * 为什么改名（裁决 S1-4）：这张表**不只是**「tag 隐式推导表」—— `byRole` 的第一句就是
+ * `if (!wantRole || HIT_ROLES.indexOf(wantRole) < 0) return [];`，所以它实际是
+ * 「点验支持哪些 role」的白名单（含显式 `role=` 属性）。旧名（1.39 的「隐式角色表」）
+ * 让维护者以为它只管隐式推导，于是**显式 `role="tab"` 的支持边界就没人管** ——
+ * 那正是 R2 的第二半缺陷的成因。保留名字等于保留成因。
+ *
+ * 为什么必须扩（R2 的另一半）：
+ *   · 【实测 M-4】`input[type=search]` 在 Playwright 里是 `searchbox`，表里没有 → 点验 not-found、
+ *     试跑命中（与 R2 完全同型的假红）；
+ *   · 显式 `role="tab"` 的元素 `roleOf` 能拿到 `tab`，但白名单把它挡掉 → **显式 role 也验不了**。
+ *
+ * 表外的角色一律 `not-found`（不是 unsupported）—— 与 1.39 行为一致，本批不改。
+ * HIT_SCRIPT 里的 `HIT_ROLES` 数组由本常量序列化生成，单测断言两者同步。
  */
-const IMPLICIT_ROLE_NAMES = [
+const HIT_ROLE_NAMES = [
+  // 原有 8
   'link',
   'button',
   'checkbox',
@@ -91,6 +104,49 @@ const IMPLICIT_ROLE_NAMES = [
   'combobox',
   'heading',
   'img',
+  // 1.40 新增 17
+  'searchbox',
+  'spinbutton',
+  'slider',
+  'listbox',
+  'option',
+  'listitem',
+  'cell',
+  'row',
+  'columnheader',
+  'navigation',
+  'main',
+  'progressbar',
+  'figure',
+  'table',
+  'tab',
+  'menuitem',
+  'switch',
+];
+
+/**
+ * 「可访问名来自内容（name from content）」的角色（1.40 ADR-1 第 4 步）。
+ *
+ * 实测确定（M-2）：只有这些角色的 `textContent` 会进可访问名。
+ * **不含** `textbox` / `searchbox` / `combobox` / `listbox` / `spinbutton` / `slider` /
+ * `progressbar` / `img` / `figure` / `table` / `navigation` / `main` ——
+ * 对它们取 textContent 会造出「点验命中、试跑 0 命中」的**假绿**（比假红更难查）。
+ */
+const NAME_FROM_CONTENT_ROLES = [
+  'button',
+  'link',
+  'heading',
+  'cell',
+  'row',
+  'columnheader',
+  'rowheader',
+  'listitem',
+  'tab',
+  'menuitem',
+  'option',
+  'checkbox',
+  'radio',
+  'switch',
 ];
 
 /** reason 的 7 个取值（[A2-3]，每个值只对应一种事实） */
@@ -125,14 +181,15 @@ const MAX_NODES = 20000;
 
 /**
  * 三段超时预算（[A2-6]）：调用方只能**压小** total，单段上限写死不让突破。
- * idleStop = 10 分钟无 verify 自动关浏览器（[C-114b] 缩短会话存在时间）。
+ * idleStop = 2 分钟无 verify 自动关浏览器（1.39 评审：带登录态的调试端口不该留 10 分钟）。
+ * 点验 op:'verify' 在跑时会重置这个计时器，活跃会话不会被自己的 idle 掐断。
  */
 const HIT_BUDGET = Object.freeze({
   launch: 15000,
   attach: 10000,
   query: 5000,
   total: 30000,
-  idleStop: 600000,
+  idleStop: 120000,
 });
 
 /**
@@ -292,6 +349,10 @@ function parseBrowserWsPath(text) {
  * `--remote-debugging-address=127.0.0.1`，本项目**明禁**：只绑回环由 port=0 本身保证，
  * 多一个参数只扩大参数面。也**不许**「先探空闲端口再传参」（上游 pickFreePort 那套是
  * TOCTOU：探完到浏览器 bind 之间会被别的进程抢走，于是你连的是别人的浏览器）。
+ *
+ * headless 是**显式选项**（默认 false = 有头，保持原交互语义）：由调用方从环境变量
+ * `PM_EL_HEADLESS` 或入参算出后传进来，纯函数本身不读 env。四个参数取自 test-tool
+ * buildLaunchArgs（754-765），只在 headless=true 时追加。
  */
 function buildLaunchArgs(options) {
   const opt = options || {};
@@ -302,6 +363,9 @@ function buildLaunchArgs(options) {
     `--user-data-dir=${profileDir}`,
     '--no-first-run',
     '--no-default-browser-check',
+    ...(opt.headless === true
+      ? ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--mute-audio']
+      : []),
     str(opt.url) || 'about:blank',
   ];
 }
@@ -694,9 +758,10 @@ function normalizeHitFacts(raw, meta) {
   let reason;
   if (preUnsupported) reason = 'unsupported';
   else if (total > 0) reason = visible ? 'ok' : 'not-visible';
-  // 「页面要登录」比「有 iframe」更可操作，所以登录页优先（两者同时成立时选这条）
-  else if (login) reason = 'login-required';
+  // 1.39：iframe 命中失败优先回 iframe-only —— 目标可能就在 iframe 里，此时说「需要登录」
+  // 会把用户引到错误的动作上；只有确认没有 iframe 才报 login-required。
   else if (iframes > 0) reason = 'iframe-only';
+  else if (login) reason = 'login-required';
   else reason = 'not-found';
 
   const facts = {
@@ -726,15 +791,18 @@ function normalizeHitFacts(raw, meta) {
    ================================================================ */
 
 /**
- * `visible` 的判据源码（[A2-3] 逐字）：
- *   `el.getClientRects().length > 0 && vis !== 'hidden'`
+ * `visible` 的判据源码（**单一真源在 `element-args.js`**，1.40 ADR-7 上移）。
+ *
+ * 判据：`el.getClientRects().length > 0 && vis !== 'hidden'`
  *
  * 与 Playwright `isVisible()` 对齐：**`opacity:0` 仍算 visible**，`display:none` / 零尺寸 /
  * `visibility:hidden` 算不可见。上游 `isVisible` 把 opacity:0 判成不可见，那是另一套口径。
- * 单独抽成常量是为了让单测能 `new Function('el', 'vis', ...)` **直接执行这段源码**——
- * 不是断言注释、不是断言镜像函数，跑的就是注入脚本里那一行。
+ *
+ * 为什么上移：体检脚本的「可见密码框」判据也要用它。两份必然漂移，且漂移后单测只锁一份。
+ * 这里**再导出一次**只为保持既有 import 点（`hitArgs.test.ts` 从 hit-args 拿），
+ * 单测有一条断言「两个导出是同一个字符串」。
  */
-const VISIBLE_PREDICATE_SRC = "el.getClientRects().length > 0 && vis !== 'hidden'";
+// VISIBLE_PREDICATE_SRC 由 ./element-args 解构进来（见文件头 require）
 
 /**
  * 页内固定脚本（**唯一一段**，[A2-7]）。
@@ -756,8 +824,12 @@ const HIT_SCRIPT = `function (argsJson) {
   var RNAME = String(ARGS.roleName || '');
   var WANT = ARGS.wantElement === true;
   var MAXN = ${MAX_NODES};
-  var IMPLICIT = ${JSON.stringify(IMPLICIT_ROLE_NAMES)};
+  var HIT_ROLES = ${JSON.stringify(HIT_ROLE_NAMES)};
+  var NFC_ROLES = ${JSON.stringify(NAME_FROM_CONTENT_ROLES)};
   var MAXLABEL = ${MAX_LABEL_LEN};
+  // 1.40 ADR-6：登录判据与内置特征选择器**注入同一份常量**（脚本里不再有第二份字面量）
+  var LOGIN_RE = ${JSON.stringify(AUTH_LOGIN_RE_SOURCE)};
+  var SIGNED_IN_SEL = ${JSON.stringify(SIGNED_IN_MARKER_SELECTOR)};
 
   function norm(v) {
     return String(v === undefined || v === null ? '' : v).replace(/\\s+/g, ' ').trim();
@@ -807,33 +879,83 @@ const HIT_SCRIPT = `function (argsJson) {
       return norm(parts.join(' '));
     } catch (e) { return ''; }
   }
-  function accName(el) {
+  /**
+   * 可访问名（1.40 ADR-1：**六步**，按 Playwright 实测优先级 M-2）。
+   *
+   * 1. aria-labelledby（多 id 空格分隔，逐个取 textContent 拼接）
+   * 2. aria-label
+   * 3. 原生 label：el.labels（<label for> 与包裹式 label 都覆盖）
+   * 4. name from content：**仅当 role ∈ NFC_ROLES** 时取 textContent
+   * 5. title
+   * 6. placeholder：**仅当 el 是原生 input / textarea / select** 时
+   *
+   * 为什么必须按角色分流（M-3）：\`div[role=textbox][placeholder]\` 在 Playwright 里**不命中**
+   * （placeholder 只对原生 input/textarea 生效）。无条件加 placeholder 会造出
+   * 「点验命中、试跑 0 命中」的**假绿** —— 比现在的假红更难查。
+   * 同理，对 textbox 取 textContent 也会假绿（输入框里的文字不是它的名字）。
+   */
+  function accName(el, role) {
     if (!el) return '';
-    var aria = norm(attr(el, 'aria-label'));
-    if (aria) return aria;
     var by = ariaLabelledBy(el);
     if (by) return by;
-    return textOf(el);
+    var aria = norm(attr(el, 'aria-label'));
+    if (aria) return aria;
+    var lab = labelsText(el);
+    if (lab) return lab;
+    var r = norm(role).toLowerCase();
+    if (r && NFC_ROLES.indexOf(r) >= 0) {
+      var content = textOf(el);
+      if (content) return content;
+    }
+    var title = norm(attr(el, 'title'));
+    if (title) return title;
+    // placeholder 只对原生表单控件生效（M-3）
+    var tag = el && el.tagName ? String(el.tagName).toLowerCase() : '';
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+      var ph = norm(attr(el, 'placeholder'));
+      if (ph) return ph;
+    }
+    return '';
   }
   function labelOf(el) {
-    var name = accName(el);
+    var name = accName(el, roleOf(el));
     if (name) return name.slice(0, MAXLABEL);
     var tag = el && el.tagName ? String(el.tagName).toLowerCase() : '';
     return tag;
   }
+  /**
+   * tag / type → 隐式角色（1.40 ADR-2：从 8 条扩到 22 条）。
+   *
+   * \`tab\` / \`menuitem\` / \`switch\` **不在这里推导** —— 它们只能靠显式 \`role=\` 属性
+   * （\`roleOf\` 先看 \`attr(el,'role')\`，本函数只处理无显式 role 的情况）。
+   * 不扩 \`dialog\`：\`<dialog>\` 未 open 时 Playwright 也不给角色，给了会假绿。
+   */
   function implicitRole(el) {
     var tag = el && el.tagName ? String(el.tagName).toLowerCase() : '';
     var type = norm(attr(el, 'type')).toLowerCase();
     if (tag === 'a') return attr(el, 'href') ? 'link' : '';
     if (tag === 'button') return 'button';
     if (tag === 'img') return 'img';
-    if (tag === 'select') return 'combobox';
+    if (tag === 'select') return attr(el, 'multiple') !== '' ? 'listbox' : 'combobox';
+    if (tag === 'option') return 'option';
     if (tag === 'textarea') return 'textbox';
+    if (tag === 'li') return 'listitem';
+    if (tag === 'td') return 'cell';
+    if (tag === 'tr') return 'row';
+    if (tag === 'th') return 'columnheader';
+    if (tag === 'nav') return 'navigation';
+    if (tag === 'main') return 'main';
+    if (tag === 'progress') return 'progressbar';
+    if (tag === 'figure') return 'figure';
+    if (tag === 'table') return 'table';
     if (/^h[1-6]$/.test(tag)) return 'heading';
     if (tag === 'input') {
       if (type === 'checkbox') return 'checkbox';
       if (type === 'radio') return 'radio';
-      if (type === 'button' || type === 'submit' || type === 'reset' || type === 'image') return 'button';
+      if (type === 'button' || type === 'submit' || type === 'reset' || type === 'image' || type === 'file') return 'button';
+      if (type === 'search') return 'searchbox';
+      if (type === 'number') return 'spinbutton';
+      if (type === 'range') return 'slider';
       return 'textbox';
     }
     return '';
@@ -883,15 +1005,18 @@ const HIT_SCRIPT = `function (argsJson) {
   }
   function byRole(role, name) {
     var wantRole = norm(role).toLowerCase();
-    if (!wantRole || IMPLICIT.indexOf(wantRole) < 0) return [];
+    if (!wantRole || HIT_ROLES.indexOf(wantRole) < 0) return [];
     var wantName = norm(name).toLowerCase();
     var all = toArr(document.querySelectorAll('*'));
     var out = [];
     for (var i = 0; i < all.length && i < MAXN; i++) {
-      if (roleOf(all[i]) !== wantRole) continue;
+      var r = roleOf(all[i]);
+      if (r !== wantRole) continue;
       if (!wantName) { out.push(all[i]); continue; }
-      var nm = norm(accName(all[i])).toLowerCase();
-      if (nm === wantName || nm.indexOf(wantName) >= 0) out.push(all[i]);
+      var nm = norm(accName(all[i], r)).toLowerCase();
+      // 1.39：role 的可访问名必须**全等**（大小写不敏感），不再子串命中 ——
+      // 「提交」不该把「提交订单」也验成命中，那是假绿。
+      if (nm === wantName) out.push(all[i]);
     }
     return out;
   }
@@ -941,11 +1066,28 @@ const HIT_SCRIPT = `function (argsJson) {
   var first = hits.length ? hits[0] : null;
   var iframes = 0;
   try { iframes = document.getElementsByTagName('iframe').length; } catch (e) { iframes = 0; }
+  // 1.40（ADR-6）：登录判据与体检/试跑**同源** —— 正则源与内置特征选择器都是注入的常量，
+  // 脚本里不再有第二份字面量。三层顺序与主进程 loginSignalOf 一致：
+  // ① 内置已登录特征优先（头像/退出入口/用户容器），命中即判「不需要登录」；
+  // ② 隐藏的 password input 不单独算登录页（很多后台一直挂一个 hidden 的表单）；
+  // ③ URL 只认**路径段**上的登录入口词（\`/loginx\`、\`/mysso\` 不命中），且不含 query/hash。
   var login = false;
   try {
-    var pw = document.querySelector('input[type="password"]');
-    var href = String(location.href);
-    login = !!pw || /(login|signin|sign-in|sso|passport|auth)/i.test(href);
+    var signedIn = false;
+    var loggedInMarkers = document.querySelectorAll(SIGNED_IN_SEL);
+    for (var mi = 0; mi < loggedInMarkers.length && mi < MAXN; mi++) {
+      if (isVisible(loggedInMarkers[mi])) { signedIn = true; break; }
+    }
+    if (!signedIn) {
+      var pathname = '';
+      try { pathname = String(location.pathname); } catch (e) { pathname = ''; }
+      var pw = document.querySelector('input[type="password"]');
+      // 隐藏的 password input 不作为登录页证据（很多后台常驻一个隐藏表单）。
+      if (pw && !isVisible(pw)) pw = null;
+      var looksLogin = false;
+      try { looksLogin = new RegExp(LOGIN_RE, 'i').test(pathname); } catch (e) { looksLogin = false; }
+      login = !!pw || looksLogin;
+    }
   } catch (e) { login = false; }
   var hrefOut = '';
   try { hrefOut = String(location.href); } catch (e) { hrefOut = ''; }
@@ -1015,9 +1157,9 @@ module.exports = {
   HIT_BUDGET,
   HIT_PROFILE_DIR_NAME,
   HIT_PID_FILE_NAME,
-  IMPLICIT_ROLE_NAMES,
-  APPROX_KINDS,
-  MAX_LOCATOR_LEN,
+  HIT_ROLE_NAMES,
+  NAME_FROM_CONTENT_ROLES,
+  APPROX_KINDS,  MAX_LOCATOR_LEN,
   MAX_ROLE_NAME_LEN,
   MAX_TOTAL,
   MAX_LABEL_LEN,

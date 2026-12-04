@@ -1,0 +1,29 @@
+✓ ① 解锁成功（进入主界面，侧栏出现）
+✓ ①b 首启「先设置用例库目录」弹窗已点掉（快照同框污染）  → dismissed
+✓ ② 种子数据写入（pomPages 1 页 + uiRecordings 清空 + 工作目录）  → {"ok":true}
+✓ ③ 侧栏点到「代码工具」
+✓ ④ 页签切到「元素库 → POM」
+✓ ⑤ 元素库面板渲染（试跑按钮在 DOM 里）
+✓ ⑥ 打开「粘贴导入」弹窗
+✓ ⑦ 识别出 3 条候选（navigation 不占候选）  → {"rows":3,"skipped":"1 步未入库（本版只入库 navigate / click / fill，其余步骤不编造）第 5 步：按键步骤（keydown）本版不入库：UiStep 没有按键字段"}
+✓ ⑧ 界面如实报「1 步未入库」（keydown）  → 1 步未入库（本版只入库 navigate / click / fill，其余步骤不编造）第 5 步：按键步骤（keyd
+✓ ⑨ 导入完成：弹窗关闭 + 「刚导入」横幅出现（录完立刻校验入口）  → {"hasBanner":true,"hasVerify":true,"modalClosed":true}
+✓ ⑩ 保存后 pomPages 里是 4 条元素（1 老 + 3 导入）  → {"elements":4,"recordings":1,"actions":["navigate","click","click","fill"],"kinds":["url",null,null,null],"navigateLocator":["https://example.com/login?page=2"],"navigateElementId":[null],"baseUrl":"https://example.com/login"}
+✓ ⑪ uiRecordings 落了 1 条录制、4 步（navigate/click/click/fill）  → ["navigate","click","click","fill"]
+✓ ⑫ navigate 步 kind:url + elementId 显式 null，其余步骤不产 locator  → {"kinds":["url",null,null,null],"navId":[null]}
+✓ ⑬ 录制 baseUrl 已脱敏（token 键整键不出现、无 # 段）  → https://example.com/login
+✓ ⑭ navigate 的地址同样脱敏（保留白名单 page=2、token 与 # 段 0 命中）  → https://example.com/login?page=2
+✓ ⑭ 体检面板在位（体检按钮 + 桶管理块）  → {"authRun":true,"buckets":true}
+✓ ⑮ 桶列表渲染出 1 行（孤儿目录），体积列不写「0 B」（算得出来就写字节数，算不出来写「未知」）  → {"rows":1,"sizes":["5 B"]}
+✓ ⑯ 体检给出结论且带可执行下一步（logged-out→actions 指向试跑；unknown/env-missing→next-steps）  → {"verdict":"logged-out","text":"未登录 · 用时 637 ms未登录：这个站点的这个账号还没有登录态目录，请到「试跑」登录一次下一步：请到「试跑」打开页","hasActions":true,"hasNextSteps":false,"goTrial":true,"channel":""}
+✓ ⑲ 导快照前 DOM 已稳定（元素表 ≥4 行、体检结论、桶行、页面列表都在）
+  ↳ 快照(settled 1200x800)：dist\ui-el-steps-settled-1200x800.html（381 KB）
+✓ ⑰ 粘贴导入弹窗可再次打开（弹窗面单独取样用）
+✓ ⑱ 弹窗内「关闭按钮」不压正文（按**文字行盒**判，不按块级盒子判）  → {"close":[807,174,27,27],"header":[346,158,508,56],"intro":[366,230,468,79],"firstLines":[[366,231,435,17],[366,251,426,17],[366,270,382,17]],"textLinesUnderButton":0}
+  ↳ 弹窗截图：dist\ui-gate\paste-dialog.png
+  ↳ 快照(paste-dialog 1200x800)：dist\ui-el-steps-paste-dialog-1200x800.html（383 KB）
+✓ ⑲ 快照已导出（settled 门禁尺寸 + 弹窗面 1 张），样式表已内联  → dist\ui-el-steps-settled-1200x800.html / dist\ui-el-steps-paste-dialog-1200x800.html
+
+结果：22 通过 / 0 失败
+✓ UI 驱动链路全绿。接下来跑门（判定与记账交给下面这条命令，别手工算三数）：
+  node scripts/ui-gate-el-steps.js

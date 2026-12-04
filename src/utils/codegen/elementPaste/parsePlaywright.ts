@@ -24,7 +24,7 @@
 import type { ElementPasteCandidate, PasteReport, PasteTarget, SkippedLine } from './types';
 import type { ParsedSegment } from './mapChain';
 import { dedupeCandidates, hasLocatorSegment, isAction, mapChain, skipReasonOf } from './mapChain';
-import { scanLine, splitArgs, normKey, targetOfText, unquoteLiteral } from './scan';
+import { scanLine, splitArgs, normKey, targetOfText, unquoteLiteral, regexLiteralOf } from './scan';
 import { pythonSegmentsOfLine } from './parsePython';
 import { javaSegmentsOfLine } from './parseJava';
 
@@ -56,7 +56,21 @@ export function jsSegmentsOfLine(line: string): ParsedSegment[] | null {
     const seg: ParsedSegment = { method: call.camel };
     const first = pos.length ? unquoteLiteral(pos[0]) : null;
     if (call.camel === 'filter') {
-      seg.locatorArg = opts.hastext === undefined ? undefined : (unquoteLiteral(opts.hastext) ?? undefined);
+      /*
+       * 1.40（契约 §1.4 ADR-4）：`hasText` 的实参**不再只认引号字面量**。
+       * - 引号字面量 → `locatorArg`（行为不变）；
+       * - 正则字面量 `/…/flags` → `regexArg`（原文，含定界符与 flags）；
+       * - 其它（变量 / 模板插值）→ 两者都空 → 整行 `skippedLines`（行为不变）。
+       */
+      const raw = opts.hastext;
+      if (raw !== undefined) {
+        const quoted = unquoteLiteral(raw);
+        if (quoted !== null) seg.locatorArg = quoted;
+        else {
+          const regex = regexLiteralOf(raw);
+          if (regex !== null) seg.regexArg = regex;
+        }
+      }
     } else if (call.camel === 'nth') {
       seg.locatorArg = pos.length ? String(unquoteLiteral(pos[0]) ?? pos[0]).trim() : undefined;
     } else if (call.camel === 'first' || call.camel === 'last') {

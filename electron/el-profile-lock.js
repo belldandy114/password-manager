@@ -33,8 +33,14 @@ const nodePath = require('path');
 /** 忙文案（与 `electron/element-args.js` 的 `ERR.busy` 逐字相同，同源单测锁死） */
 const BUSY_TEXT = '正在运行，请稍候';
 
-/** 允许的占用类型（`el:profile-bucket` 的 `openSession[].kind` 只回这两个值） */
-const LOCK_KINDS = ['trial', 'auth'];
+/**
+ * 允许的占用类型。
+ *
+ * 1.39.0（契约 ③-11a / 裁决 C2）：**additive 扩展**为四值。
+ * `auth`（体检）是 1.37 已交付的既有值，删它属破坏性变更；`hit`（点验）本轮只进枚举、
+ * **不产生该 kind 的会话**（点验仍用独立 profile、不受桶锁约束，C4 有意的隔离）。
+ */
+const LOCK_KINDS = ['trial', 'auth', 'hit', 'codegen'];
 
 /**
  * 锁键分隔符：**NUL**（`\u0000`）。

@@ -1,0 +1,19 @@
+================ 1.40 最终基线 ================
+工作区：E:\测试数据\test_cases\01_项目源码\password-manager
+树指纹（开跑前）：6524e088e137（586 个文件参与）
+PLAYWRIGHT_BROWSERS_PATH=E:/Playwright/browsers
+PM_PRESET_SCRIPTS=C:/Users/Administrator/.workbuddy/plugins/marketplaces/my-experts/plugins/dev-delivery-team/scripts
+
+>>> build：npm run build:renderer
+    口径：会清空 dist/，所以必须排在 panels 之前
+    exit=0 耗时=30s 
+    尾行：- Using dynamic import() to code-split the application | - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting | - Adjust chun
+
+================ 汇总 ================
+| 步 | exit | 耗时 | 跑期间树变? | 日志 |
+|---|---|---|---|---|
+| build | 0 | 30s | 否 | docs\证据-元素库-1.40\final\build.log |
+
+树指纹：开跑前 6524e088e137 → 收尾 6524e088e137（全程未变，本轮数字可对账）
+
+✓ 退出码 0：全部通过，且全程树未变。

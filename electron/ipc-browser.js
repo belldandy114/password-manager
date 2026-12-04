@@ -9,7 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { ipcMain, shell } = require('electron');
 const { openHttpUrl } = require('./url-open');
 const { focusBrowser } = require('./browser-focus');
@@ -57,10 +57,67 @@ const KNOWN_BROWSERS = [
   ]},
 ];
 
+/**
+ * Windows 注册表 ProgID → 默认浏览器 exe（P2）。
+ *
+ * 只查 `HKCR\<ProgID>\shell\open\command` 的默认值，且**必须**解析出存在的 exe、
+ * 文件名与该浏览器的已知 exe 名一致；不满足就当成没探测到，退回硬编码路径表。
+ * 不执行注册表里的命令，只把路径交给后续 spawn。
+ */
+const PROG_IDS = {
+  chrome: ['ChromeHTML'],
+  msedge: ['MSEdgeHTM', 'MSEdgeHTML'],
+  firefox: ['FirefoxHTML'],
+  brave: ['BraveHTML'],
+  opera: ['OperaHTML', 'opera.Http'],
+  vivaldi: ['VivaldiHTML'],
+  '360': ['360ChromeHTML'],
+  qq: ['QQBrowserHTML', 'QQBrowser.Http'],
+  quark: ['QuarkHTML'],
+};
+
+const progIdCache = new Map();
+
+/** 从 `reg query` 的输出里取 exe；引号 / 未引号都要认，非 exe 行一律忽略 */
+function parseProgIdCommand(stdout) {
+  const text = String(stdout || '');
+  const quoted = text.match(/"([^"]+\.exe)"/i);
+  if (quoted) return quoted[1];
+  const plain = text.match(/\b([a-zA-Z]:\\[^\r\n"']+?\.exe)\b/i);
+  return plain ? plain[1] : '';
+}
+
+function browserFromProgId(id) {
+  if (process.platform !== 'win32') return '';
+  if (progIdCache.has(id)) return progIdCache.get(id) || '';
+  const info = KNOWN_BROWSERS.find((b) => b.id === id);
+  if (!info) return '';
+  const expected = new Set(info.paths.map((p) => path.basename(p).toLowerCase()));
+  for (const progId of (PROG_IDS[id] || [])) {
+    let out = null;
+    try {
+      out = spawnSync('reg', ['query', `HKCR\\${progId}\\shell\\open\\command`, '/ve'], {
+        encoding: 'utf8', timeout: 1500, windowsHide: true,
+      });
+    } catch {
+      break; // 没有 reg / 权限不足 → 直接退硬编码表
+    }
+    const exe = parseProgIdCommand(out && out.stdout);
+    if (exe && expected.has(path.basename(exe).toLowerCase()) && fs.existsSync(exe)) {
+      progIdCache.set(id, exe);
+      return exe;
+    }
+  }
+  progIdCache.set(id, ''); // 没找到也短期缓存，避免每次点灯都起一次 reg
+  return '';
+}
+
 function findBrowser(id, configuredPath) {
   if (configuredPath && fs.existsSync(configuredPath)) return configuredPath;
   const info = KNOWN_BROWSERS.find(b => b.id === id);
   if (!info) return null;
+  const fromRegistry = browserFromProgId(id);
+  if (fromRegistry) return fromRegistry;
   for (const p of info.paths) {
     if (fs.existsSync(p)) return p;
   }
@@ -134,6 +191,6 @@ function registerBrowserIpc({ loadSettings }) {
     });
 }
 
-module.exports = { registerBrowserIpc, findBrowser, KNOWN_BROWSERS };
+module.exports = { registerBrowserIpc, findBrowser, KNOWN_BROWSERS, PROG_IDS, parseProgIdCommand };
 
 

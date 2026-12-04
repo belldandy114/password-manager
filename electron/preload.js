@@ -390,6 +390,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   elTrialRun: (input) => ipcRenderer.invoke('el:trial-run', input),
   elDeps: (input) => ipcRenderer.invoke('el:deps', input),
   elPickDir: () => ipcRenderer.invoke('el:pick-dir'),
+  /**
+   * 清理登录态。入参：{ dir?: string, scope?: 'all'|'pm'|'hit'|'bucket', bucket?: object }
+   * - 缺省 / 'pm'：只清工作目录里的 .pm-profile（老行为）
+   * - 'hit'：只清 <userData>/el-hit-profile
+   * - 'all'：两者都清；'bucket' 为老的单桶清理
+   */
   elProfileClear: (input) => ipcRenderer.invoke('el:profile-clear', input),
   /* 1.37.0 · 登录态分桶与体检（契约 [E1] §3.6 / [E2] §4.2）。
    * 两条都是「调用即返回」的请求型通道；`dir` 每次由渲染层传，主进程不保存目录状态。
@@ -399,6 +405,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /* 元素库 A₂ · CDP 点验（契约 [A2-1]）：**一条通道三个 op**（verify / status / stop，缺省 verify）。
    * 不拆成三条的理由：单会话单例的状态判断只能有一处，否则必然漂移。 */
   elHitTest: (input) => ipcRenderer.invoke('el:hit-test', input),
+  /* 1.39 / S2.1：四来源浏览器会话的统一 stop/status + 登录态显式桥接。
+   * elBrowserSession 入参 { op:'stop'|'status', source?:'hit'|'trial'|'auth'|'codegen'|'all' }
+   * elSessionImport 入参 { op:'import', source:{dir,hash}, target?:'hit' } */
+  elBrowserSession: (input) => ipcRenderer.invoke('el:browser-session', input),
+  elSessionImport: (input) => ipcRenderer.invoke('el:session-import', input),
+  /* 1.39.0 · ③「录制」（契约 §3.1 七要素）：**三条独立通道** + 渲染层 1000ms 轮询（D1）。
+   * 为什么不做成一条阻塞 invoke：codegen 是外部交互进程（用户手动关窗才结束），
+   * 阻塞式没有取消语义、也分不清「正在录制」与「handler 挂死」。
+   * 入参只有白名单两项（url / workDir）：命令行、profile 目录、env、channel 一律由主进程算。 */
+  elCodegenStart: (input) => ipcRenderer.invoke('el:codegen-start', input),
+  elCodegenStatus: (input) => ipcRenderer.invoke('el:codegen-status', input),
+  elCodegenStop: (input) => ipcRenderer.invoke('el:codegen-stop', input),
+  /* 1.39.0（评审 S-01）：只认 runId 读产物。
+   * 替代 readTextFile —— 那条按扩展名白名单（TEXT_EXTS）放行，录制产物是 .js 读不出来。 */
+  elCodegenRead: (input) => ipcRenderer.invoke('el:codegen-read', input),
   // 运行输出（流式）：返回取消订阅函数
   // 应用日志（排障）
   dataLegacyInfo: () => ipcRenderer.invoke('data:legacy-info'),

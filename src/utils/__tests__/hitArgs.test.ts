@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   APPROX_KINDS,
   ERR_HIT,
@@ -7,8 +9,9 @@ import {
   HIT_PROFILE_DIR_NAME,
   HIT_REASONS,
   HIT_SCRIPT,
-  IMPLICIT_ROLE_NAMES,
+  HIT_ROLE_NAMES,
   MAX_TOTAL,
+  NAME_FROM_CONTENT_ROLES,
   VISIBLE_PREDICATE_SRC,
   buildHitScriptArgs,
   buildLaunchArgs,
@@ -34,7 +37,13 @@ import {
   validateHitTestArgs,
 } from '../../../electron/hit-args.js';
 // C-09：上限的单一真源在 element-args（这里只 import 断言同值，不改它）
-import { MAX_ROLE_NAME_LEN as EL_MAX_ROLE_NAME_LEN, MAX_LOCATOR_LEN as EL_MAX_LOCATOR_LEN } from '../../../electron/element-args.js';
+import {
+  AUTH_LOGIN_RE_SOURCE,
+  SIGNED_IN_MARKER_SELECTOR,
+  VISIBLE_PREDICATE_SRC as EL_VISIBLE_PREDICATE_SRC,
+  MAX_ROLE_NAME_LEN as EL_MAX_ROLE_NAME_LEN,
+  MAX_LOCATOR_LEN as EL_MAX_LOCATOR_LEN,
+} from '../../../electron/element-args.js';
 import {
   MAX_ROLE_NAME_LEN as HIT_MAX_ROLE_NAME_LEN,
   MAX_LOCATOR_LEN as HIT_MAX_LOCATOR_LEN,
@@ -119,16 +128,215 @@ describe('hit-args · visible 判据（[A2-3]，与上游口径相反的地方�
   });
 });
 
-describe('hit-args · 隐式角色表（[A2-7]：只认 8 个）', () => {
-  it('恰好 8 条，且就是契约列的那 8 个', () => {
-    expect(IMPLICIT_ROLE_NAMES.length).toBe(8);
-    expect([...IMPLICIT_ROLE_NAMES].sort()).toEqual(
-      ['button', 'checkbox', 'combobox', 'heading', 'img', 'link', 'radio', 'textbox'].sort()
+describe('hit-args · role 白名单（1.40 ADR-2：改名 HIT_ROLE_NAMES + 8→25）', () => {
+  it('恰好 25 条，且就是契约列的那 25 个（AC-19）', () => {
+    expect(HIT_ROLE_NAMES.length).toBe(25);
+    expect([...HIT_ROLE_NAMES].sort()).toEqual(
+      [
+        // 原有 8
+        'link', 'button', 'checkbox', 'radio', 'textbox', 'combobox', 'heading', 'img',
+        // 新增 17
+        'searchbox', 'spinbutton', 'slider', 'listbox', 'option', 'listitem', 'cell', 'row',
+        'columnheader', 'navigation', 'main', 'progressbar', 'figure', 'table', 'tab', 'menuitem', 'switch',
+      ].sort()
     );
   });
 
   it('页内脚本里那张表与常量同步（改一处不改另一处 = 漂移）', () => {
-    expect(HIT_SCRIPT).toContain(`var IMPLICIT = ${JSON.stringify(IMPLICIT_ROLE_NAMES)};`);
+    expect(HIT_SCRIPT).toContain(`var HIT_ROLES = ${JSON.stringify(HIT_ROLE_NAMES)};`);
+  });
+
+  /**
+   * AC-18：改名彻底。`byRole` 里的 `IMPLICIT.indexOf(wantRole)` **不含全名**，
+   * `grep IMPLICIT_ROLE_NAMES` 抓不到它 —— 只按 grep 改会让注入后的脚本抛
+   * `ReferenceError: IMPLICIT is not defined`（点验 Runtime.callFunctionOn 直接失败）。
+   * 所以判据是「裸标识符 IMPLICIT 在 hit-args.js 里 0 命中」。
+   */
+  it('AC-18：旧名 IMPLICIT_ROLE_NAMES 与裸标识符 IMPLICIT 在源码里 0 命中', () => {
+    const src = fs.readFileSync(path.resolve(__dirname, '../../../electron/hit-args.js'), 'utf8');
+    expect(src).not.toContain('IMPLICIT_ROLE_NAMES');
+    expect(src).not.toMatch(/\bIMPLICIT\b/);
+    // 注入后的脚本里必须是 HIT_ROLES（byRole 的白名单判定也用它）
+    expect(HIT_SCRIPT).toContain('HIT_ROLES.indexOf(wantRole)');
+  });
+
+  it('NAME_FROM_CONTENT_ROLES 只收契约列的那 14 个（不含 textbox / searchbox / combobox）', () => {
+    expect([...NAME_FROM_CONTENT_ROLES].sort()).toEqual(
+      ['button', 'link', 'heading', 'cell', 'row', 'columnheader', 'rowheader', 'listitem', 'tab', 'menuitem', 'option', 'checkbox', 'radio', 'switch'].sort()
+    );
+    for (const banned of ['textbox', 'searchbox', 'combobox', 'listbox', 'spinbutton', 'slider', 'progressbar', 'img', 'figure', 'table', 'navigation', 'main']) {
+      expect(NAME_FROM_CONTENT_ROLES, banned).not.toContain(banned);
+    }
+    // 注入串同步（与 HIT_ROLES 同款）
+    expect(HIT_SCRIPT).toContain(`var NFC_ROLES = ${JSON.stringify(NAME_FROM_CONTENT_ROLES)};`);
+  });
+});
+
+/* ==================================================================
+ * 1.40 ADR-1 / ADR-2：accName 六步优先级 + role 白名单（AC-4 ~ AC-8）
+ *
+ * 这一组**执行生产用的注入脚本本体**（`new Function` 把 HIT_SCRIPT 求值成函数，
+ * 再用一个最小 DOM 桩喂它），不是断言镜像实现 —— 与上面 `VISIBLE_PREDICATE_SRC`
+ * 的 `new Function` 直执行同一口径。
+ * ================================================================== */
+describe('hit-args · accName 六步优先级（1.40 ADR-1，AC-4 ~ AC-8）', () => {
+  /** 最小元素桩：只实现注入脚本真正读的那几个成员 */
+  const mkEl = (
+    tag: string,
+    attrs: Record<string, string> = {},
+    opts: { text?: string; labels?: any[]; hidden?: boolean; visibility?: string } = {}
+  ) => ({
+    tagName: tag.toUpperCase(),
+    getAttribute: (n: string) => (n in attrs ? attrs[n] : null),
+    textContent: opts.text ?? '',
+    labels: opts.labels ?? null,
+    getClientRects: () => (opts.hidden ? [] : [{}]),
+    ownerDocument: { defaultView: { getComputedStyle: () => ({ visibility: opts.visibility ?? 'visible' }) } },
+    querySelector: () => null,
+  });
+
+  /** 最小 document 桩：`*` 全遍历 + `[attr]` 属性选择 + getElementById */
+  const mkDoc = (elements: any[], byId: Record<string, any> = {}) => ({
+    querySelectorAll: (sel: string) => {
+      if (sel === '*') return elements;
+      const m = /^\[([\w-]+)\]$/.exec(sel);
+      if (m) return elements.filter((e) => e.getAttribute(m[1]) !== null);
+      return [];
+    },
+    getElementById: (id: string) => byId[id] ?? null,
+    getElementsByTagName: () => [],
+    body: {},
+    documentElement: {},
+  });
+
+  /** 把生产脚本求值成函数并跑一次（返回注入脚本的原始事实对象） */
+  const runHit = (
+    elements: any[],
+    args: { kind: string; locator: string; roleName?: string },
+    byId: Record<string, any> = {}
+  ) => {
+    const g = globalThis as any;
+    const prevDoc = g.document;
+    const prevLoc = g.location;
+    g.document = mkDoc(elements, byId);
+    g.location = { href: 'https://a.example.com/home' };
+    try {
+      // eslint-disable-next-line no-new-func
+      const fn = new Function(`return (${HIT_SCRIPT});`)() as (json: string) => any;
+      return fn(JSON.stringify({ kind: args.kind, locator: args.locator, roleName: args.roleName ?? '' }));
+    } finally {
+      g.document = prevDoc;
+      g.location = prevLoc;
+    }
+  };
+
+  it('AC-4：<label for> 的可访问名被认（原生 label 是第 3 步）', () => {
+    const label = mkEl('label', {}, { text: '密码' });
+    const input = mkEl('input', { id: 'x', type: 'password' }, { labels: [label] });
+    expect(runHit([input], { kind: 'role', locator: 'textbox', roleName: '密码' }).total).toBe(1);
+  });
+
+  it('AC-5：原生 input 的 placeholder 被认（第 6 步）', () => {
+    const input = mkEl('input', { placeholder: '用户名' });
+    expect(runHit([input], { kind: 'role', locator: 'textbox', roleName: '用户名' }).total).toBe(1);
+  });
+
+  it('AC-6：div[role=textbox][placeholder] **不**被误命中（placeholder 只对原生 input/textarea/select）', () => {
+    const div = mkEl('div', { role: 'textbox', placeholder: '用户名' });
+    // 与 Playwright 一致：div 的 placeholder 不进可访问名 → 0 命中（否则就是假绿）
+    expect(runHit([div], { kind: 'role', locator: 'textbox', roleName: '用户名' }).total).toBe(0);
+  });
+
+  it('AC-7：input[type=search] 的隐式角色是 searchbox（白名单已含）', () => {
+    const input = mkEl('input', { type: 'search', 'aria-label': '搜索' });
+    expect(runHit([input], { kind: 'role', locator: 'searchbox', roleName: '搜索' }).total).toBe(1);
+  });
+
+  it('AC-8：显式 role="tab" 能被点验（白名单已含 tab）', () => {
+    const tab = mkEl('div', { role: 'tab' }, { text: '基本信息' });
+    expect(runHit([tab], { kind: 'role', locator: 'tab', roleName: '基本信息' }).total).toBe(1);
+  });
+
+  it('优先级：aria-labelledby > aria-label > 原生 label > name-from-content > title > placeholder', () => {
+    const byId = { lb: mkEl('span', {}, { text: '来自 labelledby' }) };
+    const full = mkEl(
+      'input',
+      { 'aria-labelledby': 'lb', 'aria-label': '来自 aria-label', title: '来自 title', placeholder: '来自 placeholder' },
+      { labels: [mkEl('label', {}, { text: '来自 label' })] }
+    );
+    // 只留 labelledby 能命中
+    expect(runHit([full], { kind: 'role', locator: 'textbox', roleName: '来自 labelledby' }, byId).total).toBe(1);
+    expect(runHit([full], { kind: 'role', locator: 'textbox', roleName: '来自 aria-label' }, byId).total).toBe(0);
+
+    const noLabelledby = mkEl(
+      'input',
+      { 'aria-label': '来自 aria-label', title: '来自 title', placeholder: '来自 placeholder' },
+      { labels: [mkEl('label', {}, { text: '来自 label' })] }
+    );
+    expect(runHit([noLabelledby], { kind: 'role', locator: 'textbox', roleName: '来自 aria-label' }).total).toBe(1);
+    expect(runHit([noLabelledby], { kind: 'role', locator: 'textbox', roleName: '来自 label' }).total).toBe(0);
+
+    const noAria = mkEl('input', { title: '来自 title', placeholder: '来自 placeholder' }, { labels: [mkEl('label', {}, { text: '来自 label' })] });
+    expect(runHit([noAria], { kind: 'role', locator: 'textbox', roleName: '来自 label' }).total).toBe(1);
+    expect(runHit([noAria], { kind: 'role', locator: 'textbox', roleName: '来自 title' }).total).toBe(0);
+
+    // title 优先于 placeholder（实测顺序，别写反）
+    const onlyTitle = mkEl('input', { title: '来自 title', placeholder: '来自 placeholder' });
+    expect(runHit([onlyTitle], { kind: 'role', locator: 'textbox', roleName: '来自 title' }).total).toBe(1);
+    expect(runHit([onlyTitle], { kind: 'role', locator: 'textbox', roleName: '来自 placeholder' }).total).toBe(0);
+  });
+
+  it('name-from-content 只对 NFC 角色生效：button 取 textContent，textbox 不取', () => {
+    const btn = mkEl('button', {}, { text: '提交' });
+    expect(runHit([btn], { kind: 'role', locator: 'button', roleName: '提交' }).total).toBe(1);
+    const box = mkEl('div', { role: 'textbox' }, { text: '不该当名字' });
+    expect(runHit([box], { kind: 'role', locator: 'textbox', roleName: '不该当名字' }).total).toBe(0);
+  });
+
+  it('白名单外的角色仍 unsupported 语义（返回 0 命中，不抛）', () => {
+    const dlg = mkEl('div', { role: 'dialog', 'aria-label': '弹窗' });
+    expect(runHit([dlg], { kind: 'role', locator: 'dialog', roleName: '弹窗' }).total).toBe(0);
+  });
+
+  /**
+   * 契约 ADR-1 代价①：accName 从 3 步变 6 步，`byRole` 是 `*` 全遍历（MAX_NODES=20000）。
+   * 没有这条断言，将来页面变大就**静默超时**（HIT_BUDGET.query=5000ms 到点报 timeout，
+   * 用户看到的是「点验超时」而不是「页面太大」）。
+   */
+  it('2000 节点 × 6 步 accName 的耗时上限（契约 ADR-1 代价①）', () => {
+    const els = Array.from({ length: 2000 }, (_, i) =>
+      mkEl('input', { 'aria-label': `字段${i}`, title: `t${i}`, placeholder: `p${i}` }, { labels: [mkEl('label', {}, { text: `l${i}` })] })
+    );
+    const t0 = Date.now();
+    const r = runHit(els, { kind: 'role', locator: 'textbox', roleName: '字段1999' });
+    const ms = Date.now() - t0;
+    expect(r.total).toBe(1);
+    // 留足余量（本机实测远低于此），但必须有一个上限，否则「静默超时」无人发现
+    expect(ms).toBeLessThan(2000);
+  });
+});
+
+describe('hit-args · 登录判据注入（1.40 ADR-6：脚本里不再有第二份字面量）', () => {
+  it('HIT_SCRIPT 注入 LOGIN_RE 与 SIGNED_IN_SEL 两个常量（与 element-args 同源）', () => {
+    expect(HIT_SCRIPT).toContain(`var LOGIN_RE = ${JSON.stringify(AUTH_LOGIN_RE_SOURCE)};`);
+    expect(HIT_SCRIPT).toContain(`var SIGNED_IN_SEL = ${JSON.stringify(SIGNED_IN_MARKER_SELECTOR)};`);
+    // 脚本里不许再有**第二份**登录正则字面量：`(login|signin` 只允许出现在注入的那一行
+    const literal = HIT_SCRIPT.split('\n').filter((l) => l.includes('(login|signin'));
+    expect(literal.length).toBe(1);
+    expect(literal[0]).toContain('var LOGIN_RE =');
+  });
+
+  it('登录判定按 pathname 跑（不含 query/hash），且已登录特征优先', () => {
+    // 判据源码级：脚本里用 location.pathname 而不是 location.href
+    expect(HIT_SCRIPT).toContain('location.pathname');
+    expect(HIT_SCRIPT).not.toMatch(/LOGIN_RE\.test\(String\(location\.href\)\)/);
+  });
+});
+
+describe('hit-args · VISIBLE_PREDICATE_SRC 单一真源（1.40 ADR-7）', () => {
+  it('element-args 与 hit-args 导出的是同一个字符串（两份必然漂移）', () => {
+    expect(EL_VISIBLE_PREDICATE_SRC).toBe(VISIBLE_PREDICATE_SRC);
+    expect(EL_VISIBLE_PREDICATE_SRC).toBe("el.getClientRects().length > 0 && vis !== 'hidden'");
   });
 });
 

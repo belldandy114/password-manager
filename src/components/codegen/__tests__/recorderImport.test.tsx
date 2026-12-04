@@ -337,10 +337,21 @@ describe('E2 ④ el:auth-check 未暴露时明确降级（不抛错、不 mock �
   it('Q6：no-criterion 归「按未登录处理」，界面上明确写出来', async () => {
     localStorage.setItem(EL_WORK_DIR_KEY, 'D:\\pm-el');
     cleanup();
+    /*
+     * AR-03（第 1 轮评审）：`no-criterion` 的判决由主进程搬到了 `unknown`（契约 ④-15），
+     * 渲染层随之取消「按未登录处理」徽标 —— 同一个结论上同时挂「无法判断」+「按未登录处理」
+     * 正是评审点名的「三句互相拆台」。这里按新判决断言：verdict 是 unknown、**没有**该徽标、
+     * 文案走「判断不了 + 去配特征」。
+     */
     const calls = install();
     (window as any).electronAPI.elAuthCheck = vi.fn(async () => ({
       success: true,
-      data: { verdict: 'logged-out', reason: 'no-criterion', ms: 800, message: '' },
+      data: {
+        verdict: 'unknown',
+        reason: 'no-criterion',
+        ms: 800,
+        message: '无法判断：没配置「登录特征」，没有依据下结论。请在「登录态体检」面板把「登录后才会出现的元素」填一条，再体检一次',
+      },
     }));
     const { container } = render(<ElementLibTab addToast={noToast(calls)} ask={noAsk} />);
     await waitFor(() => expect(container.querySelector('[data-el-trial="run"]')).toBeTruthy());
@@ -348,9 +359,10 @@ describe('E2 ④ el:auth-check 未暴露时明确降级（不抛错、不 mock �
     await waitFor(() => expect(container.querySelector('[data-auth="verdict"]')).toBeTruthy());
 
     const panel = container.querySelector('[data-auth="verdict"]') as HTMLElement;
-    expect(panel.getAttribute('data-auth-verdict')).toBe('logged-out');
-    expect(panel.querySelector('[data-auth="fail-closed"]')).toBeTruthy();
-    expect(panel.textContent).toContain('按未登录处理');
+    expect(panel.getAttribute('data-auth-verdict')).toBe('unknown');
+    expect(panel.querySelector('[data-auth="fail-closed"]')).toBeNull();
+    expect(panel.textContent).not.toContain('按未登录处理');
+    expect(panel.textContent).toContain('登录后才会出现的元素');
   });
 
   it('Q2：桶列表列出体积并提供手动清理（没有自动删除入口）', async () => {
@@ -402,7 +414,14 @@ describe('E2 ④ el:auth-check 未暴露时明确降级（不抛错、不 mock �
     const { container } = render(<ElementLibTab addToast={noToast(calls)} ask={noAsk} />);
     await waitFor(() => expect(container.querySelector('[data-el-trial="run"]')).toBeTruthy());
     fireEvent.click(container.querySelector('[data-auth="buckets"]') as HTMLButtonElement);
-    await waitFor(() => expect(container.querySelector('[data-bucket-size="eeeeeeeeeeeeeeee"]')).toBeTruthy());
+    // t19（同类排查）：等**文案值**到位，而不是等这一行出现；合计行与两行体积是同一次提交渲染的，
+    // 但仍统一口径——判据写在值上（见 codegenRecord.test.tsx 文件头的「等待口径」）。
+    await waitFor(() => {
+      const z = container.querySelector('[data-bucket-size="eeeeeeeeeeeeeeee"]') as HTMLElement | null;
+      const u = container.querySelector('[data-bucket-size="ffffffffffffffff"]') as HTMLElement | null;
+      expect(z?.textContent?.trim()).toBe('0 B');
+      expect(u?.textContent?.trim()).toBe('未知');
+    });
 
     const zero = (container.querySelector('[data-bucket-size="eeeeeeeeeeeeeeee"]') as HTMLElement).textContent || '';
     const unknown = (container.querySelector('[data-bucket-size="ffffffffffffffff"]') as HTMLElement).textContent || '';

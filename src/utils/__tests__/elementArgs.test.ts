@@ -1,16 +1,26 @@
 import { describe, it, expect } from 'vitest';
 import {
+  AUTH_LOGIN_RE_SOURCE,
   BUDGET,
   ERR,
   KINDS,
+  LOGIN_RESERVE_MS,
   MASK,
   MAX_ITEMS,
   PROFILE_DIR_NAME,
   RESULT_SENTINEL,
+  SIGNED_IN_MARKER_SELECTOR,
+  STATE_FILE_NAME,
+  VISIBLE_PREDICATE_SRC,
+  buildAuthCheckScript,
   buildDeps,
+  buildStateSnapshotScript,
   buildTrialScript,
+  computeAuthBudget,
   computeBudget,
   isInsideProfile,
+  loginSignalOf,
+  loginUrlOf,
   maskPath,
   parseTrialOutput,
   profileDirOf,
@@ -107,9 +117,13 @@ describe('validateTrialArgs：入参校验（文案是契约的一部分）', ()
 });
 
 describe('computeBudget：三段预算上限（Q5）', () => {
-  it('缺省 = launch 15s / goto 15s / items 20s / total 50s / 单条 2s', () => {
+  it('缺省 = launch 15s / goto 15s / items 20s / total 50s / 单条 2s / 登录等待 47s', () => {
     const b = computeBudget(undefined);
-    expect(b).toEqual({ launch: 15000, goto: 15000, items: 20000, total: 50000, trialItem: 2000 });
+    // 1.39-④-03：多一个 `waitLogin`（登录页常驻等待的脚本内上限 = total - LOGIN_RESERVE_MS）。
+    // 它必须在**同一份**预算对象里：脚本只认 BUDGET.waitLogin，另传一个参数迟早漂移。
+    expect(b).toEqual({ launch: 15000, goto: 15000, items: 20000, total: 50000, trialItem: 2000, waitLogin: 47000 });
+    expect(LOGIN_RESERVE_MS).toBe(3000);
+    expect(b.waitLogin).toBe(b.total - LOGIN_RESERVE_MS);
   });
 
   it('调用方给的 timeoutMs 只能收紧总预算，不能突破单段上限', () => {
@@ -123,17 +137,26 @@ describe('computeBudget：三段预算上限（Q5）', () => {
     expect(huge.launch).toBe(BUDGET.launch);
     expect(huge.goto).toBe(BUDGET.goto);
     expect(huge.items).toBe(BUDGET.items);
+
+    // 1.39-④-03：**上界** clamp 对 waitLogin 同样成立（恒 = total - 3000，跟着 total 一起收）
+    expect(huge.waitLogin).toBe(BUDGET.total - LOGIN_RESERVE_MS);
+    expect(tighter.waitLogin).toBe(12000 - LOGIN_RESERVE_MS);
+    expect(tighter.waitLogin).toBeLessThan(huge.waitLogin);
   });
 
   it('给得太小 / 脏值 → 落到下限或被忽略，绝不回 0/NaN', () => {
     const tiny = computeBudget(1);
     expect(tiny.total).toBe(5000);
     expect(tiny.items).toBeGreaterThan(0);
+    // 1.39-④-03：**下界** clamp 之后 waitLogin 仍 = total - 3000（这里 total 被抬到 5000 → 2000）
+    expect(tiny.waitLogin).toBe(5000 - LOGIN_RESERVE_MS);
     for (const v of ['abc', null, {}, -1, Number.NaN]) {
       const b = computeBudget(v);
       expect(Number.isFinite(b.total)).toBe(true);
       expect(b.total).toBeGreaterThan(0);
       expect(b.items).toBeGreaterThan(0);
+      // 脏值一律回缺省 → waitLogin 必须是正数且等于 total - 3000（绝不回 NaN / 负数）
+      expect(b.waitLogin).toBe(BUDGET.total - LOGIN_RESERVE_MS);
     }
   });
 });
@@ -146,9 +169,15 @@ describe('buildTrialScript：临时 .mjs 的结构（不跑浏览器也要能验
     budget: computeBudget(0),
   });
 
-  it('用持久 profile + 真 Chrome + 有头（三条写死，不许混用自带 Chromium）', () => {
+  it('用持久 profile + 真 Chrome/Edge + 有头（channel 由主进程按浏览器灯下发，不写死）', () => {
     expect(script).toContain('chromium.launchPersistentContext(PROFILE');
-    expect(script).toContain("channel: 'chrome'");
+    // 1.39-④-13e：channel 不再硬编码。灯用的是 findBrowser('chrome') || findBrowser('msedge')，
+    // 脚本却把 channel 写死 'chrome' → 只装 Edge 的机器上「灯绿但脚本必挂」
+    // （unknown/browser-launch-failed，伪装成「体检一直失败」）。
+    expect(script).toContain('channel: CHANNEL');
+    expect(script).toContain("process.env.PM_EL_CHANNEL || 'chrome'");
+    // 证伪：不许为了让这条绿而把实现改回硬编码
+    expect(script).not.toContain("channel: 'chrome'");
     expect(script).toContain('headless: false');
     expect(script).toContain('PM_EL_PROFILE');
   });
@@ -474,5 +503,285 @@ describe('C-08：role 分支不许传空的可访问名过滤器（否则必然 
   it('参数顺序仍然是「角色在前、可访问名在 name 选项」（[A0-6]② 不回退）', () => {
     expect(roleLine).toContain('page.getByRole(it.locator,');
     expect(roleLine).not.toContain('page.getByRole(it.roleName');
+  });
+});
+
+/* ==================================================================
+ * 1.40 ADR-6 / ADR-7 / ADR-8 / ADR-9：登录判据（AC-12 / AC-13 / AC-14 / AC-21）
+ * ================================================================== */
+
+describe('1.40 ADR-6 · loginUrlOf：只作用于 pathname（不含 query/hash）', () => {
+  it('路径段命中：/login、/signin、/sign-in、/sso、/passport', () => {
+    for (const p of ['/login', '/signin', '/sign-in', '/sso', '/passport', '/a/login', '/sso/index']) {
+      expect(loginUrlOf(`https://a.example.com${p}`), p).toBe(true);
+    }
+  });
+
+  it('**去掉 auth**：/auth、/author、/oauth-callback 不再命中（1.39 点验定稿对齐）', () => {
+    for (const p of ['/auth', '/auth/verify', '/author/42', '/oauth-callback']) {
+      expect(loginUrlOf(`https://a.example.com${p}`), p).toBe(false);
+    }
+    expect(AUTH_LOGIN_RE_SOURCE).not.toContain('auth');
+  });
+
+  it('路径段边界：/loginx、/mysso、/login-page 不命中（子串匹配会误判）', () => {
+    for (const p of ['/loginx', '/mysso', '/login-page', '/passports']) {
+      expect(loginUrlOf(`https://a.example.com${p}`), p).toBe(false);
+    }
+  });
+
+  it('query / hash 不参与：/home?next=/login 与 /home#/sso 都不命中', () => {
+    expect(loginUrlOf('https://a.example.com/home?next=/login')).toBe(false);
+    expect(loginUrlOf('https://a.example.com/home#/sso')).toBe(false);
+    // 反过来：pathname 命中时 query 里有什么都不影响
+    expect(loginUrlOf('https://a.example.com/sso?redirect=/home')).toBe(true);
+  });
+
+  it('解析失败 / 空值 → false（绝不抛）', () => {
+    for (const bad of ['', 'not-a-url', 'javascript:alert(1)', null, undefined]) {
+      expect(loginUrlOf(bad as unknown as string), String(bad)).toBe(false);
+    }
+  });
+
+  it('reSource 可注入（供单测造漂移）', () => {
+    expect(loginUrlOf('https://a.example.com/sso', '(^|/)ssox(/|$)')).toBe(false);
+    expect(loginUrlOf('https://a.example.com/ssox', '(^|/)ssox(/|$)')).toBe(true);
+  });
+});
+
+describe('1.40 ADR-6 · loginSignalOf 七步求值（AC-12 / AC-13 / AC-21）', () => {
+  const base = {
+    url: 'https://a.example.com/home',
+    hasVisiblePasswordInput: false,
+    criterionHit: null as number | null,
+    logoutCriterionHit: null as number | null,
+    hasCriterion: false,
+    signedInMarker: false,
+  };
+
+  it('第 1 步（S1-3 保留）：可见密码框一票否决，优先于一切', () => {
+    const r = loginSignalOf({ ...base, hasVisiblePasswordInput: true, criterionHit: 5, hasCriterion: true, signedInMarker: true });
+    expect(r).toMatchObject({ login: true, reason: 'login-form' });
+    // 一票否决时没有 via（via 只属于 criterion-hit）
+    expect(r.via).toBeUndefined();
+  });
+
+  it('第 2 步：配了 criterion 且命中 → login:false / criterion-hit / via=criterion', () => {
+    const r = loginSignalOf({ ...base, hasCriterion: true, criterionHit: 2, url: 'https://a.example.com/sso' });
+    expect(r).toMatchObject({ login: false, reason: 'criterion-hit', via: 'criterion' });
+  });
+
+  it('第 2.5 步（S1-5）：没配 criterion + 内置特征命中 → login:false / criterion-hit / via=builtin', () => {
+    const r = loginSignalOf({ ...base, hasCriterion: false, signedInMarker: true, url: 'https://a.example.com/sso' });
+    expect(r).toMatchObject({ login: false, reason: 'criterion-hit', via: 'builtin' });
+  });
+
+  it('第 2.5 步优先于第 5 步：/sso + 内置特征命中 → 不判 login-url', () => {
+    const r = loginSignalOf({ ...base, signedInMarker: true, url: 'https://a.example.com/sso' });
+    expect(r.reason).not.toBe('login-url');
+    expect(r.login).toBe(false);
+  });
+
+  it('第 3 步：criterion 未命中 + 未登录特征命中 → login:true / logout-criterion-hit', () => {
+    const r = loginSignalOf({ ...base, hasCriterion: true, criterionHit: 0, logoutCriterionHit: 3 });
+    expect(r).toMatchObject({ login: true, reason: 'logout-criterion-hit' });
+  });
+
+  it('第 4 步：criterion 未命中且无未登录特征 → login:true / login-feature-absent', () => {
+    const r = loginSignalOf({ ...base, hasCriterion: true, criterionHit: 0, logoutCriterionHit: null });
+    expect(r).toMatchObject({ login: true, reason: 'login-feature-absent' });
+  });
+
+  it('第 5 步：没配 criterion + 登录 URL + 无内置特征 → login:true / login-url', () => {
+    const r = loginSignalOf({ ...base, url: 'https://a.example.com/sso' });
+    expect(r).toMatchObject({ login: true, reason: 'login-url' });
+  });
+
+  it('第 5 步的 !signedInMarker 保留（冗余但自保，契约明确不许删）', () => {
+    // 直接构造「走到第 5 步时 signedInMarker 为真」的输入（第 2.5 步被 hasCriterion 挡住）
+    const r = loginSignalOf({ ...base, hasCriterion: true, criterionHit: null, signedInMarker: true, url: 'https://a.example.com/sso' });
+    // hasCriterion=true 但 criterionHit=null（没量到）→ 不落第 2/3/4 步，也不落第 5 步（hasCriterion 为真）
+    expect(r).toMatchObject({ login: null, reason: 'no-criterion' });
+  });
+
+  it('第 6 步：其余 → login:null / no-criterion（判断不了，不是「未登录」）', () => {
+    const r = loginSignalOf({ ...base });
+    expect(r).toMatchObject({ login: null, reason: 'no-criterion' });
+    expect(r.via).toBeUndefined();
+  });
+
+  it('via 只在 login===false && reason===\'criterion-hit\' 时有值（其余一律 undefined）', () => {
+    const cases = [
+      { ...base, hasVisiblePasswordInput: true },
+      { ...base, hasCriterion: true, criterionHit: 0, logoutCriterionHit: 1 },
+      { ...base, hasCriterion: true, criterionHit: 0 },
+      { ...base, url: 'https://a.example.com/sso' },
+      { ...base },
+    ];
+    for (const c of cases) expect(loginSignalOf(c).via, JSON.stringify(c)).toBeUndefined();
+  });
+
+  it('reSource 可注入（漂移门）：把 sso 改成 ssox 后第 5 步不再命中', () => {
+    const url = 'https://a.example.com/sso';
+    expect(loginSignalOf({ ...base, url }).reason).toBe('login-url');
+    expect(loginSignalOf({ ...base, url, reSource: '(^|/)ssox(/|$)' }).reason).toBe('no-criterion');
+  });
+});
+
+describe('1.40 ADR-7 · 密码框判据统一到 isVisible（AC-14）', () => {
+  it('VISIBLE_PREDICATE_SRC 在 element-args 里定义（单一真源），口径与 Playwright 对齐', () => {
+    expect(VISIBLE_PREDICATE_SRC).toBe("el.getClientRects().length > 0 && vis !== 'hidden'");
+    expect(VISIBLE_PREDICATE_SRC).not.toContain('opacity');
+  });
+
+  it('体检脚本用 hasVisiblePasswordInput（不再是裸 hasPasswordInput）', () => {
+    const script = buildAuthCheckScript({ url: 'https://a.example.com/x', budget: computeAuthBudget(0) });
+    expect(script).toContain('hasVisiblePasswordInput');
+    // 裸的 `hasPasswordInput:` 字段赋值必须不存在（否则隐藏密码框仍判登录页）
+    expect(script).not.toMatch(/hasPasswordInput\s*:/);
+    // 判据本体来自单一真源
+    expect(script).toContain(VISIBLE_PREDICATE_SRC);
+  });
+
+  it('SIGNED_IN_MARKER_SELECTOR 与 hit-args 的 loggedInMarkers 逐字相同', () => {
+    expect(SIGNED_IN_MARKER_SELECTOR).toBe(
+      '[data-user],[data-current-user],[data-logout],[data-account],' +
+      '[aria-label*="退出"],[title*="退出"],[aria-label*="个人中心"],[title*="个人中心"]'
+    );
+    // 体检脚本注入同一份（脚本里不许有第二份字面量）
+    const script = buildAuthCheckScript({ url: 'https://a.example.com/x', budget: computeAuthBudget(0) });
+    expect(script).toContain(`const SIGNED_IN_MARKER_SELECTOR = ${JSON.stringify(SIGNED_IN_MARKER_SELECTOR)};`);
+  });
+});
+
+describe('1.40 ADR-8 · localStorage 回放（AC-15）', () => {
+  const trial = () => buildTrialScript({ url: 'https://a.example.com/a', items: [{ kind: 'css', locator: '#a' }], budget: computeBudget(0) });
+  const auth = () => buildAuthCheckScript({ url: 'https://a.example.com/a', budget: computeAuthBudget(0) });
+
+  it('两段脚本都有 restoreOrigins，且用 addInitScript（不是 storageState）', () => {
+    for (const [name, src] of [['trial', trial()], ['auth', auth()]] as const) {
+      expect(src, name).toContain('restoreOrigins');
+      expect(src, name).toContain('addInitScript');
+      // 持久 profile 上 storageState 被完全忽略（实测 M-7），不许走那条路。
+      // 只看**代码行**（注释里提到「不用 launchPersistentContext({storageState})」是记录实测结论）
+      const code = src.split('\n').filter((l) => !/^\s*(\*|\/\/)/.test(l)).join('\n');
+      expect(code, name).not.toMatch(/launchPersistentContext\([^)]*storageState/);
+    }
+  });
+
+  it('回放必须在 goto 之前（首帧就要能读到 token）', () => {
+    for (const [name, src] of [['trial', trial()], ['auth', auth()]] as const) {
+      const iRestore = src.indexOf('await restoreOrigins(ctx, state)');
+      const iGoto = src.indexOf('page.goto(TARGET_URL');
+      expect(iRestore, name).toBeGreaterThan(0);
+      expect(iGoto, name).toBeGreaterThan(0);
+      expect(iRestore, `${name}：回放必须在 goto 之前`).toBeLessThan(iGoto);
+    }
+  });
+
+  it('cookies 与 origins 合并成一次读（readStateFile，避免 IO 翻倍与竞态）', () => {
+    for (const [name, src] of [['trial', trial()], ['auth', auth()]] as const) {
+      expect(src, name).toContain('readStateFile');
+      // 只允许一处 readFileSync(STATE_FILE)（在 readStateFile 里）
+      const reads = src.match(/fs\.readFileSync\(STATE_FILE/g) || [];
+      expect(reads.length, `${name}：读存档只许一处`).toBe(1);
+    }
+  });
+
+  it('日志只打计数，不打 localStorage 值（与 restoreCookies 同口径）', () => {
+    for (const [name, src] of [['trial', trial()], ['auth', auth()]] as const) {
+      expect(src, name).toContain('[el-state] restore origins n=');
+      expect(src, name).not.toMatch(/console\.(error|log)\([^)]*localStorage/);
+    }
+  });
+
+  it('origin 精确匹配才写（addInitScript 在每个 frame 都跑）', () => {
+    for (const [name, src] of [['trial', trial()], ['auth', auth()]] as const) {
+      expect(src, name).toContain('location.origin !== origin');
+    }
+  });
+});
+
+describe('1.40 ADR-9 · waitForLogin 触发条件（可见密码框 或 登录URL且无内置特征）', () => {
+  const auth = () => buildAuthCheckScript({ url: 'https://a.example.com/a', budget: computeAuthBudget(0) });
+
+  it('触发条件含 signedInMarker（内置特征出现即不再等）', () => {
+    const src = auth();
+    expect(src).toMatch(/hasVisiblePasswordInput\s*\|\|\s*\(/);
+    expect(src).toContain('signedInMarker');
+  });
+
+  it('signedInMarker 只采集一处（collectDom），两处消费同一份', () => {
+    const src = auth();
+    // 采集函数只有一个：collectDom（ADR-9 代价④：不许各查一次）
+    expect(src).toContain('function collectDom(page)');
+    // 采集点：collectDom 里赋值一次
+    const assigns = src.match(/signedInMarker = true/g) || [];
+    expect(assigns.length).toBe(1);
+    // 两处消费：loginProbeOf（等待循环）与 dom 采集（结论）
+    expect(src).toContain('await collectDom(page)');
+  });
+
+  it('预算不变（AUTH_BUDGET.waitLogin 177s，只改触发条件）', () => {
+    expect(computeAuthBudget(0).waitLogin).toBe(177000);
+  });
+});
+
+describe('1.40 ADR-5 ③ · buildStateSnapshotScript（AC-2）', () => {
+  const script = buildStateSnapshotScript({
+    profileDir: 'C:/work/pw/.pm-profile/p-0123456789abcdef',
+    stateFile: 'C:/work/pw/.pm-profile/p-0123456789abcdef/.pm-state.json',
+  });
+
+  it('生成 .mjs 文本，主进程不 require playwright（脚本自己 import）', () => {
+    expect(script).toContain("import { chromium } from 'playwright';");
+    expect(script).toContain('launchPersistentContext');
+    expect(script).toContain('storageState');
+    expect(script).toContain('@@PM_EL_SNAPSHOT@@');
+  });
+
+  it('headless:true（快照不该弹窗），且 profileDir / stateFile 都来自入参', () => {
+    expect(script).toContain('headless: true');
+    expect(script).toContain('p-0123456789abcdef');
+    expect(script).toContain('.pm-state.json');
+  });
+
+  it('只打计数不打值（与 persistState 同口径）', () => {
+    // 哨兵行里只有 ok / cookies / origins 三个键，且 cookies/origins 是**数字**
+    expect(script).toMatch(/emit\(\{ ok: true, cookies: cookies, origins: origins \}\)/);
+    expect(script).not.toMatch(/JSON\.stringify\(\s*(state|cookies|st)\b/);
+    // 不许把 storageState 的内容打出来
+    expect(script).not.toMatch(/emit\([^)]*st\.cookies/);
+  });
+
+  it('预算缺省 15000，可注入；失败只报 ok:false（不改 state）', () => {
+    expect(script).toContain('const BUDGET = 15000;');
+    const custom = buildStateSnapshotScript({ profileDir: 'C:/p', stateFile: 'C:/p/.pm-state.json', budgetMs: 3000 });
+    expect(custom).toContain('const BUDGET = 3000;');
+    // 失败路径：只 emit ok:false，不抛（调用方据此只打日志）
+    expect(script).toMatch(/emit\(\{ ok: false, error:/);
+  });
+
+  it('入参缺失 → 空串（调用方据此跳过，不 spawn 一个必挂的进程）', () => {
+    expect(buildStateSnapshotScript({ profileDir: '', stateFile: 'C:/x/.pm-state.json' })).toBe('');
+    expect(buildStateSnapshotScript({ profileDir: 'C:/p', stateFile: '' })).toBe('');
+    expect(buildStateSnapshotScript(null as unknown as { profileDir: string; stateFile: string })).toBe('');
+  });
+
+  it('脚本不 import 本仓库任何模块（主进程 / 子进程边界）', () => {
+    const imports = script.match(/^import .*$/gm) || [];
+    expect(imports.length).toBeGreaterThanOrEqual(1);
+    for (const line of imports) expect(line).toMatch(/^import .* from '(playwright|node:[a-z]+)';$/);
+  });
+
+  it('STATE_FILE_NAME 是桶内固定文件名（与试跑/体检同一份）', () => {
+    expect(STATE_FILE_NAME).toBe('.pm-state.json');
+  });
+});
+
+describe('1.40 ADR-4 · pwUnsupported 文案指向手验（AC-11）', () => {
+  it('文案含「正则」与「请在 Playwright 里手验」，不再只说「含动态部分」', () => {
+    expect(ERR.pwUnsupported).toContain('请在 Playwright 里手验');
+    expect(ERR.pwUnsupported).toContain('正则');
   });
 });

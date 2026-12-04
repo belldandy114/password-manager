@@ -64,6 +64,13 @@ export interface PomPage {
   elements: PomElementRow[];
   note?: string;
   updatedAt: string;
+  /**
+   * 1.39.0（⑥-06 / 契约 S6.3 的「等待策略」行）：生成物在 open() 末尾要不要 page.waitForLoadState();。
+   *
+   * **缺省 / 'none' = 零差异**（⑥-06 的「其余输出 MUST 与 1.38 逐字相同」）：
+   * 只有显式 'load' 才多生成一行，所以老数据一个字节都不会变。
+   */
+  waitPolicy?: 'none' | 'load';
 }
 
 /**
@@ -80,6 +87,15 @@ export const KINDS: ReadonlyArray<{ id: PomLocatorKind; label: string }> = POM_L
 /** kind 归一（[A0-3]）：脏值 / 缺值 / 大小写与空白差异一律当 `css`，与生成器、主进程同一函数 */
 export { normalizeLocatorKind };
 
+/**
+ * 1.39.0（⑥-01 / ⑥-04）：定位器优先级与 baseUrl 归一**只有一份实现**（在 `utils/codegen/pageobject.ts`），
+ * 这里再导出给渲染层用 —— 与 `KINDS` / `normalizeLocatorKind` 的既有做法一致：
+ * 采集、回灌、自动补全建议三处必须选同一套 kind，否则同一个元素会按不同优先级落库。
+ *
+ * **只用于「新采集 / 回灌 / 自动补全建议」**（⑥-02）：MUST NOT 拿它改写已落库元素的 kind。
+ */
+export { LOCATOR_KIND_PRIORITY, pickKindByPriority, normalizeBaseUrl } from '../../utils/codegen/pageobject';
+
 /** 上限（契约 §1.2 [C-27]） */
 export const MAX_PAGES = 200;
 export const MAX_ELEMENTS = 200;
@@ -94,6 +110,56 @@ export const MAX_ELEMENTS = 200;
  * 值**不进 vault、不进备份、不进导出**（方案 §12.7：那个目录含登录 cookie）。
  */
 export const EL_WORK_DIR_KEY = 'pm.el.workDir';
+
+/* ================================================================
+   解析规则帮助（元素库自建常量，不 import hitPanelModel —— 跨边界）
+   ================================================================ */
+
+/**
+ * 「解析规则 / 能力边界」弹窗的唯一文案源。
+ *
+ * 为什么放这里：元素库、粘贴导入、录制回灌三处都要引用同一套边界说明，而设置页已经
+ * 依赖本模块（`EL_WORK_DIR_KEY`）；它保持零 React / 零 IPC / 零跨模块 UI 依赖，
+ * 放进 `hitPanelModel.ts` 会打破「点验模型只服务点验面板」的边界。
+ *
+ * 文案口径与既有实现一致（不新造规则）：
+ * - iframe 链：应用内试跑/点验只作用于当前 frame，`frameLocator()` 链归「未执行」；
+ * - shadow DOM：CDP 点验不穿透 shadow root，`>> shadow=` 链不在试跑白名单；
+ * - Playwright 链：整行原文存 `kind:'pw'`，换行/控制字符被 `validatePage` 拦下；
+ * - 变量插值 / `filter({has})` / 未知方法：解析得出但跑不了，记 skip + 原因；
+ * - `kind:'role'` 必须填可访问名；xpath 不写 `xpath=` 前缀（生成器会加）。
+ */
+export interface ParseRuleGroup {
+  title: string;
+  lines: readonly string[];
+}
+
+export const PARSE_RULES: readonly ParseRuleGroup[] = [
+  {
+    title: 'iframe / shadow DOM 边界',
+    lines: [
+      '应用内「试跑」与「点验」只作用于当前 frame；frameLocator / iframe 链无法在应用内真跑，按「未执行」显示，不计入命中数。',
+      '「点验」走本机浏览器 CDP，不穿透 shadow root；含 shadow 的链请以 Playwright 实跑结果为准，不要用应用内的「未命中」下结论。',
+      '需要跨 frame / shadow 的元素：把整条链原样存为「Playwright 链（pw）」，到 Playwright 中验证。',
+    ],
+  },
+  {
+    title: 'Playwright 语法边界',
+    lines: [
+      '「Playwright 链（pw）」存一行 JS 链，不能含换行或控制字符；生成物原样输出，应用内不做命中数回填。',
+      '变量插值（如 `${i}`）、filter({ has })、未知方法：可以解析成候选，但应用内试跑会记「未执行」并带上原因，绝不显示成 0 命中。',
+      'getByRole / locator / getByText 等白名单链由既有解析器归一；一条链里的动作方法（click / fill）不进定位器。',
+    ],
+  },
+  {
+    title: '字段填写规则',
+    lines: [
+      '类型选「角色（role）」时必须填可访问名（role 字段），最多 40 个字符；否则保存会被拦下。',
+      'xpath 类型不要再写 xpath= 前缀（生成器会加）；css / text / label / placeholder / alt / title / testid 各按占位提示填写。',
+      '重复定位器（同类型 + 同定位器）会在元素表里标出所在页与行号；同名页面与超限数据由保存校验拦下。',
+    ],
+  },
+];
 
 /* ================================================================
    纯校验（页面内做字段级校验；[C-23] 明确字段校验在渲染层）
@@ -228,6 +294,8 @@ export function cleanPageForWrite(draft: PomPage): PomPage {
       ...(el.checkedAt ? { checkedAt: el.checkedAt } : {}),
       ...(el.note ? { note: el.note } : {}),
     })),
+    // 1.39.0（⑥-06）：等待策略是**可选**字段，只有显式 'load' 才落库（缺省不写 = 老数据字节不变）
+    ...(draft.waitPolicy === 'load' ? { waitPolicy: 'load' as const } : {}),
     updatedAt: new Date().toISOString(),
   };
 }

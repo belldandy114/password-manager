@@ -9,8 +9,16 @@
 
 /** 忙文案（与 `electron/element-args.js` 的 `ERR.busy` 逐字相同，同源单测锁死） */
 export declare const BUSY_TEXT: string;
-/** 占用类型白名单（`openSessions()` 的 `kind` 只回这两个值） */
-export declare const LOCK_KINDS: Array<'trial' | 'auth'>;
+/**
+ * 占用类型白名单（`openSessions()` 的 `kind` 只会是这里的值）。
+ *
+ * 1.39.0（契约 ③-11a / 裁决 C2）：由 `['trial','auth']` **additive 扩展**为
+ * `['trial','auth','hit','codegen']`。为什么四值而不是三值：`auth`（体检）是 1.37 已交付的
+ * 既有值，删它属破坏性变更；`hit`（点验）本轮**只进枚举与声明、不产生该 kind 的会话**
+ * （点验仍用独立 profile、不受桶锁约束，C4：隔离是有意的，不改）。
+ * 消费方（`el:profile-bucket` 的 `openSession.kind`）必须按「未知值降级处理」写。
+ */
+export declare const LOCK_KINDS: Array<'trial' | 'auth' | 'hit' | 'codegen'>;
 /**
  * 锁键分隔符（NUL `\u0000`）。
  *
@@ -45,12 +53,12 @@ export interface LockOpenSession {
   hash: string;
   /** ISO 时间串 */
   since: string;
-  kind: 'trial' | 'auth';
+  kind: 'trial' | 'auth' | 'hit' | 'codegen';
 }
 
 export interface ProfileLock {
   /** 持**该桶锁**跑 fn（试跑 / 体检 / 迁移 / 删单桶）；忙立即回 busy */
-  withBucket<T>(root: string, hash: string, fn: () => T | Promise<T>, kind?: 'trial' | 'auth'): Promise<LockOk<T> | LockBusy>;
+  withBucket<T>(root: string, hash: string, fn: () => T | Promise<T>, kind?: 'trial' | 'auth' | 'hit' | 'codegen'): Promise<LockOk<T> | LockBusy>;
   /** 持**根锁**跑 fn（整根清理 / 索引重建）；与该根下所有桶锁互斥 */
   withRoot<T>(root: string, fn: () => T | Promise<T>): Promise<LockOk<T> | LockBusy>;
   /** 只查不占：不给 hash = 问整根；给了 = 问那一桶 */

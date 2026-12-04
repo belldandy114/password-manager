@@ -13,6 +13,7 @@
  * 也不会为了展示而多调一次解密接口。
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { setAutoUnlockAvailability } from '../../utils/autoLockState';
 import { useToast } from '../../hooks/useToast';
 import { formatDateTime } from '../../utils/time';
 import type { AutoUnlockReasonCode, AutoUnlockStatus } from '../../types';
@@ -73,7 +74,9 @@ export function AutoUnlockCard() {
   const passwordRef = useRef<HTMLInputElement>(null);
 
   const enabled = !!status?.enabled;
-  const available = status ? status.available !== false : false;
+  // N5（第 2 轮评审）：这一处本地推导也必须是严格 === true ——
+  // 之前只改了「写进共享态」的两处 feeder，UI 自己那份仍是 !== false（缺字段 → 开关可用），与判定式方向相反。
+  const available = status ? status.available === true : false;
 
   const refresh = useCallback(async () => {
     try {
@@ -81,6 +84,14 @@ export function AutoUnlockCard() {
       if (r.success && r.data) {
         setStatus(r.data);
         setLoadError('');
+        /*
+         * 需求①（契约 ①-02 / ①-04 / AC-AL-03）：`auth:auto-unlock-status` 的**第二处**调用点。
+         * 开启/关闭成功后 `refresh()` 会走到这里，于是 gate 的三个输入里有两个立刻更新 ——
+         * 关闭免密后「同一个进程内下一次判定就恢复自动锁定」，不需要重启、不需要重新登录。
+         * （第三处调用 = 启动时序，在 App.tsx；轮询里 0 命中，AC-AL-08 静态判据。）
+         */
+        // R7（AR-04）：严格 === true（与 store 的收口一致）—— 缺字段不得被当成「可用」
+        setAutoUnlockAvailability({ available: r.data.available === true, enabled: r.data.enabled === true });
       } else {
         setLoadError(r.error || '读取启动免密状态失败');
       }
@@ -149,6 +160,10 @@ export function AutoUnlockCard() {
           {/* 代价必须常显，不能只写进 title（关键信息不得只靠 hover） */}
           <div className="au-cost" data-au-cost="1">
             ⚠ 代价：任何能登录本机这个账号的人，都能打开本应用看到里面的密码。公共/共享电脑不要开启。
+          </div>
+          {/* 需求①第二轮：关掉免密即恢复自动锁定的契约要在按钮旁常显；永不自动锁定开关另行优先 */}
+          <div className="text-sm text-muted au-relock-hint" data-au-relock-hint="1">
+            关闭后自动锁定将恢复（若设置里开了「永不自动锁定」，仍按该设置不锁）
           </div>
           {enabled && status?.updatedAt && (
             <div className="text-sm text-muted au-updated" data-au-updated="1">

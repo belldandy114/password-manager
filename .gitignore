@@ -85,3 +85,10 @@ scripts/.tmp-bg.png
 **/__buckets.json
 **/__buckets.json.tmp
 
+# 1.39.0（评审 S-02）：录制产物——里面是 codegen 生成的 *.js，**含录制期间的真实键入值**
+# （page.fill('#pwd', '…') 就是明文口令）。它落在用户自选的工作目录，很容易正好是某个 git 仓库，
+# 所以必须默认忽略；与 .pm-profile/ 同一待遇（那份是 cookie，这份是键入值）。
+.pm-codegen/
+.pm-codegen*
+**/.pm-codegen/
+

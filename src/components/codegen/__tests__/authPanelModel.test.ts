@@ -21,13 +21,13 @@ import {
 describe('四态映射：标签 + 语义 class', () => {
   it('四种 verdict 各一个标签，且互不相同', () => {
     const labels = (['logged-in', 'logged-out', 'unknown', 'env-missing'] as const).map((v) => authVerdictView(v).label);
-    expect(labels).toEqual(['已登录', '未登录', '无法判断（技术异常）', '环境缺失']);
+    expect(labels).toEqual(['已登录', '未登录', '无法判断', '环境缺失']);
     expect(new Set(labels).size).toBe(4);
   });
 
   it('未传 / 未知 verdict → 按「环境异常」显示（绝不落到「已登录」）', () => {
-    expect(authVerdictView(undefined).label).toBe('无法判断（技术异常）');
-    expect(authVerdictView('weird' as never).label).toBe('无法判断（技术异常）');
+    expect(authVerdictView(undefined).label).toBe('无法判断');
+    expect(authVerdictView('weird' as never).label).toBe('无法判断');
     for (const v of ['logged-in', 'logged-out', 'unknown', 'env-missing'] as const) {
       expect(AUTH_VERDICT_VIEW[v].label).not.toBe('');
     }
@@ -61,7 +61,7 @@ const CONTRACT_MSGS: Array<[Parameters<typeof authMessageText>[0], string, strin
   ['logged-out', 'login-feature-absent', '未登录：页面上找不到已登录特征。请先到「试跑」重新登录；登录后仍这样，请确认「已登录特征」元素是否还对'],
   ['logged-out', 'logout-criterion-hit', '未登录（命中未登录特征），请到「试跑」登录后重试'],
   ['logged-out', 'both-feature-absent', '未登录：已登录特征与未登录特征都没命中。请先到「试跑」重新登录；登录后仍这样，请确认两条特征元素是否还对'],
-  ['logged-out', 'no-criterion', '未登录（没有配置「已登录特征」，按未登录处理）：请到「试跑」打开页面登录一次'],
+  ['unknown', 'no-criterion', '无法判断：没配置「登录特征」，没有依据下结论。请在「登录态体检」面板把「登录后才会出现的元素」填一条，再体检一次'],
   ['logged-out', 'bucket-missing', '未登录：这个站点的这个账号还没有登录态目录，请到「试跑」登录一次'],
   ['unknown', 'browser-launch-failed', '无法判断：浏览器没能启动，请重试（若一直失败请检查本机 Chrome 是否可用）'],
   ['unknown', 'navigation-failed', '无法判断：页面没能打开（超时或导航失败），请重试'],
@@ -123,7 +123,9 @@ describe('§4.5 文案：主进程给什么就显示什么（渲染层零复制�
 describe('§4.5 红线表：双面断言', () => {
   const loggedOut = [
     'login-form', 'login-url', 'login-feature-absent', 'logout-criterion-hit',
-    'both-feature-absent', 'no-criterion', 'bucket-missing',
+    'both-feature-absent', 'bucket-missing',
+    // ④-15（AR-03）：no-criterion 已搬到 unknown —— 它不再是「未登录」，
+    // 所以不能再进这组「logged-out 红线」断言（否则就是把新判决按旧口径判红）。
   ];
 
   it('红线①：logged-out 不出现「选择器未命中 / 没命中这条定位器」，且必须含「未登录」', () => {
@@ -179,29 +181,33 @@ describe('§4.5 红线表：双面断言', () => {
    ================================================================ */
 describe('Q6：没证据 = 按未登录处理（不是环境异常，也不是「已确认未登录」）', () => {
   it('两种情形都被标成 fail-closed，且都落到 logged-out 方向', () => {
-    expect(authIsFailClosed('no-criterion')).toBe(true);
+    // ④-15（AR-03）：no-criterion 现在是 unknown，「按未登录处理」对它与事实不符 → 不再 fail-closed
+    expect(authIsFailClosed('no-criterion')).toBe(false);
     expect(authIsFailClosed('both-feature-absent')).toBe(true);
     expect(authIsFailClosed('login-form')).toBe(false);
-    for (const reason of ['no-criterion', 'both-feature-absent']) {
+    for (const reason of ['both-feature-absent']) {
       expect(shownText('logged-out', reason)).toMatch(/未登录/);
       expect(authActions('logged-out', reason).length).toBeGreaterThan(0);
     }
   });
 
-  it('no-criterion 的文案明说「按未登录处理」', () => {
-    expect(shownText('logged-out', 'no-criterion')).toContain('按未登录处理');
+  it('no-criterion 的文案改成「判断不了 + 去配特征」，不再出现「按未登录处理」（④-15 / AR-03）', () => {
+    const msg = shownText('unknown', 'no-criterion');
+    expect(msg).toMatch(/无法判断/);
+    expect(msg).not.toMatch(/按未登录处理/);
+    expect(msg).toMatch(/登录态体检|登录后才会出现的元素/); // 指向「去配置已登录特征」
   });
 
-  it('它们不在 unknown 组里（unknown 只剩三类技术异常）', () => {
+  it('no-criterion 已在 unknown 组里（unknown 四类），bucket-missing 仍留 logged-out', () => {
     // A-10 收口后，reason→文案的映射不在渲染层了；这里改为核对「契约夹具」的分组事实
     const unknownReasons = CONTRACT_MSGS.filter(([v]) => v === 'unknown').map(([, r]) => r).sort();
-    expect(unknownReasons).toEqual(['browser-launch-failed', 'navigation-failed', 'script-error']);
+    expect(unknownReasons).toEqual(['browser-launch-failed', 'navigation-failed', 'no-criterion', 'script-error']);
     const loggedOutReasons = CONTRACT_MSGS.filter(([v]) => v === 'logged-out').map(([, r]) => r);
-    expect(loggedOutReasons).toContain('no-criterion');
+    expect(loggedOutReasons).not.toContain('no-criterion'); // ④-15：已搬到 unknown
     expect(loggedOutReasons).toContain('both-feature-absent');
     expect(loggedOutReasons).toContain('bucket-missing'); // Q2：桶没了也是未登录，不是 unknown
-    // 分组事实也不该混：no-criterion 不在 unknown 组里
-    expect(unknownReasons).not.toContain('no-criterion');
+    // ④-15 的分组事实：no-criterion 属于 unknown
+    expect(unknownReasons).toContain('no-criterion');
   });
 
   it('停在登录页只要一个动作（不用给「确认特征」）', () => {

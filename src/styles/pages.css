@@ -1610,13 +1610,16 @@
 
 /* ---------------- 19.6 表格 ---------------- */
 .tbl {
-  font-size: 12.8px;
+  /* 1.40 · F6（方案-元素库-1.40-界面 §1.4）：12.8px → T2 12.5，与同表输入框（13→12.5）同档，
+     消除「只读格比输入格大 0.2px」的错位 */
+  font-size: var(--fs-sm);
   border-collapse: separate;
   border-spacing: 0;
 }
 
 .tbl th {
-  font-size: 11px;
+  /* 1.40 · F1（同上 §1.4）：11px → T1 11.5（--fs-xs） */
+  font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.05em;
   color: var(--text-muted);

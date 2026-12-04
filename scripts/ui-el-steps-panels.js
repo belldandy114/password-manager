@@ -121,6 +121,36 @@ const setNativeValue = `(el, v) => {
     console.error(`✗ 找不到 Electron 可执行文件：${EXE}\n  源码态请先 npm ci；打包态请先 npm run pack 并加 USE_PACKED=1`);
     process.exit(1);
   }
+/* 1.39.0（t15）：**陈旧构建守卫**。
+   * 界面门量的是 dist 产物；若 dist 比 src/electron 旧，量到的是上一版界面 —— 这类"幽灵红"最容易被
+   * 当成实现缺陷（t9 就踩过一次：同一份 src、两次跑出 11px / 34px 两种结论）。
+   * 默认拒绝跑（exit 4）；确需对旧产物取证时设 PM_ALLOW_STALE_DIST=1。 */
+  const newestSrc = (() => {
+    let newest = 0; let newestFile = '';
+    const walk = (dir) => {
+      if (!fs.existsSync(dir)) return;
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) { walk(full); continue; }
+        if (!/\.(tsx?|jsx?|css)$/.test(ent.name)) continue;
+        const m = fs.statSync(full).mtimeMs;
+        if (m > newest) { newest = m; newestFile = full; }
+      }
+    };
+    walk(path.join(ROOT, 'src'));
+    walk(path.join(ROOT, 'electron'));
+    return { newest, newestFile };
+  })();
+  const distAt = fs.statSync(path.join(ROOT, 'dist', 'index.html')).mtimeMs;
+  if (newestSrc.newest > distAt && process.env.PM_ALLOW_STALE_DIST !== '1') {
+    console.error('✗ dist 比源码旧：量到的会是上一版界面（幽灵红的主要来源之一）');
+    console.error('  dist/index.html      ' + new Date(distAt).toISOString());
+    console.error('  最新源码             ' + new Date(newestSrc.newest).toISOString() + '  ' + path.relative(ROOT, newestSrc.newestFile));
+    console.error('  处理：先 npm run build:renderer；确需对旧产物取证时设 PM_ALLOW_STALE_DIST=1');
+    process.exit(4);
+  }
+  if (newestSrc.newest > distAt) console.log('⚠ PM_ALLOW_STALE_DIST=1：正用旧 dist 取证（结论只对这份产物有效）');
+
   if (!fs.existsSync(path.join(ROOT, 'dist', 'index.html'))) {
     console.error('✗ 没有 dist/index.html：先跑 npm run build:renderer（源码态强制加载构建产物，见 PM_USE_DIST 注释）');
     process.exit(1);
@@ -189,6 +219,32 @@ const setNativeValue = `(el, v) => {
   }
   const unlocked = await waitFor(`!!document.querySelector('.nav-item')`, 15000);
   check('① 解锁成功（进入主界面，侧栏出现）', unlocked === true);
+
+  /*
+   * ①b 点掉「先设置用例库目录」首启引导（1.39.0 / t17：**快照同框污染**的根因）
+   *
+   * 背景：解锁后 App 会查一次 casesConfig，没配过就弹 `Modal title="先设置用例库目录"`（src/App.tsx:682-685）。
+   * 这个弹窗带 `div.modal-overlay`（fixed），而我们**后面还要再打开一次「粘贴导入」弹窗**拍第二张快照 ——
+   * 两个 overlay 同时留在 DOM 里，几何门就会把「首启弹窗盖住的正文」算成 `fixed-covers-text`，
+   * 于是 paste-dialog 面凭空多出若干条红（红里能读到「稍后再说 / 选择目录」「注意：用例库是明文目录…」）。
+   * 修法：**拍任何快照之前**先点「稍后再说」，把首启弹窗关掉（只影响快照造态，不改产品行为）。
+   */
+  const casesPromptGone = await (async () => {
+    const appeared = await waitFor(`(() => {
+      const btns = [...document.querySelectorAll('.modal button')];
+      return btns.some((b) => (b.textContent || '').trim() === '稍后再说');
+    })()`, 8000);
+    if (!appeared) return 'absent';
+    const clicked = await ev(`(() => {
+      const b = [...document.querySelectorAll('.modal button')].find((x) => (x.textContent || '').trim() === '稍后再说');
+      if (b) b.click();
+      return !!b;
+    })()`);
+    await sleep(500);
+    const stillThere = await ev(`[...document.querySelectorAll('.modal button')].some((b) => (b.textContent || '').trim() === '稍后再说')`);
+    return clicked && !stillThere ? 'dismissed' : 'still-open';
+  })();
+  check('①b 首启「先设置用例库目录」弹窗已点掉（快照同框污染）', casesPromptGone !== 'still-open', String(casesPromptGone));
 
   /* ---------------- ② 种子数据：一个元素库页面 + 工作目录 ---------------- */
   const seeded = await ev(`(async () => {
@@ -395,12 +451,41 @@ const setNativeValue = `(el, v) => {
    * 那条红在豁免表里按「模态设计」登记）。
    */
   const dumpHtml = async (keepModal) => ev(`(() => {
+    // 1.39.0（t15）裁剪伪红标注：只标「自身 ≥24px 且被裁到 <24px」的交互控件（详见 dumpHtml 上方注释）
+    const TAP = 24;
+    const clipper = (v) => v === 'hidden' || v === 'clip';
+    const marked = [];
+    const interactive = document.querySelectorAll('a[href],button,input,select,textarea,summary,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[tabindex]:not([tabindex="-1"])');
+    for (const el of interactive) {
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) continue;
+      let vis = { x: r.x, y: r.y, w: r.width, h: r.height };
+      for (let par = el.parentElement; par && par !== document.documentElement; par = par.parentElement) {
+        const pcs = getComputedStyle(par);
+        const ox = pcs.overflowX, oy = pcs.overflowY;
+        if (!clipper(ox) && !clipper(oy)) continue;
+        const a = par.getBoundingClientRect();
+        // 退化包装层（自身高/宽 <24px 的 overflow:hidden 壳）不算"裁切边界"：它要么不裁，要么整片不可见，
+        // 与「控件跨在滚动容器边界上」不是同一件事（1.39.0 t15：不把这类算进标注，避免把标注做成乱标）。
+        if (a.height < 24 || a.width < 24) continue;
+        if (clipper(ox)) { const left = Math.max(vis.x, a.x), right = Math.min(vis.x + vis.w, a.x + a.width); vis = { x: left, y: vis.y, w: Math.max(0, right - left), h: vis.h }; }
+        if (clipper(oy)) { const top = Math.max(vis.y, a.y), bottom = Math.min(vis.y + vis.h, a.y + a.height); vis = { x: vis.x, y: top, w: vis.w, h: Math.max(0, bottom - top) }; }
+      }
+      const rawMin = Math.min(r.width, r.height);
+      const visMin = Math.min(vis.w, vis.h);
+      if (rawMin >= TAP && visMin > 0 && visMin < TAP) {
+        const why = 'clip-artifact raw=' + Math.round(r.width) + 'x' + Math.round(r.height) + ' visible=' + Math.round(vis.w) + 'x' + Math.round(vis.h);
+        el.setAttribute('data-ui-geometry-ignore', why);
+        const cls = (typeof el.className === 'string' && el.className.trim()) ? '.' + el.className.trim().split(/\s+/).join('.') : '';
+        marked.push(el.tagName.toLowerCase() + cls + ' ' + why);
+      }
+    }
     const clone = document.documentElement.cloneNode(true);
     clone.querySelectorAll('script').forEach(n => n.remove());
     clone.querySelectorAll('[hidden]').forEach(n => n.remove());
     clone.querySelectorAll('[class*="toast"]').forEach(n => n.remove());
     ${keepModal ? '' : "clone.querySelectorAll('.modal-overlay, .modal').forEach(n => n.remove());"}
-    return '<!doctype html>' + clone.outerHTML;
+    return JSON.stringify({ html: '<!doctype html>' + clone.outerHTML, marked });
   })()`);
 
   const writeSnapshot = async (tag, vp, keepModal) => {
@@ -408,7 +493,11 @@ const setNativeValue = `(el, v) => {
       width: vp.width, height: vp.height, deviceScaleFactor: 1, mobile: false,
     });
     await sleep(600);
-    const html = await dumpHtml(keepModal);
+    const dumped = JSON.parse(await dumpHtml(keepModal));
+    const html = dumped.html;
+    const marks = dumped.marked || [];
+    marks.forEach((m) => console.log(`  · 裁剪伪红已标注（自身≥24px，可见<24px）：${m}`));
+    if (marks.length) console.log(`  · 本张快照共标注 ${marks.length} 条裁剪伪红（快照里可 grep data-ui-geometry-ignore）`);
     const file = path.join(ROOT, `${OUT_BASE}-${tag}-${vp.name}.html`);
     fs.writeFileSync(
       file,

@@ -10,6 +10,9 @@ import { accelFromKeyEvent, accelLabel, isImeClash, sameAccel } from '../utils/h
 import { DEFAULT_KEYBINDINGS, findConflicts } from '../utils/keybindings';
 import { applyTheme, applyAccent, applyDensity, ACCENTS } from '../utils/theme';
 import { logWarn } from '../utils/log';
+// 需求①（契约 ①-13 / ①-11d）：自动锁定块的两条常显提示要靠 gate 的当前值
+import { AUTOLOCK_NOTICE_TEXT, decideAutoLockGate } from '../utils/autoLockGate';
+import { useAutoLockSnapshot } from '../utils/autoLockState';
 import { formatDateTime, formatHm } from '../utils/time';
 import { runEnvProbeOnce } from '../utils/envSchedule';
 import { useEnvProbeStore, formatAt } from '../store/envProbeStore';
@@ -84,6 +87,17 @@ function fmtEta(seconds: number): string {
 export function Settings() {
   const settings = useStore(s => s.settings);
   const updateSettings = useStore(s => s.updateSettings);
+  /**
+   * 需求①：设置页只**读** gate（判定式仍只有一处：`utils/autoLockGate.ts`），
+   * 用来决定「自动锁定」块要不要挂常显提示。这里传 `isLocked: false`：
+   * 设置页只能在解锁态打开，`suppressed-manual` 对它没有意义。
+   */
+  const autoLockSnap = useAutoLockSnapshot();
+  const autolockGate = decideAutoLockGate({
+    available: autoLockSnap.available,
+    enabled: autoLockSnap.enabled,
+    sessionOrigin: autoLockSnap.sessionOrigin,
+  });
 
   /* ---- 自定义背景（1.30.0） ---- */
   const [bgInfo, setBgInfo] = useState<{ dataUrl: string; width: number; height: number; original?: { width: number; height: number } } | null>(null);
@@ -164,6 +178,10 @@ export function Settings() {
   const hkCaptureRef = useRef<HTMLDivElement>(null);
   const [passwordAutoHideDelay, setPasswordAutoHideDelay] = useState(settings.passwordAutoHideDelay);
   const [autoLockDelay, setAutoLockDelay] = useState(settings.autoLockDelay);
+  /** 需求①第二轮：自动锁定总开关；false = 永不自动锁定，delay 保留最后一次合法值 */
+  const [autoLockEnabled, setAutoLockEnabled] = useState(settings.autoLockEnabled !== false);
+  /** 安全 UI：清除两套 profile 的确认中/进行中 */
+  const [clearingProfiles, setClearingProfiles] = useState(false);
   const [defaultViewMode, setDefaultViewMode] = useState(settings.defaultViewMode);
   const [minimizeToTray, setMinimizeToTray] = useState(settings.minimizeToTray);
   const [closeToTray, setCloseToTray] = useState(settings.closeToTray);
@@ -474,6 +492,64 @@ export function Settings() {
     return true;
   };
 
+  /** 写入边界：0 = 关闭自动锁定，delay 不写 0，保留 settings 里最后一个合法 1~60 值 */
+  const legalAutoLockDelay = () => {
+    const n = Number(settings.autoLockDelay);
+    return Number.isInteger(n) && n >= 1 && n <= 60 ? n : 5;
+  };
+  const commitAutoLock = async (enabled: boolean, delay: number) => {
+    const keep = legalAutoLockDelay();
+    const nextDelay = enabled ? delay : keep;
+    setAutoLockEnabled(enabled);
+    setAutoLockDelay(nextDelay);
+    const ok = await persist({ autoLockEnabled: enabled, autoLockDelay: nextDelay });
+    if (!ok) return;
+    addToast(
+      enabled ? `已设为 ${nextDelay} 分钟后自动锁定` : '已开启「永不自动锁定」（原分钟数已保留）',
+      enabled ? 'success' : 'info',
+    );
+  };
+  /** 数字框失焦：0 → 关闭；1~60 → 开启；其它值明确报错，不再 Math.max 静默改值 */
+  const commitAutoLockDelayInput = async () => {
+    const n = Number(autoLockDelay);
+    if (n === 0) { await commitAutoLock(false, legalAutoLockDelay()); return; }
+    if (!Number.isInteger(n) || n < 1 || n > 60) {
+      setAutoLockDelay(legalAutoLockDelay());
+      addToast('自动锁定请填 1~60 的整数分钟；填 0 表示永不自动锁定', 'error');
+      return;
+    }
+    await commitAutoLock(true, n);
+  };
+
+  /** 安全 UI：二次确认后清掉点验 + 试跑两套 profile 的 cookie（不碰元素库与密码库） */
+  const clearAllLoginState = () => {
+    ask({
+      title: '清除登录态',
+      message: '这会清除点验与试跑两套 profile 的 cookie（含登录态体检桶与索引），下次需要在试跑窗口重新登录。元素库与密码库不受影响。',
+      confirmText: '清除登录态',
+      danger: true,
+      onOk: async () => {
+        setClearingProfiles(true);
+        try {
+          // 裁决：沿用现有 elProfileClear，dir 必传（localStorage 工作目录），scope:'all' 清两套 profile。
+          let dir = '';
+          try { dir = localStorage.getItem(EL_WORK_DIR_KEY) || ''; } catch { dir = ''; }
+          if (!dir) {
+            addToast('还没选 Playwright 工作目录，无法定位登录态：去「数据与备份」选一个再清', 'error');
+            return;
+          }
+          const r = await window.electronAPI.elProfileClear({ dir, scope: 'all' });
+          if (!r.success) { addToast(r.error || '清除登录态失败', 'error'); return; }
+          addToast('已清除点验与试跑两套 profile 的登录态', 'success');
+        } catch (e) {
+          addToast('清除登录态失败：' + (e instanceof Error ? e.message : String(e)), 'error');
+        } finally {
+          setClearingProfiles(false);
+        }
+      },
+    });
+  };
+
   const saveDirSetting = async (key: 'notesDir', dir: string) => {
     const ok = await persist({ [key]: dir } as Partial<AppSettings>, dir ? '目录已更新' : '已改回默认位置');
     if (!ok) return;
@@ -740,7 +816,9 @@ export function Settings() {
     const prefs = {
       clipboardClearDelay: Math.max(5, Math.min(300, clipboardClearDelay)),
       passwordAutoHideDelay: Math.max(3, Math.min(120, passwordAutoHideDelay)),
-      autoLockDelay: Math.max(1, Math.min(60, autoLockDelay)),
+      // 关闭自动锁定时不写输入框里的 0：保留最后一次合法分钟数，重新打开即恢复
+      autoLockEnabled,
+      autoLockDelay: autoLockEnabled ? Math.max(1, Math.min(60, Number(autoLockDelay) || 5)) : legalAutoLockDelay(),
       defaultViewMode,
       minimizeToTray,
       closeToTray,
@@ -978,16 +1056,72 @@ export function Settings() {
               </button>
             </div>
             <h3 style={{ marginTop: 24 }}>自动锁定</h3>
+            {/*
+              需求① 的两条常显提示（契约 ①-13 / ①-11d）：
+              - gate = suppressed-autologin → 「免密生效期不锁」，文案逐字（AC-AL-11 按 textContent 全等断言）；
+              - available=false 且 enabled=true → 安全兜底「照常生效」（AC-AL-07）。
+              两条都不靠 hover / 不靠日志：这是本轮唯一「关掉一条安全防线」的地方，代价必须写在界面上
+              （与 AutoUnlockCard 的「代价常显」同一口径）。
+            */}
+            {autolockGate.gate === 'suppressed-autologin' && (
+              <div className="dev-banner is-warn mt-8" role="status" data-autolock-notice>
+                <Icons.lock size={14} />
+                <div className="text-sm">{AUTOLOCK_NOTICE_TEXT.suppressed}</div>
+              </div>
+            )}
+            {autolockGate.available === false && autolockGate.enabled === true && (
+              <div className="dev-banner is-error mt-8" role="alert" data-autolock-notice="unavailable">
+                <Icons.lock size={14} />
+                <div className="text-sm">{AUTOLOCK_NOTICE_TEXT.unavailable}</div>
+              </div>
+            )}
             <div className="setting-row">
               <div>
                 <div className="setting-label">自动锁定 (分钟)</div>
-                <div className="setting-desc">无操作后自动锁定应用</div>
+                <div className="setting-desc">无操作后自动锁定应用；填 1~60 的整数，填 0 即关闭自动锁定</div>
               </div>
               <div className="setting-control">
-                <input type="number" value={autoLockDelay} onChange={e => setAutoLockDelay(Number(e.target.value))} onBlur={() => void persist({ autoLockDelay: Math.max(1, Math.min(60, Number(autoLockDelay) || 5)) })} min={1} max={60} aria-label="自动锁定分钟数" />
+                <input
+                  type="number"
+                  value={autoLockDelay}
+                  onChange={e => setAutoLockDelay(Number(e.target.value))}
+                  onBlur={() => void commitAutoLockDelayInput()}
+                  min={1}
+                  max={60}
+                  step={1}
+                  aria-label="自动锁定分钟数"
+                  data-autolock-delay="1"
+                />
                 <span className="text-sm text-muted">分钟</span>
               </div>
             </div>
+            <div className="setting-row">
+              <div>
+                <div className="setting-label">永不自动锁定</div>
+                <div className="setting-desc">
+                  开启后任何空转时长都不会自动锁定；关闭它（或把上面分钟数填 1~60）即恢复自动锁定。
+                  这是主动降低一道安全防线，公共/共享电脑请保持关闭。
+                </div>
+              </div>
+              <div className="setting-control">
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    checked={!autoLockEnabled}
+                    onChange={e => void commitAutoLock(!e.target.checked, legalAutoLockDelay())}
+                    aria-label="永不自动锁定"
+                    data-autolock-never="1"
+                  />
+                  <span className="switch-slider" />
+                </label>
+              </div>
+            </div>
+            {!autoLockEnabled && (
+              <div className="dev-banner is-warn mt-8" role="status" data-autolock-notice="disabled">
+                <Icons.lock size={14} />
+                <div className="text-sm">永不自动锁定已开启：应用不会因空闲而锁定，请离开座位时手动点「立即锁定」。</div>
+              </div>
+            )}
             <h3 style={{ marginTop: 24 }}>剪贴板</h3>
             <div className="setting-row">
               <div>
@@ -1067,6 +1201,23 @@ export function Settings() {
                 卡片是独立组件（契约 D9），Settings.tsx 只做引用；
                 开关真源是 autologin.json，不在 AppSettings 里（D2）。 */}
             <AutoUnlockCard />
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-label">清除登录态</div>
+                <div className="setting-desc">
+                  同时清除点验与试跑两套 profile 的 cookie（含登录态体检桶），下次要在试跑窗口重新登录。元素库与密码库不受影响。
+                </div>
+              </div>
+              <button
+                className="btn btn-sm btn-secondary"
+                onClick={clearAllLoginState}
+                disabled={clearingProfiles}
+                data-clear-profiles="1"
+              >
+                {clearingProfiles ? '清除中…' : '清除登录态'}
+              </button>
+            </div>
 
             <h3 style={{ marginTop: 24 }}>密码显示</h3>
             <div className="setting-row">

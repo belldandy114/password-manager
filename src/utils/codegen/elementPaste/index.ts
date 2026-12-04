@@ -18,10 +18,19 @@ export { parsePlaywright, parsePlaywrightReport } from './parsePlaywright';
 export { parsePython } from './parsePython';
 export { parseJava } from './parseJava';
 export { parseHtml } from './parseHtml';
-export { scanLine, splitArgs, camelOf, normKey, unquoteLiteral, targetOfText, type ScannedCall, type ScannedLine } from './scan';
+export { scanLine, splitArgs, camelOf, normKey, unquoteLiteral, targetOfText, regexLiteralOf, regexTextOf, type ScannedCall, type ScannedLine } from './scan';
 export {
   mapChain, mapCall, parseRoleSpec, cssOrXpath, renderPlaywrightJs,
   isAction, isLocatorMethod, hasLocatorSegment, skipReasonOf, dedupeCandidates, dedupeKey,
   LOCATOR_METHODS, INDEX_METHODS, ACTION_METHODS,
   type ParsedSegment, type ParsedLine, type MapContext,
 } from './mapChain';
+export {
+  POM_JSON_FORMAT, POM_JSON_VERSION, POM_CONFLICT_LABEL, POM_KIND_LABELS,
+  buildPomExport, parsePomImport, findPomConflicts, mergePomPages,
+  type PomLibExport, type PomImportResult, type PomConflictStrategy, type PomConflict,
+} from './pomJson';
+export {
+  TRIAL_WRITEBACK_FIELDS, trialSettled, trialSignature, applyTrialWriteback,
+  type TrialWritebackRow, type TrialWritebackResult,
+} from './trialWriteback';

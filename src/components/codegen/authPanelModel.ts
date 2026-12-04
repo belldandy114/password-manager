@@ -5,12 +5,18 @@
  * 判据面——「不许把未登录写成选择器未命中」「unknown 不许暗示登录结论」「env-missing 与
  * browser-launch-failed 要分开引导」全是**对文案的断言**。写在组件里就没法锁，只能靠人眼看。
  *
- * v2 的四条硬分界（都写成可断言的形式）：
- * 1. `logged-out` 覆盖「未登录」**和「按未登录处理」**：`no-criterion`（没配特征）、
- *    `both-feature-absent`（两条特征都没命中）、`bucket-missing`（桶被清了）都在这一组（Q2 / Q6）；
- * 2. `unknown` **只**剩三类技术异常：`browser-launch-failed` / `navigation-failed` / `script-error`；
+ * **1.39.0 的四条分界**（④-15 把 no-criterion 从 logged-out 搬到 unknown 之后的口径；
+ * 1.37 那版「no-criterion 归按未登录处理」已作废，别再按它写断言）：
+ * 1. `logged-out` = **有证据说明没登录**：`login-form` / `login-url` / `login-feature-absent` /
+ *    `logout-criterion-hit` / `both-feature-absent`（两条特征都配了、都没命中）/ `bucket-missing`；
+ * 2. `unknown` = **判断不了**，四类：三类技术异常（`browser-launch-failed` / `navigation-failed` /
+ *    `script-error`）+ **`no-criterion`（没配「已登录特征」= 没有判据，不是技术异常）**；
+ *    后者的短标签是「未体检（未配置判据）」，下一步指向「去配特征」而不是「重试/查页面」；
  * 3. `env-missing` 是**探测期**缺件（一个子进程都没起），文案必须说缺什么，不是「无法判断」（Q7）；
  * 4. 两种「起不来」给**不同的下一步**：没装 → 去装；装了但起不来 → 去排查（Q7）。
+ *
+ * 另：`authIsFailClosed` 现在**只**对 `both-feature-absent` 为真 —— no-criterion 已是 unknown，
+ * 再挂「按未登录处理」就是同一结论上三句互相拆台（AR-03 的原话）。
  */
 
 /* ================================================================
@@ -93,7 +99,7 @@ export const AUTH_VERDICT_VIEW: Record<AuthVerdict, { label: string; cls: string
   'logged-in': { label: '已登录', cls: 'is-ok' },
   'logged-out': { label: '未登录', cls: 'is-error' },
   // t30 / A-11：不能与 env-missing 的「环境缺失」只差一字（用户分不清「重试」还是「去装」）
-  unknown: { label: '无法判断（技术异常）', cls: 'is-warn' },
+  unknown: { label: '无法判断', cls: 'is-warn' },
   'env-missing': { label: '环境缺失', cls: 'is-unknown' },
 };
 
@@ -191,27 +197,59 @@ export function authNextSteps(
       log ? `应用日志：${log}` : '应用日志：<数据目录>/logs/app.log（设置 → 数据与备份 里能看到数据目录）',
     ];
   }
+  /*
+   * ④-15 / ②-03c（AR-03）：`no-criterion` 搬到 `unknown` 之后，这一步的语义变了 ——
+   * 「没配已登录特征」**不是**技术异常，也**不是**「页面或网络有问题」，用户要做的是
+   * 「去配置判据」。旧文案（「不是登录态的问题」）恰恰把最该说的这句推反了。
+   */
+  if (v === 'unknown' && r === 'no-criterion') {
+    return [
+      '去「登录态体检」面板，把「已登录特征」填一条**登录后才会出现的元素**（如 #user-menu）——没配判据没法判断登录态',
+      '填完点「再体检一次」',
+      log ? `应用日志：${log}` : '应用日志：<数据目录>/logs/app.log',
+    ];
+  }
   if (v === 'unknown') {
     return [
-      '重试一次；连续失败说明页面或网络有问题，不是登录态的问题',
+      '重试一次；连续失败说明页面或网络有问题（这条与「登录态」无关）',
       log ? `应用日志：${log}` : '应用日志：<数据目录>/logs/app.log',
     ];
   }
   return [];
 }
 
-/** 界面短标签 + 语义 class（未知 verdict 一律按环境异常显示，不猜成已登录） */
-export function authVerdictView(verdict: AuthVerdict | undefined): { label: string; cls: string } {
-  return AUTH_VERDICT_VIEW[normalizeVerdict(verdict)];
+/**
+ * 界面短标签 + 语义 class（未知 verdict 一律按「判断不了」显示，不猜成已登录）。
+ *
+ * AR-03：`unknown` + `no-criterion` 有**专属短标签**「未体检（未配置判据）」——
+ * 它既不是「已登录/未登录」，也不是「技术异常」，用户要看懂「是没配判据，不是页面坏了」。
+ * 传了 `reason` 才会区分；不传时仍回到泛化的「无法判断」（老调用点零改动）。
+ */
+export function authVerdictView(
+  verdict: AuthVerdict | undefined,
+  reason?: AuthReason,
+): { label: string; cls: string } {
+  const v = normalizeVerdict(verdict);
+  if (v === 'unknown' && normalizeReason(reason) === 'no-criterion') {
+    return { label: '未体检（未配置判据）', cls: 'is-warn' };
+  }
+  return AUTH_VERDICT_VIEW[v];
 }
 
 /**
- * 「按未登录处理」要不要显式写出来（Q6：`no-criterion` / `both-feature-absent` 不是
- * 「确认未登录」，而是 fail-closed 到可恢复的那一侧，界面必须让用户知道这一点）。
+ * 「按未登录处理」要不要显式写出来（Q6 / ④-15，AR-03）。
+ *
+ * 1.37 的语义：`no-criterion` / `both-feature-absent` 不是「确认未登录」，而是 fail-closed 到
+ * 可恢复的那一侧。**1.39 改了 `no-criterion` 的判决**（④-15：没配判据 = 判断不了 → 落到
+ * `unknown`），于是「按未登录处理」这句话对它**不再成立** —— 它现在挂在 `unknown` 上，
+ * 界面上同时出现「无法判断」+「按未登录处理」两句互相拆台（AR-03 的原话）。
+ *
+ * 保留 `true` 的只有 `both-feature-absent`：已登录特征与未登录特征**都配了**但都没命中，
+ * 这是「有证据但都没命中」，按未登录处理仍然是对的。
  */
 export function authIsFailClosed(reason: AuthReason | undefined): boolean {
   const r = normalizeReason(reason);
-  return r === 'no-criterion' || r === 'both-feature-absent';
+  return r === 'both-feature-absent';
 }
 
 /**

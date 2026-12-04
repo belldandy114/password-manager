@@ -225,6 +225,16 @@ function clearCaches() {
   // 元素库 A₂（[A2-12]）：锁定即关点验浏览器 —— 锁完之后主进程拿不到 vault 明文，
   // 那个还带页面登录态、对本机开放调试端口的浏览器只剩风险、没有收益。
   try { stopHitSessionForLock(); } catch { /* 锁定路径不许抛 */ }
+  // 1.39.0（评审 R3 / S-03）：录制中的 codegen 是**外部进程**，`stopCodegenForExit` 原先只接
+  // `will-quit` → 锁定后那个带着登录态、不受本窗口控制的浏览器仍然活着。锁定与「点验」同一待遇。
+  // 这里走同步兜底杀树（app 不退出也要立刻断开），与 AR-06 的退出路径例外同一口径。
+  try { stopCodegenForExit('lock'); } catch { /* 锁定路径不许抛 */ }
+  // 1.39 / S2.1：试跑 / 体检也是外部 node 子进程，句柄注册在统一 owner 里。
+  // 锁定路径同步收尾（不 await）：owner 只调各来源提供的 stopSync，不做全盘进程盘点。
+  try {
+    browserSessionOwner.stopSync('trial', 'lock');
+    browserSessionOwner.stopSync('auth', 'lock');
+  } catch { /* 锁定路径不许抛 */ }
   keyCache = null;
   keyMemo.clear();
   vaultCache = { password: null, data: null };
@@ -798,6 +808,8 @@ function saveSettings(settings) {
 const DEFAULT_SETTINGS = {
   clipboardClearDelay: 30,
   passwordAutoHideDelay: 10,
+  // 永不锁定：true（缺省）= 沿用自动锁定；false = 渲染层不得启动自动锁定定时器。
+  autoLockEnabled: true,
   autoLockDelay: 5,
   defaultViewMode: 'card',
   defaultEnvFilter: 'all',
@@ -1659,8 +1671,11 @@ const { registerBrowserIpc, findBrowser } = require('./ipc-browser');
 const { registerJmeterIpc } = require('./ipc-jmeter');
 const { registerJmxLibIpc } = require('./ipc-jmxlib');
 const { registerScanIpc } = require('./ipc-scan');   // 本地测试资产工作站（13 项）：4 个新 IPC 域，W1 只接线
-const { registerElementIpc } = require('./ipc-element');   // 元素库 · 定位/试跑（B8）：el:* 4 条通道
+const { registerElementIpc, stopCodegenForExit } = require('./ipc-element');   // 元素库 · 定位/试跑（B8）：el:* 4 条通道
 const { registerHitIpc, stopHitSessionForLock } = require('./ipc-hit');   // 元素库 A₂：el:hit-test（CDP 点验，1 条通道）
+const hitSession = require('./hit-session');   // 点验会话状态（统一 owner 的 hit 句柄来源）
+const browserSessionOwner = require('./browser-session-owner');  // 四来源统一会话表
+const { registerBrowserSessionIpc } = require('./ipc-browser-session');  // el:browser-session / el:session-import
 const { registerTdgIpc } = require('./ipc-tdg');
 const { registerSystemIpc } = require('./ipc-system');
 const { registerCodelabIpc } = require('./ipc-codelab');
@@ -2318,7 +2333,13 @@ function setupIpcHandlers() {
   registerJmxLibIpc({ ipcMain, dialog, shell, getWindow: () => mainWindow, dataDir: DATA_DIR });
   registerScanIpc({ getMainWindow: () => mainWindow });   // W1 只接线（占位）：业务分别落在 W5 / W6-B / W6-A / W2-B
   // 元素库 · 定位/试跑（B8）：试跑用 which('node') + 临时 .mjs 跑 Playwright，主进程不引浏览器库
-  registerElementIpc({ getMainWindow: () => mainWindow });
+  // 1.39.0（评审 AR2-01 补充）：注入 isUnlocked —— 锁定态不许起录制（与 ipc-hit 同一写法）。
+  // 不传 = fail-closed（录制按钮恒回「先解锁」），所以这行是功能可用性的前提，不能漏。
+  registerElementIpc({
+    getMainWindow: () => mainWindow,
+    isUnlocked: () => currentPassword !== null,
+    dataDir: DATA_DIR,   // scope:'hit'/'all' 的清理目标由主进程算，渲染层只给 scope
+  });
   // 元素库 A₂ · CDP 点验（[A2-1] 单通道 3 op）：起用户本机 Chrome/Edge → 连 CDP → 注入固定脚本 → 回报事实 → 干净退出。
   // 浏览器路径表复用 ipc-browser 的 findBrowser；vault 读与审计注入进来（域模块看不到本文件的模块级状态）。
   registerHitIpc({
@@ -2331,6 +2352,19 @@ function setupIpcHandlers() {
     audit: (entry) => appendAudit(entry),
     log: (msg) => console.log(msg),
   });
+
+  // 统一 owner 的 hit 句柄：点验的三级 stop / 双校验策略仍在 hit-session.js，这里只做登记。
+  browserSessionOwner.start('hit', {
+    status: () => hitSession.status(),
+    stop: (reason) => hitSession.stopSession(reason || 'owner'),
+    stopSync: (reason) => { hitSession.stopSessionSync(reason || 'quit'); return { success: true }; },
+  });
+  registerBrowserSessionIpc({
+    isUnlocked: () => currentPassword !== null,
+    owner: browserSessionOwner,
+    dataDir: DATA_DIR,
+  });
+
   registerTdgIpc({ getMainWindow: () => mainWindow });
 
   // 1.36.0：UI 录制器整块下线（会话管理器 / 5 条 invoke / record:event 推送 / 四个停录触发源）。
@@ -2404,6 +2438,8 @@ app.on('before-quit', () => { isQuitting = true; });
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   destroyTray();
+  // 1.39.0（③）：录制中的 codegen 是外部进程 —— 不留「带着登录态、不受本窗口控制」的浏览器活过应用
+  try { stopCodegenForExit('quit'); } catch { /* 退出路径上不许抛 */ }
 });
 
 app.on('window-all-closed', () => {

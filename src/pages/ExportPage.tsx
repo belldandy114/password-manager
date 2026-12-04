@@ -5,6 +5,8 @@ import { ToastContainer } from '../components/Toast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { callIpc } from '../utils/ipc';
 import { localDay } from '../utils/time';
+import { buildPomExport, POM_JSON_FORMAT } from '../utils/codegen/elementPaste';
+import type { PomPage } from '../components/codegen/pomModel';
 
 /** 明文导出的格式显示名（保存对话框的过滤器名与按钮文案共用） */
 const FORMAT_LABEL: Record<string, string> = {
@@ -20,6 +22,40 @@ export function ExportPage() {
   const [exportPassword, setExportPassword] = useState('');
   const [showPasswordConfirm, setShowPasswordConfirm] = useState(false);
   const [showSecurityWarning, setShowSecurityWarning] = useState(false);
+  const [pomBusy, setPomBusy] = useState(false);
+
+  /**
+   * 元素库 JSON 导出：**与密码备份解耦**。
+   *
+   * 读的是 `wsGet('pomPages')`（与元素库同一真源），写盘复用既有的 `dialogSaveFile +
+   * fileWrite`，不新造 IPC，也不经过 `exportEncrypted/exportPlain`（那两条只给网址条目）。
+   */
+  const doPomExport = async () => {
+    setPomBusy(true);
+    try {
+      const res = await window.electronAPI.wsGet('pomPages');
+      if (!res.success || !Array.isArray(res.data)) {
+        addToast(`读取元素库失败：${res.error || '主进程没有返回数据'}`, 'error');
+        return;
+      }
+      const payload = buildPomExport(res.data as PomPage[]);
+      const saveResult = await window.electronAPI.dialogSaveFile({
+        defaultName: `pom-element-lib-${localDay()}.json`,
+        filters: [{ name: 'POM 元素库 JSON', extensions: ['json'] }],
+      });
+      if (saveResult.canceled || !saveResult.filePath) return;
+      const written = await callIpc(() => window.electronAPI.fileWrite({
+        filePath: saveResult.filePath!,
+        content: JSON.stringify(payload, null, 2),
+      }));
+      if (!written.ok) { addToast(`导出失败：${written.error}`, 'error'); return; }
+      addToast(`元素库 JSON 导出成功（${payload.pomPages.length} 个页面）`, 'success');
+    } catch (e) {
+      addToast(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    } finally {
+      setPomBusy(false);
+    }
+  };
 
   const handleEncryptedExport = async () => {
     if (!exportPassword) { addToast('请设置导出密码', 'error'); return; }
@@ -197,6 +233,18 @@ export function ExportPage() {
             </button>
           </div>
         )}
+
+        <div className="settings-section">
+          <h3>元素库 POM JSON（独立于密码备份）</h3>
+          <p className="text-sm text-muted" style={{ marginBottom: 12 }}>
+            只导出页面 / baseUrl / 元素（含 kind、role、来源与上次试跑结果）。
+            格式标记为 <code>{POM_JSON_FORMAT}</code>，不包含账号密码或加密备份内容；
+            可在「导入数据 → 元素库 POM JSON」原样导回。
+          </p>
+          <button className="btn btn-secondary" onClick={() => void doPomExport()} disabled={pomBusy}>
+            {pomBusy ? '导出中…' : '导出元素库 JSON'}
+          </button>
+        </div>
       </div>
 
       {/* Password confirm for encrypted export */}

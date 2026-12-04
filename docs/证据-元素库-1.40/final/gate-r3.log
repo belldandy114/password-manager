@@ -1,0 +1,22 @@
+
+=== [门禁 1200x800] ui-geometry · settled ===
+豁免：原始 🔴 8 → 按表扣除 8 → 剩余 0（放行）
+exit=0
+
+=== [门禁 1200x800] ui-geometry · paste-dialog ===
+豁免：原始 🔴 67 → 按表扣除 67 → 剩余 0（放行）
+exit=0
+
+=== [门禁 1200x800] ui-detect · settled ===
+汇总：🔴 0 · 🟡 0
+exit=0
+
+=== [门禁 1200x800] ui-detect · paste-dialog ===
+汇总：🔴 0 · 🟡 0
+exit=0
+
+================ 门禁结论（只看 1200×800）================
+ui-geometry · settled：原始 🔴 8 → 扣除 8 → 剩余 0
+ui-geometry · paste-dialog：原始 🔴 67 → 扣除 67 → 剩余 0
+ui-detect · 两面：未豁免 0 条；🟡 0 条为登记过的存量红（归属见豁免表 §2）
+✓ 两门在门禁尺寸全部通过（exit 0）

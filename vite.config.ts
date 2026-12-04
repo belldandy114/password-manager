@@ -29,6 +29,14 @@ export default defineConfig({
     port: 5173
   },
   test: {
+    // Vitest 5.1.0 在 Windows 非 ASCII 路径下会把 worker 注册的全局 API 与测试文件里
+    // `import ... from 'vitest'` 加载成两个模块实例，后者 runner 未初始化，
+    // describe 处抛 "Cannot read properties of undefined (reading 'config')"、0 用例收集。
+    // globals + 仅测试作用域的裸导入别名，让所有 import 复用 worker 已注册的同一套 API。
+    globals: true,
+    alias: [
+      { find: /^vitest$/, replacement: path.resolve(__dirname, './scripts/vitest-globals-shim.ts') },
+    ],
     // 既有工具层测试仍在 node 环境；组件测试文件用 @vitest-environment jsdom 单独声明
     environment: 'node',
     pool: 'forks',

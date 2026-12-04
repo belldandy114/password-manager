@@ -1,0 +1,9 @@
+{
+  "findings": [],
+  "waived": [],
+  "unverified": [
+    "⚪ 未执行（无法扫描）：dist/ui-el-steps-settled-1200x800.html —— 扫描未完成（exit 1）：Warning: cannot access dist/ui-el-steps-settled-1200x800.html",
+    "   这道门依赖 npx 拉取 impeccable（需要网络与 Node 18.19+）；离线环境请改用几何门，或先联网装一次。"
+  ],
+  "summary": "🔴 0 · 🟡 0"
+}

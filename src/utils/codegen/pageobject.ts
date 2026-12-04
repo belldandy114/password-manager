@@ -24,6 +24,36 @@ import {
   camelCase, javaIdentifier, javaPackageSegment, javaString, pascalCase,
   type GenOk, type GenFail,
 } from './escape';
+import { javaComment } from './javaComment';
+
+/**
+ * 1.40（契约 §1.3 ADR-3 决策 3 / 方案 §3.4）：**子串匹配**的 kind 清单（6 种）。
+ *
+ * 依据是 `locatorExpr` 的生成分支（本文件 485–524）：
+ * `getByText` / `getByRole(name)` / `getByLabel` / `getByPlaceholder` / `getByAltText` / `getByTitle`
+ * 在 Playwright 里都是**子串、忽略大小写**匹配；`css` / `xpath` / `pw` 由选择器或链本身决定唯一性，
+ * `testid` 是 `data-testid` 全等 —— 这四种**不是**子串匹配，不许混进来。
+ *
+ * 用途只有两处（都是「显式标注」，不改任何生成语义）：
+ * 1. 生成物文件头的一行注释（`generatePageObject`）；
+ * 2. 元素表「子串匹配 · 可能多命中」标签的判定（`ElementTable.tsx`）。
+ *
+ * ⚠️ 为什么 `exact` 不进数据模型（裁决 ③）：元素库只存 `(kind, locator, roleName)`，
+ * 原录制写法若带 `exact: true`，语义更严；这里**不存该选项**，改为在界面上显式标注
+ * 「可能多命中」，让用户自己决定换 css 或把文本写长。逐条标注需要加字段，与裁决 ③ 冲突。
+ */
+export const SUBSTRING_KINDS: readonly PomLocatorKind[] = [
+  'text', 'role', 'label', 'placeholder', 'alttext', 'title',
+];
+
+/**
+ * 生成物文件头的固定注释（契约 ADR-3 决策 3 的**逐字**文案）。
+ *
+ * 为什么是页面级一行、而不是按元素逐条标注：`reason` 不进库（`PomElementRow` 没有该字段），
+ * 逐条标注需要加字段，与裁决 ③ 冲突。页面级一行足以让读生成物的人知道「role 是子串匹配」。
+ */
+export const SUBSTRING_HEADER_NOTE =
+  '// 注意：role 定位按 Playwright 默认（子串、忽略大小写）匹配，可能多命中；需要精确匹配请改用 css 或 pw 链';
 
 /**
  * 元素种类：**10 种**（契约 [A0-1]，`[Z-1]` 追认）。
@@ -81,6 +111,54 @@ export function normalizeLocatorKind(raw: unknown): PomLocatorKind {
   return (KIND_IDS.includes(s) ? s : 'css') as PomLocatorKind;
 }
 
+/* ================================================================
+ * 1.39.0（⑥）定位器优先级 —— 单一真源
+ * ================================================================ */
+
+/**
+ * 1.39-⑥-01 / ⑥-02：**定位器优先级表**（契约 §6.2，单一真源）。
+ *
+ * 用途只有一个：**新采集 / 回灌 / 自动补全建议**时在多个候选里选 kind。
+ * **MUST NOT** 用它改写已落库元素的 `kind` —— 那是用户数据，改了就等于悄悄换掉既有生成物。
+ *
+ * 顺序即优先级（越小越稳）：role > label > testid > placeholder > alttext > title >
+ * text > css > xpath。`pw` 不在这张表里：它不参与降级（[A0-6] 保留原因：用户手写的链比
+ * 任何自动选择都更贴近意图，见 `pickKindByPriority` 的短路）。
+ */
+export const LOCATOR_KIND_PRIORITY: readonly PomLocatorKind[] = [
+  'role', 'label', 'testid', 'placeholder', 'alttext', 'title', 'text', 'css', 'xpath',
+];
+
+/**
+ * 1.39-⑥-01：在候选里按优先级选一个 kind（纯函数，零依赖）。
+ *
+ * 规则（写完就锁在单测里）：
+ *  1. 任一条 `kind === 'pw'` 且 locator 非空 → **直接返回 `'pw'`**（不参与降级）；
+ *  2. 否则取「优先级最高且 locator 非空」的那条；
+ *  3. 全空 / 空数组 → `'css'`（与 `normalizeLocatorKind` 的兜底一致）。
+ *
+ * @param candidates 候选（脏数据一律容忍：非对象、kind 不在清单里、locator 非字符串都当空）
+ * @returns 选中的 kind
+ */
+export function pickKindByPriority(candidates: readonly unknown[]): PomLocatorKind {
+  const list = Array.isArray(candidates) ? candidates : [];
+  const rows: { kind: PomLocatorKind; hasLocator: boolean }[] = [];
+  for (const raw of list) {
+    const c = raw && typeof raw === 'object' ? (raw as { kind?: unknown; locator?: unknown }) : {};
+    const kind = normalizeLocatorKind(c.kind);
+    const hasLocator = typeof c.locator === 'string' && c.locator.trim() !== '';
+    rows.push({ kind, hasLocator });
+  }
+  // ① pw 短路：用户手写的链优先于任何自动选择
+  if (rows.some((r) => r.kind === 'pw' && r.hasLocator)) return 'pw';
+  // ② 按优先级取第一个有 locator 的
+  for (const kind of LOCATOR_KIND_PRIORITY) {
+    if (rows.some((r) => r.kind === kind && r.hasLocator)) return kind;
+  }
+  // ③ 兜底
+  return 'css';
+}
+
 export interface PomElement {
   /** 展示名，写在方法注释里；没有 ASCII 时也用作方法名的来源之一 */
   name: string;
@@ -122,12 +200,18 @@ function baseNameOf(el: PomElement, displayName: string): string {
 export interface PageObjectInput {
   className: string;
   packageName?: string;
-  /** 页面地址（写进 open()） */
+  /** 页面地址（写进 `DEFAULT_BASE_URL` 常量 + `open()`） */
   baseUrl: string;
   /** 页面名，用于类注释 */
   pageName: string;
   elements: PomElement[];
   lang?: 'java';
+  /**
+   * 1.39.0（契约 S6.3「等待策略」）：`open()` 末尾要不要补 `page.waitForLoadState();`。
+   *
+   * **缺省 / `'none'` = 零差异**（⑥-06：其余输出与 1.38 逐字相同）；只有 `'load'` 多一行。
+   */
+  waitPolicy?: 'none' | 'load';
 }
 
 /* ================================================================
@@ -473,6 +557,45 @@ function locatorExpr(el: PomElement, warnings: string[], displayName: string): s
    文件规范（[C-102]）
    ================================================================ */
 
+/**
+ * 1.39.0（评审 S-05）：把**外部输入**安全地放进 Java 注释体。
+ *
+ * 为什么必须做：`pageName` / 元素名 / 定位器都会原样拼进 `/** … *\/` 与 `/** 元素：… *\/`。
+ * 只要用户（或粘贴导入的脚本）里带一个 `*\/`，注释就地闭合，**后面的内容变成可执行代码** ——
+ * 一个「生成 POM」的功能变成了往 Java 文件里注入任意语句的入口。
+ *
+ * 处理三条（都是必须的，少一条都能被绕）：
+ *   ① `*\/` → `* \/`（打断注释终止符，最核心）；
+ *   ② 换行 → 空格（否则能伪造 `*\/` 换行后再开新注释，把判据搞乱）；
+ *   ③ 截断长度（注释不承载信息量，防超长行把文件搞崩）。
+ *
+ * @param {unknown} raw
+ * @param {number} [max]
+ * @returns {string}
+ */
+/* S2-03（第 2 轮评审）：转义实现已上移到 `./javaComment`，与 RestAssured 生成器共用一份。
+   `export { javaComment }` 保留是为了不动既有 import 点（测试里有人从 pageobject 拿它）。 */
+export { javaComment };
+
+/**
+ * 1.39.0（⑥-06a）：`baseUrl` 归一 —— **去尾斜杠、保留 path**。
+ *
+ * 为什么归一：`https://host/` 与 `https://host` 是同一个地址，但生成进常量后是两串不同的字面量，
+ * 会让「同一个页面的两次生成」产生无意义 diff。只砍尾部 `/`（含多个），**不动**协议、host、
+ * query、hash 与中间路径 —— 那不是本函数该管的语义。
+ *
+ * @param {string} raw 已 trim 过的 baseUrl
+ * @returns {string}
+ */
+export function normalizeBaseUrl(raw: string): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  // 只砍末尾的斜杠；`https://host/` → `https://host`，`https://host/app/` → `https://host/app`
+  const cut = s.replace(/\/+$/, '');
+  // 全是斜杠的脏值（`/`、`//`）→ 原样返回，避免把输入清成空串后悄悄改变行为
+  return cut || s;
+}
+
 /** UTF-8 无 BOM、LF、末尾恰好一个换行、行尾无空格 */
 export function normalizeJava(text: string): string {
   const body = text
@@ -503,6 +626,8 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
   const pkg = normalizePackage(input.packageName, 'pages');
   const pkgPath = pkg.split('.').join('/');
   const baseUrl = String(input.baseUrl ?? '').trim();
+  // 1.39.0（⑥-06a）：归一（去尾斜杠、保留 path）—— 常量里存归一后的值，`open()` 与重载都用它
+  const defaultBaseUrl = normalizeBaseUrl(baseUrl);
   const pageName = String(input.pageName ?? '').trim() || className;
   const elements = Array.isArray(input.elements) ? input.elements : [];
 
@@ -530,7 +655,10 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
     const expr = locatorExpr(el, warnings, displayName);
     methods.push(
       [
-        `    /** 元素：${displayName}（${el.kind}=${String(el.locator ?? '')}） */`,
+        // 1.39.0（评审 S-05）：注释体里的三处都是外部输入 → 一律过 javaComment（打断 */ 逃逸）。
+        // 格式**一字不改**（`（kind=locator）` 无空格）：改格式会让 6 份 golden 全部变红，
+        // 而 ⑥-06a 只允许「常量 1 行 + 重载 2 行」那三行差异。
+        `    /** 元素：${javaComment(displayName)}（${javaComment(el.kind)}=${javaComment(el.locator)}） */`,
         `    public Locator ${methodName}() {`,
         `        return ${expr};`,
         '    }',
@@ -551,8 +679,15 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
   if (usesAria) lines.push('import com.microsoft.playwright.options.AriaRole;');
   lines.push(
     '',
+    /*
+     * 1.40（契约 §1.3 ADR-3 决策 3）：文件头一行固定注释，**页面级、不按元素逐条**。
+     * 位置固定在 import 之后、类 javadoc 之前 —— 读生成物的人第一眼就能看到这条口径，
+     * 而它不参与任何定位语义（纯注释，Java 侧零行为变化）。
+     */
+    SUBSTRING_HEADER_NOTE,
+    '',
     '/**',
-    ` * ${className}：${pageName} 的 Page Object（由「测试中台」从元素库生成）。`,
+    ` * ${javaComment(className)}：${javaComment(pageName)} 的 Page Object（由「测试中台」从元素库生成）。`,
     ' *',
     ' * <p>用法：',
     ' * <pre>',
@@ -562,7 +697,13 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
     ' * </pre>',
     ' */',
     `public class ${className} {`,
-    '',
+  );
+  // 1.39.0（⑥-06a 的 +1 行）：类体开头的默认地址常量。
+  // 位置就在 `private final Page page;` 之前；baseUrl 为空时**一行都不生成**
+  // （⑥-06b：退化行为与 1.38 逐字相同，连空行位置都不变）。
+  if (defaultBaseUrl) lines.push(`    private static final String DEFAULT_BASE_URL = ${javaString(defaultBaseUrl)};`);
+  else lines.push('');
+  lines.push(
     '    private final Page page;',
     '',
     `    public ${className}(Page page) {`,
@@ -571,9 +712,25 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
     '',
     '    /** 打开页面（baseUrl 由生成时填写，改地址只改这一处） */',
     '    public void open() {',
-    `        page.navigate(${javaString(baseUrl)});`,
-    '    }',
   );
+  // ±0 行：这行是**替换**（原来直接写字符串字面量），不是新增
+  lines.push(`        page.navigate(${defaultBaseUrl ? 'DEFAULT_BASE_URL' : javaString(baseUrl)});`);
+  // 1.39.0（契约 S6.3「等待策略」）：只有显式 'load' 才多一行（缺省零差异，⑥-06）
+  if (input.waitPolicy === 'load') lines.push('        page.waitForLoadState();');
+  lines.push('    }');
+  // 1.39.0（⑥-06a 的 +2..+3 行）：`open(String)` 重载（多环境 / 录制回放时用别的地址）。
+  //
+  // 严格的形状约束（⑥-06a「多一行少一行都不通过」）：这里**恰好三行** ——
+  // 签名 + `page.navigate(url);` + `}`，**不写 javadoc、不额外加空行**
+  // （空行由后面那段 `''` 提供，所以两个 open 方法之间仍有一个空行分隔）。
+  // 另注意 ⑥-05：**只生成方法，不生成 `private Locator xxx` 字段**（Locator 存字段会被当元素快照）。
+  if (defaultBaseUrl) {
+    lines.push(
+      '    public void open(String url) {',
+      '        page.navigate(url);',
+      '    }',
+    );
+  }
 
   if (methods.length) {
     lines.push('', methods.join('\n\n'));

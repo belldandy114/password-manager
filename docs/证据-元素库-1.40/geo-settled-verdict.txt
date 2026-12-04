@@ -1,0 +1,49 @@
+🔴 [small-tap] geo-settled.json @ 1200x800｜div#pg-body-el-table > div.el-note > button.el-note-toggle — 命中区 75×6px
+🟡 [tiny-text] geo-settled.json @ 1200x800｜nav.sidebar-nav.sidebar-nav-groups > div.sidebar-group > button.sidebar-group-title > span — font-size 11.5px
+🟡 [tiny-text] geo-settled.json @ 1200x800｜nav.sidebar-nav.sidebar-nav-groups > div.sidebar-group > button.sidebar-group-title > span.sidebar-group-chevron — font-size 9px
+🟡 [long-line] geo-settled.json @ 1200x800｜div.pg > div.pg-head > div.pg-head-l > h2.pg-title — 单行约 100 字符（900px / 18px）
+🟡 [tiny-text] geo-settled.json @ 1200x800｜div.split > section.pnl > header.pnl-head > span.pnl-meta — font-size 11.5px
+🟡 [tiny-text] geo-settled.json @ 1200x800｜div.pnl-body.flush > div.dev-list > div.dev-list-item.is-on > span.dev-list-count — font-size 11.5px
+🟡 [tiny-text] geo-settled.json @ 1200x800｜div > section.pnl.el-grp > div.pnl-head.el-grp-head > span.pnl-meta — font-size 11.5px
+🟡 [tiny-text] geo-settled.json @ 1200x800｜div#pg-body-el-table > div.grid2 > div.field > span.field-label — font-size 11.5px
+🟡 [tiny-text] geo-settled.json @ 1200x800｜div#pg-body-el-table > div.tool-inline.mt-16 > span.dev-tag.is-unknown — font-size 11.5px
+🟡 [tiny-text] geo-settled.json @ 1200x800｜table.tbl > thead > tr > th — font-size 11.5px
+🟡 [tiny-text] geo-settled.json @ 1200x800｜button#pg-head-el-hit > span.pnl-meta — font-size 11.5px
+🟡 [tiny-text] geo-settled.json @ 1200x800｜section.el-hit > div.el-hit-bar > span.el-hit-tag-wire > span.dev-tag.is-unverified — font-size 11.5px
+🟡 [tiny-text] geo-settled.json @ 1200x800｜button#pg-head-el-auth > span.pnl-meta — font-size 11.5px
+🟡 [long-line] geo-settled.json @ 1200x800｜div#el-auth-alias-hint — 单行约 96 字符（600px / 12.5px）
+🟡 [tiny-text] geo-settled.json @ 1200x800｜div.dev-banner.is-info > div.text-sm > div > span.dev-tag.is-error — font-size 11.5px
+🟡 [long-line] geo-settled.json @ 1200x800｜div#pg-body-el-auth > div.auth-bare > div.mt-16 > div.text-sm.text-muted — 单行约 96 字符（600px / 12.5px）
+🟡 [long-line] geo-settled.json @ 1200x800｜div.split > div > div.tool-inline.mt-8 > span.text-sm.text-muted — 单行约 102 字符（638px / 12.5px）
+🟡 [tiny-text] geo-settled.json @ 1200x800｜button#pg-head-el-recordings > span.pnl-meta — font-size 11.5px
+
+汇总：🔴 1 · 🟡 17
+豁免：原始 🔴 9 → 按表扣除 8 → 剩余 1（仍须清零）
+   ✓ W-01 扣除 1/2 — 【未改组件】`src/App.tsx` 的 sr-only「跳到主内容」链接（1×1 + clip）：文件本批未改；视觉隐藏是键盘可达性设计，不是塌陷
+   ✓ W-02 扣除 1/2 — 【未改组件】同上：sr-only 文本 65px 塞进 1px 盒子（`clip` 写法），`src/App.tsx` 本批未改
+   ✓ W-03 扣除 1/2 — 【未改组件】`src/components/Sidebar.tsx` 侧栏分组标题（高 22px）：文件本批未改
+   ✓ W-05 扣除 4/8 — 【未改组件】`src/components/codegen/ElementTable.tsx` 6 列定宽，1200 下右沿 1231/1363：文件本批未改（列宽属界面分片）
+   · W-06 扣除 0/8 — 【未改组件】`src/components/codegen/HitTestPanel.tsx`（A₂ 批次）的按钮/下拉高 19px：文件本批未改
+   ✓ W-04 扣除 1/4 — 【段级】`src/components/codegen/ElementLibTab.tsx:828` 附近左侧「页面列表」行名按钮（127×16）：文件在 diff 里（本批改导入/写库/体检接线），但这一段标记与样式未动 —— `git diff -U0 -- src/components/codegen` 搜 `dev-list-name` = 0 命中
+   · W-07 扣除 0/69 — 【模态设计】遮罩按设计盖住正文；`Modal` 组件既有行为（本批未改），界面门文档允许「设计上就要叠的层」豁免
+   · W-10 扣除 0/8 — 【模态设计】模态打开时底层页面元素与弹窗文字的块级矩形相交，与 W-07 同源，非本片 DOM。**1.39.0（t15）选择器由 `div.pnl-body` 改为 `#pg-body-el-table`**：改动原因是包裹层改名（详见 §1.4），`max` 与理由一字未改
+   · W-11 扣除 0/2 — 【模态设计】同 W-10。**1.39.0（t15）选择器由 `section.pnl` 改为 `div.pnl-body.flush`**：`section.pnl` 在 1.39 的弹窗面已不再出现在这些红的 4 层前缀里（新的「页面列表」行前缀是 `div.pnl-body.flush > div.dev-list > ...`），改后仍命中 2 条同源红，`max` 与理由一字未改
+   · W-12 扣除 0/1 — 【模态设计】同 W-10。**1.39.0（t18，队长裁决选项①）选择器由 `span#_r_2_` 改为 `div.pnl-tools > button.btn`**：`span#_r_2_` 在 1.39 的 DOM 里已不存在（该槽位 0 命中），而现存同族红是弹窗标题「粘贴导入元素」压住面板头工具按钮（`section.pnl > header.pnl-head > div.pnl-tools > button.btn.btn-secondary`）。**`max` 仍为 1、理由不变**，属"修好失效槽位"，不是扩豁免
+   · W-13 扣除 0/2 — 【模态设计 / 入口导览】粘贴导入弹窗打开时，遮罩盖住底层**入口导览 4 组**的按钮（「点验面板 / 真跑定位器 / 体检登录态 / 录制产物 / 手工粘贴 / 生成文件 / 解析规则」）。与 W-07 同源（遮罩按设计盖住正文），**不是塌陷**。**1.40.0（t6）登记**：这 4 条红在 1.39 交付时就是 W-07 上限饱和后剩下的（见 §1.4「W-07 上限已饱和」），t6 的字体改动让文本节点数变化但**仍是同一处**（已用 `git stash` 对照验证：改前改后都是 4 条）。**t5 删除入口导览后这 2 条会自然消失**（方案 §3.2 决策 3 / I1），届时按移除条件删除本行
+   · W-14 扣除 0/1 — 【模态设计 / 入口导览】同 W-13：遮罩盖住导览组的族名（「验证类 / 编辑类 / 数据类 / 规则说明」）。t5 删除导览后消失
+   · W-15 扣除 0/1 — 【模态设计 / 入口导览】同 W-13：遮罩盖住导览组的说明文字（「· 只读或真跑，不写元素库」等）。t5 删除导览后消失
+   · D-01 扣除 0 — (无 reason)
+   · D-02 扣除 0 — (无 reason)
+🟡 [豁免] W-06 本次一条红都没命中——可能已经修好，删掉它（留着会让下一次的新红被误扣）
+🟡 [豁免] W-07 本次一条红都没命中——可能已经修好，删掉它（留着会让下一次的新红被误扣）
+🟡 [豁免] W-10 本次一条红都没命中——可能已经修好，删掉它（留着会让下一次的新红被误扣）
+🟡 [豁免] W-11 本次一条红都没命中——可能已经修好，删掉它（留着会让下一次的新红被误扣）
+🟡 [豁免] W-12 本次一条红都没命中——可能已经修好，删掉它（留着会让下一次的新红被误扣）
+🟡 [豁免] W-13 本次一条红都没命中——可能已经修好，删掉它（留着会让下一次的新红被误扣）
+🟡 [豁免] W-14 本次一条红都没命中——可能已经修好，删掉它（留着会让下一次的新红被误扣）
+🟡 [豁免] W-15 本次一条红都没命中——可能已经修好，删掉它（留着会让下一次的新红被误扣）
+🟡 [豁免] D-01 没有 reason——豁免必须写明"为什么这条可以不算"，否则它就是关规则
+🟡 [豁免] D-01 本次一条红都没命中——可能已经修好，删掉它（留着会让下一次的新红被误扣）
+🟡 [豁免] D-02 没有 reason——豁免必须写明"为什么这条可以不算"，否则它就是关规则
+🟡 [豁免] D-02 本次一条红都没命中——可能已经修好，删掉它（留着会让下一次的新红被误扣）
+★ 🔴 必须清零再交付；🟡 逐条说明为什么不修。

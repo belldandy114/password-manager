@@ -17,11 +17,20 @@ export function useCollection<T extends WithId>(key: WorkspaceKey) {
 
   useEffect(() => { reload(); }, [reload]);
 
-  /** 返回主进程的结果，页面可以据此提示「保存失败」 */
+  /**
+   * 写成功才更新内存；写失败立即 reload() 把界面拉回磁盘真值。
+   *
+   * 原来先 `setItems(next)` 再 await wsSet —— 写失败时内存里留着一份**没落库**的数据，
+   * 用户继续编辑下一步就会在假数据上叠加，最终「保存成功」把错误状态整批写进去。
+   * 改为「先落盘、后提交内存」；失败路径只多一次 wsGet（幂等只读），对 snippets /
+   * notes 等其它 key 也是纯改进，没有额外副作用。
+   */
   const save = useCallback(async (next: T[]) => {
-    setItems(next);
-    return await window.electronAPI.wsSet(key, next);
-  }, [key]);
+    const res = await window.electronAPI.wsSet(key, next);
+    if (res.success) setItems(next);
+    else await reload();
+    return res;
+  }, [key, reload]);
 
   return { items, save, loading, reload };
 }

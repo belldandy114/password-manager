@@ -175,6 +175,47 @@ export function splitArgs(raw: string): string[] {
 }
 
 /**
+ * 1.40（契约 §1.4 ADR-4）：**正则字面量**识别 —— `/…/flags` 原样返回，其它一律 `null`。
+ *
+ * 为什么必须单独一个函数：`unquoteLiteral` 只认引号，`/^人事档案$/` 会被判成「不是字面量」，
+ * 于是 `filter` 段没有实参 → `renderPlaywrightJs` 返回 `null` → **整行静默丢弃**（R4）。
+ * 这里只做「是不是正则字面量」这一件事，**不解析正则语义**（flags 原样保留，锚点不动）——
+ * 元素库把它原样存进 `pw` 链，语义由 Playwright 决定。
+ *
+ * 判定口径（三条，缺一条就会误判）：
+ * 1. 首字符必须是 `/`，且长度 ≥ 3（`/` 与 `//` 都不是字面量）；
+ * 2. 结尾的 `/` 必须是**未被转义**的那个（`/a\/b/` 的最后一个 `/` 前面是 `b`，不是反斜杠）；
+ * 3. 结尾 `/` 之后只能是 flags（`[a-z]*`）—— `re.compile(...)` / `Pattern.compile(...)` 首字符不是 `/`，
+ *    自然落到 `null`（Python / Java 的正则不是字面量语法，行为不变）。
+ */
+export function regexLiteralOf(raw: string): string | null {
+  const s = String(raw ?? '').trim();
+  if (s.length < 3 || s[0] !== '/') return null;
+  let end = -1;
+  for (let i = s.length - 1; i > 0; i -= 1) {
+    if (s[i] !== '/') continue;
+    let backslashes = 0;
+    for (let j = i - 1; j >= 0 && s[j] === '\\'; j -= 1) backslashes += 1;
+    if (backslashes % 2 === 0) { end = i; break; }
+  }
+  if (end <= 0) return null;
+  if (!/^[a-z]*$/.test(s.slice(end + 1))) return null;
+  return s;
+}
+
+/**
+ * 正则字面量 → 可读文本（去定界符、去首尾锚点、还原 `\/`）。
+ *
+ * 只用于**元素名建议**（`suggestName`）：名字是给人看的，`/^人事档案$/` 直接当名字太长也太吵。
+ * **不用于** `locator` —— 那里必须原样存（R5：字符串化会静默改语义）。
+ */
+export function regexTextOf(literal: string): string {
+  const m = /^\/([\s\S]*)\/[a-z]*$/.exec(String(literal ?? '').trim());
+  if (!m) return '';
+  return m[1].replace(/^\^/, '').replace(/\$$/, '').replace(/\\\//g, '/');
+}
+
+/**
  * 去一层引号并解转义。不是字符串字面量 → `null`（调用方据此判「实参不是字面量，跳过」）。
  * `"xpath=//div[@id=\"a\"]"` → `xpath=//div[@id="a"]`
  */

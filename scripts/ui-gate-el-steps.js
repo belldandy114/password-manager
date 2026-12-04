@@ -45,10 +45,23 @@ const GATE_VIEWPORT = '1200x800';
  *   `git diff -U0 -- src/components/codegen | Select-String 'dev-list-item|dev-list-count'` → **0 命中**
  * （即这两行不在 1.37 任何一批的 diff 里），所以按「存量红登记 + 归属文件」豁免，
  * **不是**把它们算成本批的绿。
+ *
+ * 1.40.0（t6）**两条都已修好，按当初写下的移除条件删除**：
+ *   - D-02 `undersized-ui-text`（10.5px「4 个元素」）→ 方案 §1.4 F4 把 `.dev-list-count`
+ *     从 `var(--fs-2xs)` 10.5px 改到 `var(--fs-xs)` 11.5px，门实测 0 命中；
+ *   - D-01 `cramped-padding`（`dev-list-item` 上下无内距）→ 同批字体/内距调整后门实测 0 命中。
+ * 证据：`node verify-ui-detect.mjs dist/ui-el-steps-settled-1200x800.html --waive cramped-padding,undersized-ui-text --json`
+ * 在 t6 改动后返回 `{"findings":[],"waived":[],"summary":"🔴 0 · 🟡 0"}`；
+ * 用 `git stash` 回退 `src/styles/` 后同一命令返回 `waived` 2 条 —— 证明是**本批修好的**，不是门失效。
+ * 留着这两行会让下一次的新红被误扣（门自己会打印「可能已经修好，删掉它」）。
  */
 const DETECT_BASELINE = [
-  { rule: 'cramped-padding', signature: 'dev-list-item' },
-  { rule: 'undersized-ui-text', signature: '4 个元素' },
+  /*
+   * 1.39.0（t15）曾经补登过第 3 条（`.el-grp > .pnl-body` 左右无内距，`<section> "pnl"` 那条），
+   * 2026-12-01 12:0x **t14 已在 `redesign.css` 给 `.el-grp > .pnl-body` 补上左右内距**（同批还把
+   * `.el-note-toggle` 的 min-height 提到 24px），门实测回到 🟡2 —— 于是**按当初写下的移除条件删掉了这一行**。
+   * 依据：`docs/门与基线-代码工具-1.39.md` §4（登记与移除条件）。
+   */
 ];
 
 const argv = process.argv.slice(2);

@@ -1,0 +1,101 @@
+✓ L1a buildCodegenArgs 传 profileDir → 追加 --user-data-dir <桶>  → args=["cli.js","codegen","--channel","msedge","--target","javascript","--user-data-dir","C:/tmp/bucket","-o","o.js","http://x/"]
+✓ L1b 不传 profileDir → 参数与 1.39 逐字相同（便于回滚）  → args=["cli.js","codegen","--channel","msedge","--target","javascript","-o","o.js","http://x/"]
+桩站点：http://127.0.0.1:4173/sso  （内容页 /content）
+临时数据目录：C:\Users\Administrator\AppData\Local\Temp\pm-140-loop-JCxI3w
+
+✓ ⓪ 环境就绪（el:deps ready）  → {"lamps":[{"id":"node","label":"Node.js","state":"green","detail":"已找到 node 运行时（路径已隐藏）"},{"id":"playwright","label":"playwright 包","state":"green","detail":"已找到 playwright（不在该目录的 node_modules 里，用的是上层安
+✓ L5a 反证：空工作目录 + createBucket:false → logged-out（不是永远绿）  → verdict=logged-out reason=bucket-missing msg=未登录：这个站点的这个账号还没有登录态目录，请到「试跑」登录一次
+✓ L5b 反证的具体 reason 是 bucket-missing（A4 的病根形状）  → reason=bucket-missing
+✓ ① 种子数据（pomPages 1 页 + 工作目录）  → {"ok":true}
+  登录态预置：success=true 桩站点 302 次数=1 请求数=3
+  登录态预置回执：{"success":true,"data":{"results":[{"kind":"css","locator":"h1","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-bcd772cee474.png"}],"ms":10582,"loginRequired":false,"bucket":{"hash":"2e2c31042843f6b3","origin":"http://127.0.0.1:4173","accountAlias":"","created":true},"migratedLegacy":false,"legacyAvailable":false}}
+✓ ② 试跑建立登录态（桩站点下发持久 cookie，写入桶 profile）  → logins=1 trialSuccess=true
+  codegen-start：success=true runId=caad872e-5bbb-4399-a3ae-6090642aaa7d outputPath=…egen\20261204-175240-01d718.js
+  codegen 首个 /sso 请求出现在第 26s
+  codegen 产物预览：const { chromium } = require('playwright'); (async () => { const browser = await chromium.launch({ channel: 'chrome', headless: false }); const context = await brows
+✓ L1c 真机：codegen 窗口打开 /sso 时**带着**桶里的登录 cookie（继承桶 profile）  → codegen 期请求 2 条，其中 /sso 1 条、带 cookie 1 条；首条 cookie=「pm140sid=ok」
+✓ L1d 录制期间桶目录里出现 Chromium 档案（证明 codegen 真的把桶当 user-data-dir 用）  → 桶=["p-2e2c31042843f6b3"] 档案=[["Default","Local State"]]
+  主进程日志里 [el-codegen] 行数=0（不含 accountAlias 原文断言见 ④-2）
+✓ L1e 主进程日志不含账号别名原文（ADR-5 ② ④-2）  → 日志长度=324B
+  codegen-stop：success=true
+  录制终态 state=cancelled
+  ↳ 第 1 次 browser-launch-failed（桶 profile 未释放），2s 后重试
+  ↳ 第 2 次 browser-launch-failed（桶 profile 未释放），2s 后重试
+✓ L5c 已登录 + URL 含 /sso → verdict=logged-in（A1 修复，不再恒判 logged-out/login-url）  → verdict=logged-in reason=criterion-hit msg=已登录（命中内置特征：头像 / 退出入口 / 用户容器）
+  L5c 完整回执：{"success":true,"data":{"verdict":"logged-in","reason":"criterion-hit","message":"已登录（命中内置特征：头像 / 退出入口 / 用户容器）","bucket":{"hash":"2e2c31042843f6b3","origin":"http://127.0.0.1:4173","accountAlias":"","created":false},"shell":{"node":true,"playwright":true,"workDir":true,"browser":true},"facts":{"url":"http://127.0.0.1:4173/sso","hasVisiblePasswordInput":false,"criterionHit":null,"logoutCriterionHit":null,"signedInMarker":true,"readyState":"complete","navError":null,"scriptError":null,"ms":4545},"url":"http://127.0.0.1:4173/sso","ms":5744,"budget":{"launch":10000,"goto":8000,"detect":3000,"total
+✓ L5d 已登录的 reason 是 criterion-hit（内置特征路径，不是 login-url）  → reason=criterion-hit
+  L5e 可见密码框 + 已登录特征：verdict=logged-out reason=login-form facts={"url":"http://127.0.0.1:4173/pw-marker","hasVisiblePasswordInput":true,"criterionHit":null,"logoutCriterionHit":null,"signedInMarker":true,"readyState":"comple
+✓ L5e AC-21 可见密码框一票否决：有可见 pw + 有已登录特征 → logged-out/login-form  → verdict=logged-out reason=login-form msg=未登录：页面停在登录页，请到「试跑」打开页面登录后重试
+✓ ③ 元素库面板渲染
+  识别结果：rows=8 skipped=「」
+    行：角色（role）button确定Playwright codegen（JS）：角色 + 可访问名，语义稳定
+    行：角色（role）link推定Playwright codegen（JS）：原写法带 exact 选项（精确 + 大小写敏
+    行：可见文本人事档案确定Playwright codegen（JS）：就是这一种语义，元素库逐字等价生成
+    行：css 选择器#user-name确定Playwright codegen（JS）：按 id 定位
+    行：角色（role）textbox确定Playwright codegen（JS）：角色 + 可访问名，语义稳定
+    行：Playwright 链（原样存）page.locator('.list').filter({ hasText: /^考
+    行：placeholder 文本请输入邮箱确定Playwright codegen（JS）：就是这一种语义，元素库逐字等价生
+    行：Playwright 链（原样存）page.locator('.row-item').nth(2)推定Playwrigh
+✓ L2a 候选数 = 8（8 步全进，正则 filter 那行不再整行丢弃）  → rows=8
+✓ L2b skipped 行数 = 0  → skipped=「」
+  写库元素 8 条
+    {"id":"el-737a9b04-9cd1-400e-8507-7ede6e0ef39e","name":"提交订单","locator":"button","kind":"role","role":"提交订单","source":"paste"}
+    {"id":"el-ae77f1e1-2b18-4bce-9071-8a5c87cb2f30","name":"教工信息","locator":"link","kind":"role","role":"教工信息","source":"paste"}
+    {"id":"el-e1032cab-a973-4435-8404-11960fa5a5ca","name":"人事档案","locator":"人事档案","kind":"text","source":"paste"}
+    {"id":"el-afb7eb56-368d-407c-8d3d-d8215d79cefe","name":"#user-name","locator":"#user-name","kind":"css","source":"paste"}
+    {"id":"el-2c7219b9-ba84-41d3-90ea-d76af41fc533","name":"登录密码","locator":"textbox","kind":"role","role":"登录密码","source":"paste"}
+    {"id":"el-e6e15a7b-10f2-4f2e-a184-1535446a27f3","name":"考勤记录","locator":"page.locator('.list').filter({ hasText: /^考勤记录$/ }).nth(1)","kind":"pw","source":"paste"}
+    {"id":"el-919a5305-aac5-44dd-b3c6-9e87c77b9af7","name":"请输入邮箱","locator":"请输入邮箱","kind":"placeholder","source":"paste"}
+    {"id":"el-d22ec20e-fe43-4e5d-bcd1-2521c4dc4a60","name":"未命名元素","locator":"page.locator('.row-item').nth(2)","kind":"pw","source":"paste"}
+✓ L3a 每行只有白名单字段（id/name/locator/kind/role/source）  → 共 8 行，字段全部在白名单内
+✓ L3b role 行的 role 值 = 可访问名（name）  → role 行 3 条，不符 0 条：[]
+✓ L3c 正则 hasText 存成 pw 链且**未被字符串化**（不出现 引号+反斜杠+斜杠 的形态）  → locator=page.locator('.list').filter({ hasText: /^考勤记录$/ }).nth(1)
+  试跑回执：success=true results=8
+  完整回执：{"success":true,"data":{"results":[{"kind":"role","locator":"button","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-0d026fac0cbb.png"},{"kind":"role","locator":"link","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-5643348c737d.png"},{"kind":"text","locator":"人事档案","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-6fd5c3ed3d91.png"},{"kind":"css","locator":"#user-name","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-066e01143cf6.png"},{"kind":"role","locator":"textbox","hit":1
+    1. 提交订单  kind=role  trial=ok  hit=1
+    2. 教工信息  kind=role  trial=ok  hit=1
+    3. 人事档案  kind=text  trial=ok  hit=1
+    4. #user-name  kind=css  trial=ok  hit=1
+    5. 登录密码  kind=role  trial=ok  hit=1
+    6. 考勤记录  kind=pw  trial=skip  hit=0
+    7. 请输入邮箱  kind=placeholder  trial=ok  hit=1
+    8. 未命名元素  kind=pw  trial=ok  hit=1
+✓ L4a 可验证行（非 pw 链）试跑命中数全部 = 1  → 命中 1 的 7 行；不为 1 的 0 行：[]
+  对照（无密码框页面）试跑：success=true results=1 回执={"success":true,"data":{"results":[{"kind":"css","locator":"h1","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-c7a2d7c1069e.png"}],"ms":5124,"loginRequired":false,"bucket":{"hash":"2e2c31042843f6b3","origin":"http://127
+✓ L4c 对照实验：无密码框页面上试跑**成功** → 证明 no-result 的根因就是「可见密码框判据引用越界的 el」  → success=true results=[{"kind":"css","locator":"h1","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-c7a2d7c1069e.png"}]
+  对照（无密码框页面）体检：verdict=unknown reason=no-criterion facts={"url":"http://127.0.0.1:4173/plain","hasVisiblePasswordInput":false,"criterionHit":null,"logoutCriterionHit":null,"signedInMarker":false,"readyState":"complete","navError":null,"scriptError":null,"ms
+✓ L4d 对照实验：无密码框页面上体检**不报 script-error** → 同一根因（密码框分支）的真机证据  → verdict=unknown reason=no-criterion
+  生成脚本体检（试跑）：[]
+  生成脚本体检（体检）：[] / loginUrlOf 调用 []
+✓ L4e 生成脚本里"可见密码框"判据不再引用越界的 el（pw 分支内变量名是 pw）  → 试跑 L- / 体检 L-：
+✓ L4f 页内脚本不调用主进程专用纯函数 loginUrlOf  → 未出现
+✓ L4b pw 链（正则 / nth）按 AC-11 期望 skip，而不是硬报命中数  → skip 行：["考勤记录"]（AC-11 / N-21：应用内验不了，文案指向 Playwright 手验）
+
+桩站点请求总数=15（codegen 继承证据见 L1c）
+主进程日志全文：
+DevTools listening on ws://127.0.0.1:9871/devtools/browser/4270d4df-db69-4737-8f5f-9179b12a762e
+[open] 打开链 v3：rundll32 → 浏览器 exe → openExternal → explorer
+[hotkey] 搜索 Ctrl+空格 / 显隐 Ctrl+Shift+P
+[el-auth] {"hash":"2e2c31042843f6b3","verdict":"logged-out","ms":592,"detail":"bucket-missing"}
+[el-child] [el-state] save ok
+[el-kill] graceful pid=50528 tag=codegen-stop
+[el-kill] hard pid=50528 tag=codegen-stop
+[el-codegen] state=cancelled runId=caad872e bytes=328
+[el-state] snapshot ok runId=caad872e
+[el-auth] {"hash":"2e2c31042843f6b3","verdict":"unknown","ms":10074,"detail":"browserType.launchPersistentContext: Timeout 10000ms exceeded."}
+[el-auth] {"hash":"2e2c31042843f6b3","verdict":"unknown","ms":10064,"detail":"browserType.launchPersistentContext: Timeout 10000ms exceeded."}
+[el-child] [el-state] restore ok n=1
+[el-child] [el-state] save ok
+[el-auth] {"hash":"2e2c31042843f6b3","verdict":"logged-in","ms":4545,"detail":"[el-state] restore ok n=1"}
+[el-child] [el-state] restore ok n=1
+[el-child] [el-state] save ok
+[el-auth] {"hash":"2e2c31042843f6b3","verdict":"logged-out","ms":54198,"detail":"[el-state] restore ok n=1"}
+[el-child] [el-state] restore ok n=1
+[el-child] [el-state] save ok
+[el-child] [el-state] restore ok n=1
+[el-child] [el-state] save ok
+[el-child] [el-state] restore ok n=1
+[el-child] [el-state] save ok
+[el-auth] {"hash":"2e2c31042843f6b3","verdict":"unknown","ms":4513,"detail":"[el-state] restore ok n=1"}
+
+结果：25 通过 / 0 失败

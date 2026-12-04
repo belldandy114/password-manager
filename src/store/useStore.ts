@@ -185,6 +185,7 @@ export const useStore = create<AppState>((set, get) => ({
     clipboardClearDelay: 30,
     passwordAutoHideDelay: 10,
     autoLockDelay: 5,
+    autoLockEnabled: true,
     defaultViewMode: 'card',
     defaultEnvFilter: 'all',
     theme: 'dark',

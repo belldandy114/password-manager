@@ -17,6 +17,7 @@
 
 import { useEffect, useState } from 'react';
 import { Panel, Icons } from '../ui';
+import { PanelNote } from './elGroup';
 import { KINDS } from './pomModel';
 import {
   AUTH_PENDING_TEXT, AUTH_GO_TRIAL_TEXT,
@@ -75,12 +76,28 @@ const ALIAS_MAX = 40;
    面板
    ================================================================ */
 
+/**
+ * 供外层 `el-auth` 组头摘要使用的最小事实集（1.39.0 / 契约 ②-03b / ②-03c）。
+ *
+ * **摘要文案不许在这里拼**：调用方必须用 `authVerdictView(verdict).label`（`authPanelModel.ts`
+ * 的唯一真源）。这里只把「有没有结论、结论是什么、什么时候验的」三个事实交出去，
+ * 免得组头出现第二份 verdict → 文案映射（那正是 1.37 反复强调的「三份状态判断必然漂移」）。
+ */
+export interface AuthSummary {
+  verdict?: AuthVerdict;
+  reason?: string;
+  /** 本地时间戳（ms）；组头据此显示「3 分钟前」，没验过为 undefined */
+  checkedAt?: number;
+}
+
 export function AuthCheckPanel({
   workDir,
   url,
   addToast,
   ask,
   onGoTrial,
+  bare = false,
+  onSummary,
 }: {
   /** Playwright 工作目录（空串 = 还没选） */
   workDir: string;
@@ -90,6 +107,18 @@ export function AuthCheckPanel({
   ask: (opts: { title: string; message?: string; confirmText?: string; onOk: () => void }) => void;
   /** 「去『试跑』打开页面登录」：交给元素库那条唯一的试跑入口执行（Q1：不新开登录通道） */
   onGoTrial: () => void;
+  /**
+   * 1.39.0（契约 ②-12a）**bare 模式**：不渲染自带的 `<Panel>` 标题行。
+   *
+   * 为什么需要：本组件原来自带 `Panel title="登录态体检"`，包进 `el-auth` 折叠组之后会变成
+   * 「组标题 + 面板标题」两行，正是「密集」的结构性成因之一（与 `redesign.css:9361`
+   * 「面板内不起第二个标题」冲突）。`bare` 时标题交给外层 `ElGroup`，原来的两个业务按钮
+   * （体检 / 刷新登录态目录）下移到正文第一行 —— 契约要求「组头内 button 计数 = 1」
+   * （AC-POM-10），所以按钮不能再待在头上。
+   */
+  bare?: boolean;
+  /** 把结论事实交给外层组头摘要（收起后仍要显示 verdict，契约 ②-03b） */
+  onSummary?: (s: AuthSummary) => void;
 }) {
   const [alias, setAlias] = useState('');
   const [criterionKind, setCriterionKind] = useState('css');
@@ -151,7 +180,7 @@ export function AuthCheckPanel({
       const v = r.data.verdict;
       if (v === 'logged-in') addToast('体检：已登录', 'success');
       else if (v === 'logged-out') addToast('体检：未登录', 'info');
-      else addToast(authVerdictView(v).label, 'info');
+      else addToast(authVerdictView(v, r.data?.reason).label, 'info');
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setChannel({ missing: false, error: `体检调用失败：${msg}` });
@@ -238,7 +267,8 @@ export function AuthCheckPanel({
   /* ---------------- 渲染 ---------------- */
 
   const verdict: AuthVerdict | undefined = result?.verdict;
-  const view = verdict ? authVerdictView(verdict) : null;
+  // AR-03：带上 reason —— unknown/no-criterion 有专属短标签「未体检（未配置判据）」
+  const view = verdict ? authVerdictView(verdict, result?.reason) : null;
   const actions = authActions(verdict, result?.reason);
   const nextSteps = authNextSteps(verdict, result?.reason, result?.logFile);
   const failClosed = authIsFailClosed(result?.reason);
@@ -250,41 +280,71 @@ export function AuthCheckPanel({
   const sizeTotal = summariseBucketSizes(bucketRows);
   const channelText = channel ? authChannelStateText(channel.missing, channel.error) : null;
 
-  return (
-    <Panel
-      title="登录态体检"
-      /* 标题栏不再塞 `meta`：`.pnl-meta` 是 nowrap + overflow:hidden，窄屏下「未登录」三个字会被裁
-         （ui-geometry 的 overflow-x 实测 51 > 40）。结论标签在正文里已经有了，不重复占位。 */
-      tools={
-        /* 窄屏（390）下两个按钮会顶出视口右沿 —— 允许换行即可，不加任何新样式类（src/styles 不属本片） */
-        <div className="tool-inline" style={{ flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => void runAuthCheck()}
-            disabled={busy}
-            data-auth="run"
-            title="只读探测：打开这个页面看一眼有没有登录（不会替你登录，也不会弹窗）"
-          >
-            <Icons.lock size={13} /> {busy ? '体检中…' : result ? '再体检一次' : '体检'}
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => void loadBuckets()}
-            disabled={bucketBusy || !workDir}
-            data-auth="buckets"
-            title={workDir ? '列出各「站点 + 账号」登录态目录与体积（只读）' : '先选 Playwright 工作目录'}
-          >
-            <Icons.folder size={13} /> {bucketBusy ? '读取中…' : '刷新登录态目录'}
-          </button>
+  /*
+   * 1.39.0（契约 ②-03b）：把结论事实交给外层组头。deps 只用「结论三要素」——
+   * `onSummary` 是父组件的 `useState` setter（引用稳定），不会形成更新环。
+   * 每次 result 变化记一次本地时间戳，组头据此显示「3 分钟前」；没验过时不编时间。
+   */
+  const [checkedAt, setCheckedAt] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (!result) {
+      setCheckedAt(undefined);
+      return;
+    }
+    setCheckedAt(Date.now());
+  }, [result]);
+  useEffect(() => {
+    onSummary?.({ verdict, reason: result?.reason, checkedAt });
+  }, [onSummary, verdict, result?.reason, checkedAt]);
+
+  /* 两个业务按钮：bare 时放在正文第一行（组头只留折叠控件），非 bare 时仍在标题栏 */
+  const toolButtons = (
+    /* 窄屏（390）下两个按钮会顶出视口右沿 —— 允许换行即可，不加任何新样式类 */
+    <div className="tool-inline" style={{ flexWrap: 'wrap' }}>
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        onClick={() => void runAuthCheck()}
+        disabled={busy}
+        data-auth="run"
+        title="只读探测：打开这个页面看一眼有没有登录（不会替你登录，也不会弹窗）"
+      >
+        <Icons.lock size={13} /> {busy ? '体检中…' : result ? '再体检一次' : '体检'}
+      </button>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        onClick={() => void loadBuckets()}
+        disabled={bucketBusy || !workDir}
+        data-auth="buckets"
+        title={workDir ? '列出各「站点 + 账号」登录态目录与体积（只读）' : '先选 Playwright 工作目录'}
+      >
+        <Icons.folder size={13} /> {bucketBusy ? '读取中…' : '刷新登录态目录'}
+      </button>
+    </div>
+  );
+
+  /* 正文（bare 与非 bare 共用同一份：只换外层容器，内容与 data-* 钩子一字不改） */
+  const body = (
+    <>
+      {/* 1.39.0（②-12a）：bare 时组头已有一行标题，业务按钮下移到正文第一行 */}
+      {bare && <div className="mb-8">{toolButtons}</div>}
+
+      {/*
+        1.39.0：原来这里是一段常驻 3 行说明（「体检只看……不会替你登录」）。它与 `el-hit` 组的
+        `HIT_NOTE_TRIAL` 把「登录动作在试跑里做」说了两遍，属「密集」的第 3 条成因。
+        事实一个字没删，收进折叠的「口径说明」里（契约 §2.2 的密度收益来源之一）。
+      */}
+      <PanelNote>
+        <div data-auth="note-intro">
+          体检只看「这个站点在这个账号下有没有登录态」：打开页面 → 查登录表单 → 查你配的「已登录特征」。
+          它不会替你登录，也不会为了让你登录而弹窗（登录动作在「试跑」里做）。
         </div>
-      }
-    >
-      <div className="text-sm text-muted">
-        体检只看「这个站点在这个账号下有没有登录态」：打开页面 → 查登录表单 → 查你配的「已登录特征」。
-        它**不会**替你登录，也不会为了让你登录而弹窗（登录动作在「试跑」里做）。
-      </div>
+        <div className="mt-8" data-auth="note-bucket">
+          已清理的桶不会自动重建：下次跑试跑时会新建一个空目录，需要重新登录一次。
+          本应用不会因为「桶太多」自动删任何一个（Q2：删除登录态的风险高于集合裁剪），只在这里列出来让你自己决定。
+        </div>
+      </PanelNote>
 
       {!workDir && (
         <div className="dev-banner is-warn mt-8" role="status" data-auth="no-dir">
@@ -482,11 +542,25 @@ export function AuthCheckPanel({
           </div>
         )}
 
-        <div className="text-sm text-muted mt-8">
-          已清理的桶不会自动重建：下次跑试跑时会新建一个空目录，需要重新登录一次。
-          本应用**不会**因为「桶太多」自动删任何一个（Q2：删除登录态的风险高于集合裁剪），只在这里列出来让你自己决定。
-        </div>
       </div>
+    </>
+  );
+
+  /*
+   * bare = 外层 `ElGroup` 已经提供了标题行（契约 ②-12a：MUST NOT 出现双层标题行）。
+   * 非 bare 保留原样（`Panel` + 标题 + 标题栏按钮）：本组件还有单测与回归按 `data-auth` 定位，
+   * 不 bare 的分支不删，避免「一处改动塌两处」。
+   */
+  if (bare) return <div className="auth-bare">{body}</div>;
+
+  return (
+    <Panel
+      title="登录态体检"
+      /* 标题栏不再塞 `meta`：`.pnl-meta` 是 nowrap + overflow:hidden，窄屏下「未登录」三个字会被裁
+         （ui-geometry 的 overflow-x 实测 51 > 40）。结论标签在正文里已经有了，不重复占位。 */
+      tools={toolButtons}
+    >
+      {body}
     </Panel>
   );
 }

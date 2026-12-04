@@ -24,6 +24,7 @@ import {
   javaIdentifier, javaPackageSegment, javaString, pascalCase,
   type GenOk, type GenFail,
 } from './escape';
+import { javaComment } from './javaComment';
 import type { ImportedRequest } from '../collectionImport';
 
 export interface RestAssuredInput {
@@ -180,7 +181,9 @@ export function generateRestAssured(input: RestAssuredInput): GenOk | GenFail {
 
     plan.testBlocks.push(
       [
-        `    /** ${String(req.method || 'GET').toUpperCase()} ${pathPart}${req.group ? `（分组：${req.group}）` : ''} */`,
+        // S2-03（第 2 轮评审）：注释体里 method / path / group 都是**外部输入** → 一律过共享的 javaComment。
+        // 格式一字不改（多余空格/换行会让 4 组 golden 全红）：干净输入返回原串，所以 golden 零 diff。
+        `    /** ${javaComment(String(req.method || 'GET').toUpperCase())} ${javaComment(pathPart)}${req.group ? `（分组：${javaComment(req.group)}）` : ''} */`,
         '    @Test',
         `    public void ${methodName}() {`,
         ...bodyLines,
@@ -202,7 +205,7 @@ export function generateRestAssured(input: RestAssuredInput): GenOk | GenFail {
     'import static org.hamcrest.Matchers.not;',
     '',
     '/**',
-    ` * ${className}：由「测试中台」从接口文档生成的 RestAssured 骨架。`,
+    ` * ${javaComment(className)}：由「测试中台」从接口文档生成的 RestAssured 骨架。`,
     ' *',
     ' * <p>占位符（形如 {{token}} / {{petId}}）需要替换成真实值，或用系统属性覆盖 baseUrl：',
     ' * <pre>mvn test -DbaseUrl=http://127.0.0.1:8080</pre>',

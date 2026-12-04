@@ -24,8 +24,36 @@ describe('§3.5 忙文案：与 element-args.js 的 ERR.busy 逐字同源', () =
     expect(createProfileLock().busyText()).toBe(ERR.busy);
   });
 
-  it('占用类型只有 trial / auth 两值（`el:profile-bucket` 的 openSession 枚举）', () => {
-    expect(LOCK_KINDS).toEqual(['trial', 'auth']);
+  it('占用类型四值 trial / auth / hit / codegen（1.39-③-11a：additive 扩展，auth 不删）', () => {
+    // 顺序与原表一致：auth 是 1.37 已交付的既有值，删它属破坏性变更；
+    // hit（点验）本轮只进枚举、不产生该 kind 的会话（点验仍用独立 profile，C4 有意的隔离）。
+    expect(LOCK_KINDS).toEqual(['trial', 'auth', 'hit', 'codegen']);
+  });
+
+  it('1.39-③-11a：codegen 与 trial/auth 共用同一张锁表 —— 独立桶能拿到锁，kind 原样回显', async () => {
+    const lock = createProfileLock();
+    // ① h1 被 trial 占着时，codegen 在**另一个桶**上能拿到独立锁（不是被整根挡住）
+    let codegenResult: any = null;
+    let duringSessions: any[] = [];
+    await lock.withBucket(ROOT, H1, async () => {
+      codegenResult = await lock.withBucket(ROOT, H2, async () => {
+        duringSessions = lock.openSessions(ROOT);
+        return 'codegen-ok';
+      }, 'codegen');
+    }, 'trial');
+    expect(codegenResult).toEqual({ ok: true, value: 'codegen-ok' });
+    // ② kind 必须**原样**回显（白名单外的值会被 kindOf 静默降级成 'trial' —— 这里正是那条判据）
+    expect(duringSessions.map((s) => s.kind).sort()).toEqual(['codegen', 'trial']);
+
+    // ③ 同桶仍然互斥（③-11 D1：同桶不可并行），codegen 也吃这条
+    let sameBucket: any = null;
+    await lock.withBucket(ROOT, H1, async () => {
+      sameBucket = await lock.withBucket(ROOT, H1, async () => 'should-not-run', 'codegen');
+    }, 'codegen');
+    expect(sameBucket).toEqual({ ok: false, code: 'busy', error: BUSY_TEXT });
+
+    // ④ 释放后能重新拿到（finally 释放，codegen 不泄漏锁）
+    expect(await lock.withBucket(ROOT, H1, async () => 'again', 'codegen')).toEqual({ ok: true, value: 'again' });
   });
 });
 

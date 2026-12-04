@@ -111,7 +111,15 @@ export const HIT_REASONS: HitReason[];
 export const HIT_BUDGET: { launch: number; attach: number; query: number; total: number; idleStop: number };
 export const HIT_PROFILE_DIR_NAME: string;
 export const HIT_PID_FILE_NAME: string;
-export const IMPLICIT_ROLE_NAMES: string[];
+/**
+ * 点验支持的 **role 白名单**（1.40 ADR-2：8 → 25，并改名）。
+ *
+ * 语义是「点验支持哪些 role」（含 tag 隐式推导与显式 `role=` 属性），
+ * **不只是**隐式角色表 —— 旧名 `IMPLICIT_ROLE_NAMES` 会让人以为显式 role 不在管辖内。
+ */
+export const HIT_ROLE_NAMES: string[];
+/** 可访问名来自内容的角色（1.40 ADR-1 第 4 步；不含 textbox / searchbox / combobox） */
+export const NAME_FROM_CONTENT_ROLES: string[];
 export const APPROX_KINDS: HitKind[];
 export const MAX_LOCATOR_LEN: number;
 export const MAX_ROLE_NAME_LEN: number;
@@ -119,7 +127,12 @@ export const MAX_TOTAL: number;
 export const MAX_LABEL_LEN: number;
 export const MAX_NODES: number;
 export const PW_HIT_METHODS: string[];
-/** visible 判据的**源码**（注入脚本里那一行；单测直接执行它，[A2-3]） */
+/**
+ * visible 判据的**源码**（注入脚本里那一行；单测直接执行它，[A2-3]）。
+ *
+ * 1.40 ADR-7：**单一真源在 `electron/element-args.js`**，这里只是再导出
+ * （保持既有 import 点）。两个导出必须是同一个字符串。
+ */
 export const VISIBLE_PREDICATE_SRC: string;
 /** 页内固定脚本（`Runtime.callFunctionOn` 的 functionDeclaration，[A2-7]） */
 export const HIT_SCRIPT: string;

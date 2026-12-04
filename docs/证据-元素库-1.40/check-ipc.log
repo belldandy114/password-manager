@@ -1,0 +1,10 @@
+
+> password-manager@1.39.0 check:ipc
+> node scripts/check-ipc-contract.js
+
+IPC 契约检查：handler 229 个 / preload 调用 227 个 / 暴露方法 247 个 / 类型声明 247 个
+! 注册了但没人调用（可能是死代码或忘记接线）（2）
+    pin:close-all
+    pin:count
+
+结果：通过（无 error 级问题）

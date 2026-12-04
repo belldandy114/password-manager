@@ -16,7 +16,7 @@
  * 「来源判定」用 `.dev-tag`：`确定`=is-ok、`推定`=is-warn、`无法识别`=is-unknown（压玻璃都 ≥3:1）。
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from '../Modal';
 import { Icons } from '../ui';
 import { KINDS, blankElement } from './pomModel';
@@ -74,6 +74,7 @@ export function PasteImportDialog({
   onImport,
   existing,
   remaining,
+  initialText,
 }: {
   open: boolean;
   onClose: () => void;
@@ -82,6 +83,17 @@ export function PasteImportDialog({
   existing: PomElementRow[];
   /** 还能加几条（MAX_ELEMENTS − 已有），用于超额提示 */
   remaining: number;
+  /**
+   * 1.39.0（契约 ③-16）：预填内容 —— 录制 `state==='done'` 后自动打开本弹窗时带上脚本全文。
+   *
+   * **可选、且不传时行为与 1.38 完全一致**（每次打开都是空白 + 焦点留在弹窗里，既有调用点零改动）：
+   * 只有「刚录完、产物已自检通过」这一条路会传值，用户点「粘贴导入」进来仍是干净的空框
+   * （父组件在关闭时把值清空，见 `ElementLibTab` 的 `onClose`）。
+   *
+   * 为什么预填后要聚焦文本框：用户从录制窗口切回来，下一个动作就是「看一眼/点识别」，
+   * 光标落在框里（而不是弹窗的某个角落）能直接 `Ctrl+V` 覆盖或改，少一次点击。
+   */
+  initialText?: string;
 }) {
   const [text, setText] = useState('');
   const [choice, setChoice] = useState<SourceChoice>('auto');
@@ -98,14 +110,34 @@ export function PasteImportDialog({
   /** t30 / R10：导入过程（finalizeSteps 抛错）的可见错误；空串 = 无错 */
   const [err, setErr] = useState('');
 
-  // 每次打开都从空白开始：留着上次的粘贴内容，用户会以为「已经识别过了」
+  /**
+   * 预填值的 ref：effect 只随 `open` 跑（保持 1.38 的「打开即重置」语义），
+   * 但又要读到**最新**的 `initialText`。把值放 ref 里可以同时满足两者 ——
+   * 写成 `[open, initialText]` 的依赖会在「弹窗已打开、父组件又改了这个值」时把用户刚敲的内容冲掉。
+   */
+  const initialTextRef = useRef<string>('');
+  initialTextRef.current = typeof initialText === 'string' ? initialText : '';
+  const taRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // 每次打开都从「预填值或空白」开始：留着上次的粘贴内容，用户会以为「已经识别过了」
   useEffect(() => {
     if (!open) return;
-    setText('');
+    const seeded = initialTextRef.current;
+    setText(seeded);
     setChoice('auto');
     setResult(null);
     setRows([]);
     setParsed({ candidates: [], steps: [], skippedSteps: [] });
+    /*
+     * 契约 ③-16：预填时把焦点放到文本框。放在一帧之后（`requestAnimationFrame`）是为了不跟
+     * `Modal` 自己的「打开时把焦点放进弹窗」抢 —— 抢输的表现就是「文本预填了但光标不在框里」。
+     * jsdom 没有 rAF 的帧序问题，但两边都留一个兜底（`setTimeout(..., 0)`）。
+     */
+    if (seeded) {
+      const focus = () => { try { taRef.current?.focus(); } catch { /* 忽略：焦点不是功能判据 */ } };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focus);
+      else setTimeout(focus, 0);
+    }
   }, [open]);
 
   const dupKey = (kind: string, locator: string) => `${kind}|${String(locator ?? '').trim()}`;
@@ -247,6 +279,20 @@ export function PasteImportDialog({
 
   return (
     <Modal open={open} onClose={onClose} title="粘贴导入元素" className="paste-import" footer={footer}>
+      {/*
+        S2-05（第 2 轮评审）：录制结束后本弹窗会**自动打开并盖住** done 横幅，
+        于是「录制内容可能包含键入值」那句提示用户根本看不到 —— 安全提示必须出现在**当前可见的层**。
+        判定：`initialText` 非空 = 这次是从录制产物自动打开的（手点「粘贴导入」进来是空的，不显示）。
+      */}
+      {initialText ? (
+        <div className="dev-banner is-warn mb-8" role="alert" data-paste="recorded-hint">
+          <Icons.bug size={14} />
+          <div className="text-sm">
+            这段内容来自录制，**可能包含键入值**（`fill()` 的真实输入）。确认候选无误再入库；产物不进加密库，分享时注意。
+          </div>
+        </div>
+      ) : null}
+
       <div className="text-sm text-muted mb-8" style={{ paddingRight: 32 }}>
         支持三种来源：DevTools Recorder 导出的 JSON、Playwright codegen 脚本、Elements 面板复制的 HTML。
         粘进来点「识别」，确认后再导入；导入会把勾选的行并入当前页面并落库（走的就是「保存页面」那一条路径：cleanPageForWrite → trimPagesForWrite → 唯一一次 ws:set）。
@@ -277,6 +323,7 @@ export function PasteImportDialog({
       </div>
 
       <textarea
+        ref={taRef}
         className="paste-import-input"
         value={text}
         aria-label="要识别的粘贴内容"

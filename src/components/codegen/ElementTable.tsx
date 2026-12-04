@@ -19,10 +19,13 @@
  *   （Z9：转不出时兜底成 `page.locator("body")` 必然命中 1，拿它冒充「校验通过」就是假阳性）。
  */
 
+import { useMemo, useState } from 'react';
 import { Empty, Icons } from '../ui';
 import type { PomLocatorKind } from '../../utils/codegen/pageobject';
-import { KINDS } from './pomModel';
-import type { PomElementRow } from './pomModel';
+import { SUBSTRING_KINDS } from '../../utils/codegen/pageobject';
+import { KINDS, normalizeLocatorKind } from './pomModel';
+import type { PomElementRow, PomPage } from './pomModel';
+import { fuzzyMatch } from '../../utils/search';
 
 /** 两列的展示数据（由 `ElementLibTab` 从录制派生；纯展示，不入库） */
 export interface ElementMeta {
@@ -70,11 +73,38 @@ const LOCATOR_PLACEHOLDER: Record<PomLocatorKind, string> = {
  * 试跑命中的口径（1.36.0 / B8）：**0 / 1 / >1 是三件事，不许合并成一句「未命中」**。
  * 注意这里只用于「已经跑过」的元素 —— 「未执行（skip）」与「需要登录」压根不写 `hitCount`，
  * 所以不会走到这里（Z9：不许把 skip 显示成 0 命中）。
+ *
+ * 1.40（方案 §3.4 位置 3）：命中 > 1 时追加 ` · 多命中`。
+ * 为什么加这三个字：`exact` 不进数据模型（契约 ADR-3），role/text 等 6 种 kind 走 Playwright
+ * 默认的**子串、忽略大小写**匹配，命中 3 个不是「元素坏了」而是「定位器不够唯一」——
+ * 只写「命中 3 个」会被读成前者，用户就去改元素了，方向错了。
  */
 function settledLabel(hitCount: number): string {
   if (hitCount === 0) return '未命中';
   if (hitCount === 1) return '命中 1';
-  return `命中 ${hitCount} 个`;
+  return `命中 ${hitCount} 个 · 多命中`;
+}
+
+/**
+ * 1.40（方案 §3.4 位置 1）：元素表「定位器」列的**子串匹配**标注。
+ *
+ * 出现条件（两条同时成立，缺一不显示 —— 只在需要警告的行出现，不是每行都有）：
+ * 1. `kind ∈ SUBSTRING_KINDS`（6 种：text / role / label / placeholder / alttext / title）；
+ * 2. `hitCount > 1`（试跑真的多命中了）。
+ *
+ * 为什么不用 tooltip 兜：项目已有明文纪律「关键信息不得只靠 hover」（`redesign.css:9519`），
+ * 所以必须是**常显文本**，`title` 只是补充完整解释。
+ */
+const SUBSTRING_HINT_TEXT = '子串匹配 · 可能多命中';
+const SUBSTRING_HINT_TITLE =
+  '元素库按 Playwright 默认匹配生成（子串、忽略大小写）。原录制若带 exact: true，语义更严；'
+  + '这里不存该选项。试跑命中数 > 1 时请改用 css/xpath，或把文本写得更长。';
+
+/** 这一行要不要显示「子串匹配」标注（纯判定，供单测与渲染共用一份） */
+export function needsSubstringHint(el: PomElementRow): boolean {
+  const kind = normalizeLocatorKind(el.kind);
+  if (!(SUBSTRING_KINDS as readonly string[]).includes(kind)) return false;
+  return typeof el.hitCount === 'number' && el.hitCount > 1;
 }
 
 /** `2026-11-28T02:03:04.000Z` → `11-28 02:03`（本地时间；空值显示 `—`） */
@@ -86,20 +116,106 @@ function shortTime(iso?: string): string {
   return `${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`;
 }
 
+/**
+ * 重复定位器的判键：**归一后的 kind + 去空白的 locator**。
+ *
+ * 归一必须复用 `validatePage` 用的同一个 `normalizeLocatorKind`（从 pomModel 再导出），
+ * 否则老库里 `kind:'CSS'` 与新库里 `kind:'css'` 会被当成两条不同定位器 —— 这正是
+ * 归一函数存在的理由，这里不许再写第二套 `String(kind).toLowerCase()`。
+ */
+function dupKey(el: PomElementRow): string {
+  return `${normalizeLocatorKind(el.kind)}|${String(el.locator ?? '').trim()}`;
+}
+
+function siteLabel(page: string, row: number): string {
+  return `${page} 第 ${row} 行`;
+}
+
 export function ElementTable({
   elements,
   onPatch,
   onRemove,
   metaOf,
+  allPages,
+  currentPageId,
+  currentPageName = '当前页',
 }: {
   elements: PomElementRow[];
   onPatch: (index: number, patch: Partial<PomElementRow>) => void;
   onRemove: (index: number) => void;
   /** 派生列取值；不传则两列显示 `—`（其它调用方不受影响） */
   metaOf?: (el: PomElementRow) => ElementMeta;
+  /** 跨页判重用；不传则只在当前页内判重（其它调用方零改动） */
+  allPages?: PomPage[];
+  currentPageId?: string;
+  currentPageName?: string;
 }) {
+  const [query, setQuery] = useState('');
+  const [kindFilter, setKindFilter] = useState<PomLocatorKind | ''>('');
+
+  /** 过滤只改「显示哪几行」，**不改 index**：onPatch / onRemove 仍拿原始下标 */
+  const visible = useMemo(() => {
+    const q = query.trim();
+    return elements
+      .map((el, index) => ({ el, index }))
+      .filter(({ el }) => {
+        if (kindFilter && normalizeLocatorKind(el.kind) !== kindFilter) return false;
+        if (!q) return true;
+        return fuzzyMatch(el.name, q)
+          || fuzzyMatch(el.locator, q)
+          || fuzzyMatch(String(el.role ?? ''), q);
+      });
+  }, [elements, query, kindFilter]);
+
+  /**
+   * 判重表一次建好（元素库每敲一个字都会重渲染，不能逐行全库扫）。
+   * 当前页**只取 draft**（可能还没保存），其它页取 `allPages` —— 避免用磁盘旧值误报。
+   */
+  const dupSites = useMemo(() => {
+    const map = new Map<string, string[]>();
+    const add = (key: string, label: string) => {
+      const list = map.get(key);
+      if (list) list.push(label);
+      else map.set(key, [label]);
+    };
+    for (const page of allPages || []) {
+      if (page.id === currentPageId) continue;
+      page.elements.forEach((el, i) => add(dupKey(el), siteLabel(page.name || '未命名页面', i + 1)));
+    }
+    elements.forEach((el, i) => add(dupKey(el), siteLabel(currentPageName, i + 1)));
+    return map;
+  }, [allPages, currentPageId, currentPageName, elements]);
+
   return (
-                  elements.length === 0
+    <>
+      {elements.length > 0 && (
+        <div className="tool-inline mt-8" data-el="element-table-tools">
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索名称 / 定位器 / 可访问名（支持拼音）"
+            aria-label="搜索元素"
+            data-el="element-search"
+          />
+          <select
+            value={kindFilter}
+            onChange={(e) => setKindFilter(e.target.value as PomLocatorKind | '')}
+            aria-label="按类型过滤元素"
+            data-el="element-kind-filter"
+          >
+            <option value="">全部类型（{elements.length}）</option>
+            {KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+          </select>
+          <span className="text-sm text-muted" data-el="element-visible-count">
+            显示 {visible.length} / {elements.length} 条
+          </span>
+        </div>
+      )}
+      {visible.length === 0 && (query || kindFilter) ? (
+        <div className="text-sm text-muted mt-8" data-el="element-empty-search">
+          没有匹配的元素。清掉搜索词或把类型切回「全部类型」即可恢复。
+        </div>
+      ) : visible.length === 0
                     ? (
                       <Empty
                         compact
@@ -154,7 +270,9 @@ export function ElementTable({
                             </tr>
                           </thead>
                           <tbody>
-                            {elements.map((el, i) => {
+                            {visible.map(({ el, index: i }) => {
+                              const self = siteLabel(currentPageName, i + 1);
+                              const duplicates = (dupSites.get(dupKey(el)) || []).filter((site) => site !== self);
                               const meta = metaOf ? metaOf(el) : undefined;
                               // 1.36.0（B6）：自带 source 优先；老元素（无该字段）回退派生
                               const ownSource = el.source ? SOURCE_LABEL[el.source] : '';
@@ -175,12 +293,16 @@ export function ElementTable({
                                   ? '未校验（pw 链需在 Playwright 中验证）'
                                   : (meta ? meta.lastCheck : '—');
                               const lastCheckTitle = hasTrial
-                                ? `上次试跑：命中 ${el.hitCount} 个；时间 ${el.checkedAt || '未知'}`
+                                ? `上次试跑：命中 ${el.hitCount} 个；时间 ${el.checkedAt || '未知'}${
+                                  needsSubstringHint(el)
+                                    ? `\n这条是子串匹配，${el.hitCount} > 1 说明定位器不够唯一；改 css/xpath 或把文本写长可收敛到 1。`
+                                    : ''
+                                }`
                                 : el.kind === 'pw'
                                   ? 'pw 链只能在 Playwright 里真跑才知道命中；应用内的浏览器定位只认 css/xpath/text/role'
                                   : (meta?.lastCheckTitle || meta?.lastCheck || '');
                               return (
-                              <tr key={el.id || i}>
+                              <tr key={el.id || i} data-dup-locator={duplicates.length ? '1' : undefined}>
                                 <td>
                                   <input
                                     value={el.name}
@@ -198,6 +320,39 @@ export function ElementTable({
                                     maxLength={500}
                                     aria-label={`第 ${i + 1} 个元素的定位器`}
                                   />
+                                  {/*
+                                    1.40（方案 §3.4 位置 1）：子串匹配标注与「重复」提示**同一槽位、同一形态**
+                                    （`.dev-tag.is-warn`），两条同时存在时并排（flex + wrap，不叠、不裁）。
+                                    只在「子串 kind 且命中 > 1」的行出现 —— 不是每行都有，行高只在这些行变高。
+                                  */}
+                                  {(duplicates.length > 0 || needsSubstringHint(el)) && (
+                                    <div
+                                      style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}
+                                      data-el="element-locator-hints"
+                                    >
+                                      {duplicates.length > 0 && (
+                                        <div
+                                          className="dev-tag is-warn"
+                                          style={{ whiteSpace: 'normal' }}
+                                          data-el="element-dup-hint"
+                                          title={`重复定位器（同类型 + 同定位器）：${duplicates.join('、')}`}
+                                        >
+                                          重复：{duplicates.slice(0, 2).join('、')}
+                                          {duplicates.length > 2 ? ` 等 ${duplicates.length} 处` : ''}
+                                        </div>
+                                      )}
+                                      {needsSubstringHint(el) && (
+                                        <div
+                                          className="dev-tag is-warn"
+                                          style={{ whiteSpace: 'normal' }}
+                                          data-el="element-substring-hint"
+                                          title={SUBSTRING_HINT_TITLE}
+                                        >
+                                          {SUBSTRING_HINT_TEXT}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
                                 </td>
                                 <td>
                                   <select
@@ -268,6 +423,7 @@ export function ElementTable({
                           </tbody>
                         </table>
                       </div>
-                    )
+                    )}
+    </>
   );
 }

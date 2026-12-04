@@ -3,6 +3,13 @@ import { useStore } from '../store/useStore';
 import { useToast } from '../hooks/useToast';
 import { ToastContainer } from '../components/Toast';
 import type { ConflictStrategy } from '../types';
+import {
+  parsePomImport, findPomConflicts, mergePomPages,
+  POM_CONFLICT_LABEL, POM_JSON_FORMAT,
+} from '../utils/codegen/elementPaste';
+import type { PomConflict, PomConflictStrategy } from '../utils/codegen/elementPaste';
+import { trimPagesForWrite } from '../components/codegen/pomModel';
+import type { PomPage } from '../components/codegen/pomModel';
 
 /** 目标字段：导入时要填到条目上的字段（顺序即界面顺序） */
 const TARGET_FIELDS: { key: string; label: string; hint?: string }[] = [
@@ -76,6 +83,69 @@ export function ImportPage() {
   const [dragging, setDragging] = useState(false);
   const [importPassword, setImportPassword] = useState('');
   const dragDepthRef = useRef(0);
+
+  /* ---------------- 元素库 POM JSON（与密码备份解耦） ---------------- */
+  const [pomDraft, setPomDraft] = useState<{
+    pages: PomPage[]; fileName: string; warnings: string[]; conflicts: PomConflict[];
+  } | null>(null);
+  const [pomStrategy, setPomStrategy] = useState<PomConflictStrategy>('skip');
+  const [pomReplaceArmed, setPomReplaceArmed] = useState(false);
+  const [pomBusy, setPomBusy] = useState(false);
+  const [pomErr, setPomErr] = useState('');
+
+  const pickPomJson = async () => {
+    setPomBusy(true);
+    setPomErr('');
+    try {
+      const picked = await window.electronAPI.dialogOpenFile({
+        filters: [{ name: 'POM 元素库 JSON', extensions: ['json'] }],
+      });
+      if (picked.canceled || !picked.filePath) return;
+      const read = await window.electronAPI.readTextFile(picked.filePath);
+      if (!read.success || !read.data) {
+        setPomErr(`读取失败：${read.error || '文件不可读'}`);
+        return;
+      }
+      const parsed = parsePomImport(read.data.text);
+      if (!parsed.ok) { setPomErr(parsed.error); return; }
+      const current = await window.electronAPI.wsGet('pomPages');
+      const existing = Array.isArray(current.data) ? (current.data as PomPage[]) : [];
+      setPomDraft({
+        pages: parsed.pages,
+        fileName: picked.filePath.split(/[\\/]/).pop() || picked.filePath,
+        warnings: parsed.warnings,
+        conflicts: findPomConflicts(parsed.pages, existing),
+      });
+      setPomStrategy('skip');
+      setPomReplaceArmed(false);
+    } catch (e) {
+      setPomErr(`读取失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setPomBusy(false);
+    }
+  };
+
+  const confirmPomImport = async () => {
+    if (!pomDraft) return;
+    const current = await window.electronAPI.wsGet('pomPages');
+    const existing = Array.isArray(current.data) ? (current.data as PomPage[]) : [];
+    const merged = mergePomPages(pomDraft.pages, existing, pomStrategy);
+    const plan = trimPagesForWrite(merged);
+    setPomBusy(true);
+    try {
+      const r = await window.electronAPI.wsSet('pomPages', plan.items);
+      if (!r.success) { setPomErr(`导入失败：${r.error || '写入加密库失败'}`); return; }
+      if (plan.dropped) addToast(plan.notice, 'info');
+      const added = pomStrategy === 'replace' ? plan.items.length : Math.max(0, plan.items.length - existing.length);
+      addToast(`元素库 JSON 导入成功（${added} 个页面；共 ${plan.items.length} 个）`, 'success');
+      setPomDraft(null);
+      setPomReplaceArmed(false);
+    } catch (e) {
+      setPomErr(`导入失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setPomBusy(false);
+    }
+  };
 
   // Detect field mapping
   const detectMapping = (keys: string[]) => {
@@ -358,6 +428,79 @@ export function ImportPage() {
               <button className="btn btn-secondary" onClick={handleDownloadTemplate} style={{ fontSize: 13 }}>
                 下载导入模板
               </button>
+            </div>
+
+            <div className="settings-section mt-16" data-el="pom-json-import">
+              <h3>元素库 POM JSON（独立于密码备份）</h3>
+              <p className="text-sm text-muted" style={{ marginBottom: 12 }}>
+                只认 <code>{POM_JSON_FORMAT}</code> 格式的文件；页面 / baseUrl / 元素（kind、role）会原样带回，
+                不会写进网址条目，也不会改动账号密码。
+              </p>
+              <button className="btn btn-secondary" onClick={() => void pickPomJson()} disabled={pomBusy}>
+                {pomBusy ? '读取中…' : '选择元素库 JSON'}
+              </button>
+              {pomErr && <div className="import-tip" role="alert" data-el="pom-json-error">{pomErr}</div>}
+
+              {pomDraft && (
+                <div className="import-tip mt-8" data-el="pom-json-preview">
+                  <div><b>{pomDraft.fileName}</b> · {pomDraft.pages.length} 个页面</div>
+                  <div className="text-sm text-muted" style={{ marginTop: 4 }}>
+                    校验通过：页面名 / baseUrl / kind / role / 元素字段均符合元素库规则。
+                    {pomDraft.warnings.length > 0 && ` 有 ${pomDraft.warnings.length} 处字段已自动归一（详见下方）。`}
+                  </div>
+                  {pomDraft.conflicts.length > 0 && (
+                    <div style={{ marginTop: 8 }} data-el="pom-json-conflicts">
+                      <b className="text-sm">检测到 {pomDraft.conflicts.length} 个冲突：</b>
+                      <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                        {pomDraft.conflicts.slice(0, 5).map((c) => (
+                          <li key={`${c.incomingId}-${c.existingId}`} className="text-sm">
+                            {c.name || '未命名页面'}（{c.reason}）
+                          </li>
+                        ))}
+                        {pomDraft.conflicts.length > 5 && <li className="text-sm">…等 {pomDraft.conflicts.length} 处</li>}
+                      </ul>
+                    </div>
+                  )}
+                  {pomDraft.warnings.length > 0 && (
+                    <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
+                      {pomDraft.warnings.slice(0, 5).map((w, i) => <li key={`${w}-${i}`} className="text-sm text-muted">{w}</li>)}
+                    </ul>
+                  )}
+                  <div className="form-group" style={{ marginTop: 12 }}>
+                    <label>冲突处理策略</label>
+                    <select
+                      value={pomStrategy}
+                      onChange={(e) => setPomStrategy(e.target.value as PomConflictStrategy)}
+                      aria-label="元素库冲突处理策略"
+                    >
+                      {(Object.keys(POM_CONFLICT_LABEL) as PomConflictStrategy[]).map((k) => (
+                        <option key={k} value={k}>{POM_CONFLICT_LABEL[k]}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {pomStrategy === 'replace' && (
+                    <label className="text-sm" style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
+                      <input
+                        type="checkbox"
+                        checked={pomReplaceArmed}
+                        onChange={(e) => setPomReplaceArmed(e.target.checked)}
+                        aria-label="确认整库替换"
+                      />
+                      我确认清空现有元素库，只保留文件里的 {pomDraft.pages.length} 个页面
+                    </label>
+                  )}
+                  <div className="flex gap-8 mt-16">
+                    <button className="btn btn-secondary" onClick={() => { setPomDraft(null); setPomErr(''); }}>取消</button>
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => void confirmPomImport()}
+                      disabled={pomBusy || (pomStrategy === 'replace' && !pomReplaceArmed)}
+                    >
+                      确认导入元素库
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </>
         )}

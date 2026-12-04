@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { generateRestAssured, type RestAssuredInput } from '../codegen/restassured';
 import { parseOpenApi } from '../openapi';
+import { javaComment } from '../codegen/javaComment';
 import type { ImportedRequest } from '../collectionImport';
 
 /**
@@ -342,5 +343,38 @@ describe('generateRestAssured：重名 / 告警 / 边界', () => {
     if (!again.ok) return;
     expect(again.files.map((f) => f.content)).toEqual(r.files.map((f) => f.content));
     for (const f of r.files) expect(f.content).not.toMatch(/currentTimeMillis|new Date\(|Instant\.now/);
+  });
+});
+/* ================================================================
+   S2-03（第 2 轮评审）：注释体 ≠ 自由文本 —— 块注释的闭符号不许被外部输入带进来
+   ----------------------------------------------------------------
+   注释里塞进去的是 `group` / `method` / `path` / `className` 这类**外部输入**（接口文档说了算）。
+   以前 RestAssured 生成器把原串直接拼进块注释：一个闭符号就能提前结束注释，
+   后面的内容变成「注释外的自由文本」—— 生成物看起来还是对的，javac 却会崩或被激活一段代码。
+   现在两处生成器共用 `src/utils/codegen/javaComment.ts`（一份实现），这里同时锁两件事：
+   ① 逃逸真的发生了；② 同一份输入在 POM / RestAssured 两边**结果一致**（不会各写一套）。
+   （本注释自己就是教训：写这段话时我把闭符号直接写进了块注释里，文件当场语法错误。）
+   ================================================================ */
+describe('S2-03：注释体的 javaComment 共享实现', () => {
+  it('group / method 里出现 `*/` → 被转义成 `* /`，注释不会被提前闭合', () => {
+    const evil: ImportedRequest[] = [{
+      name: 'x', group: 'g */ public void hacked() {', method: 'GET',
+      url: 'https://e.example.com/p', headers: '', body: '', bodyType: 'none', rawContentType: '',
+    }];
+    const r = generateRestAssured({ className: 'ApiTest', packageName: 'api', baseUrl: 'https://e.example.com', requests: evil });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const src = r.files.map((f) => f.content).join('\n');
+    // ① 逃逸：原始 `*/` 不再以「闭合 + 自由文本」的形式出现
+    expect(src).toContain('* / public void hacked()');
+    expect(src).not.toMatch(/\/\*\*[^\n]*\*\/\s*public void hacked\(\)/);
+    // ② 共享实现：与 POM 侧同一函数（同一行为，不是两份各写一套）
+    expect(javaComment('a */ b')).toBe('a * / b');
+    expect(javaComment('a\nb')).toBe('a b');
+  });
+
+  it('干净输入原样返回（4 组 golden 因此零 diff）', () => {
+    expect(javaComment('pet')).toBe('pet');
+    expect(javaComment('（分组：pet）')).toBe('（分组：pet）');
   });
 });

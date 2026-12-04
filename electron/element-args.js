@@ -43,7 +43,10 @@ const KINDS = ['css', 'xpath', 'text', 'role', 'pw', 'label', 'placeholder', 'al
 /**
  * 三段超时预算（Q5 定稿：launch ≤15s / goto ≤15s / items ≤20s / 总 ≤50s；单条 trial 2s）。
  * 三个分段时间是**脚本内**自己用的（Playwright 的 timeout 参数）；`total` 是**主进程**的硬上限
- * （超了 taskkill 进程树，把已拿到的结果退回）。
+ * （超了优雅关闭进程树，把已拿到的结果退回）。
+ *
+ * 1.39.0（④-03）：多一个 `waitLogin` —— 「登录页常驻等待」的脚本内上限，恒等于 `total - LOGIN_RESERVE_MS`，
+ * 留 3s 余量让主进程在硬墙之前拿到结果，而不是被 taskkill 打断（打断就等于 cookie 没落盘）。
  */
 const BUDGET = Object.freeze({
   launch: 15000,
@@ -51,10 +54,36 @@ const BUDGET = Object.freeze({
   items: 20000,
   total: 50000,
   trialItem: 2000,
+  waitLogin: 47000,
 });
 
 /** 持久 profile 的固定子目录名（登录态就存这里；不进 vault / 备份 / 导出） */
 const PROFILE_DIR_NAME = '.pm-profile';
+/**
+ * 1.39.0（④-04 / ④-07）：**桶内**的登录态存档文件（Playwright `storageState` 原样格式）。
+ *
+ * 为什么必须有它：Chrome **不落盘会话 cookie**（无 `Expires/Max-Age` 的那种），
+ * 而 SSO / 内网系统恰恰普遍下发会话 cookie —— 关窗即丢，profile 目录里只剩下持久 cookie。
+ * 所以「登录态」不能只靠 profile，必须每次关窗前把 `storageState` 存成这个文件、
+ * 下次 `page.goto` 之前用 `ctx.addCookies()` 回放（**不能**用 `launchPersistentContext({storageState})`，
+ * 实测会丢掉 `expires:-1` 的会话 cookie）。
+ *
+ * 它是**桶内文件**（不是新目录、不走新通道）：随桶一起被 `el:profile-clear` 删掉；
+ * 位置固定 `<工作目录>/.pm-profile/p-<16hex>/.pm-state.json`；不许进日志 / 出参 / vault / 备份 / 导出。
+ */
+const STATE_FILE_NAME = '.pm-state.json';
+/**
+ * 1.39.0（④-03）：`loginRequired` 分支的**常驻等待**参数。
+ *
+ * 旧行为是「检测到登录页 → emit → 立刻 `ctx.close()`」，实测整段寿命 1.7–1.9s，
+ * 用户连密码都来不及输入；而登录态又只有在窗口活着时才会产生。
+ * 现在改成：先报一次 `loginRequired`（界面进「等待登录」），然后每 1s 重探测一次，
+ * 直到「密码框消失 / URL 不再像登录页 / 用户关窗 / 到预算」，再按正常流程继续跑。
+ */
+const LOGIN_WAIT_INTERVAL_MS = 1000;
+/** 常驻等待给主进程硬墙留的余量（`waitLogin = total - 3000`） */
+const LOGIN_RESERVE_MS = 3000;
+
 /** 临时脚本前缀（写完立即删；名字随机防撞） */
 const SCRIPT_PREFIX = '.pm-el-trial-';
 /** 子进程往 stdout 打结果的哨兵（stdout 里还会混着 Playwright 的日志） */
@@ -70,21 +99,94 @@ const ALIAS_MAX_LEN = 40;
 /**
  * 体检的耗时预算（写死，只允许调用方**压小**）。
  *
- * 依据：试跑总墙 50 s（`BUDGET.total`）→ 体检 15 s = 30%。launch 比试跑少 5 s，
- * 因为体检**不做** items 循环与截图；`detect` 是试跑没单独给的一段（一次 `page.evaluate`）。
+ * 1.39.0（④-03 / AC-CK-07）：`total` 由 15s 提到 **180 s**。
+ * 依据：不覆盖人工登录时间就永远来不及登录（t2 实测窗口只活 1.7–1.9s）。
+ * `launch/goto/detect` 是**脚本内**单段上限（照旧），`total` 只是主进程硬墙；
+ * `waitLogin = total - LOGIN_RESERVE_MS` 是「登录页常驻等待」的上限。
  */
-const AUTH_BUDGET = Object.freeze({ launch: 10000, goto: 8000, detect: 3000, total: 15000 });
+const AUTH_BUDGET = Object.freeze({
+  launch: 10000,
+  goto: 8000,
+  detect: 3000,
+  total: 180000,
+  waitLogin: 177000,
+});
 
 /**
- * 登录判据的**正则源文本**（不含定界符，契约 §4.6）。
+ * 1.39.0（④-03 / AC-CK-07）：体检 `timeoutMs` 的下限 clamp。
  *
- * 本仓现在有三份同义判据：试跑脚本里的字面量（`buildTrialScript` 的 `evaluate`）、
- * A₂ 点验脚本里的字面量（`electron/hit-args.js` 的 login 判定）、体检这一份。
- * 本批**不收敛**（收敛要改 1.36 / A₂ 定稿的脚本文本，属另一批），但体检这一份必须
- * 用这个常量而不是再写一个裸字面量，并由 `src/utils/__tests__/elProfileBucket.test.ts`
- * 的**同源单测**（同一份 fixture 喂三份实现，4 组）锁住漂移。
+ * 渲染层允许多给（30s..900s，见契约 §4.2 ④-03），主进程侧把**小于 30s** 的请求抬到 30s：
+ * 比 30s 更小的墙几乎必然在人工登录完成前到点，属于「一定失败」的入参。
  */
-const AUTH_LOGIN_RE_SOURCE = 'login|signin|sign-in|sso|passport|auth';
+const AUTH_CLAMP_MIN = 30000;
+
+/**
+ * 登录判据的**正则源文本**（不含定界符）。
+ *
+ * 1.40（ADR-6）：从「子串正则」改为「**路径段正则**」，并**去掉 `auth`**。
+ *
+ * 为什么必须改（A1 的根因）：
+ *   - 旧值 `'login|signin|sign-in|sso|passport|auth'` 对**整条 URL** 做子串匹配，
+ *     于是 `/author/42`、`/oauth-callback`、`/interview`（含 `auth` 子串？不含，但 `/author` 含）
+ *     全被误判成登录页；
+ *   - 用户实际地址 `http://host:32168/sso?...` 的 pathname 就是 `/sso` —— 只要最终 URL 里含 `sso`
+ *     就恒判 `logged-out/login-url`，与是否真登录无关。
+ *
+ * 1.40 起三份同义判据（试跑脚本 / 体检脚本 / 点验脚本）**收敛到这一份常量**：
+ * 脚本侧一律 `var LOGIN_RE = ${JSON.stringify(AUTH_LOGIN_RE_SOURCE)}` 注入，不再各写一份字面量。
+ * 判据只作用于 `URL.pathname`（**不含 query / hash**），由 `loginUrlOf` 统一实现。
+ *
+ * 路径段边界（`(^|/)…(/|$)`）是必须的：裸子串会让 `/loginx`、`/mysso`、`/login-page` 全部命中。
+ */
+const AUTH_LOGIN_RE_SOURCE = '(^|/)(login|signin|sign-in|sso|passport)(/|$)';
+
+/**
+ * 「已登录特征」的内置选择器（1.40 ADR-6）。
+ *
+ * 与 `electron/hit-args.js` 的 `loggedInMarkers` **逐字相同**（契约要求），
+ * 两处都从这一份常量注入，脚本里不再有第二份字面量。
+ *
+ * 用途（裁决 S1-5）：用户**默认没配** criterion（`AuthCheckPanel` 的输入框初始是空串），
+ * 而他的地址 pathname 就是 `/sso` —— 只靠 URL 判据他永远拿不到「已登录」。
+ * 所以「头像 / 退出入口 / 用户容器」命中要能作为**已登录证据**（`loginSignalOf` 第 2.5 步）。
+ */
+const SIGNED_IN_MARKER_SELECTOR =
+  '[data-user],[data-current-user],[data-logout],[data-account],' +
+  '[aria-label*="退出"],[title*="退出"],[aria-label*="个人中心"],[title*="个人中心"]';
+
+/**
+ * `visible` 判据源码的**唯一生成器**（1.40 ADR-7 / 修 B-01）。
+ *
+ * 判据：`<name>.getClientRects().length > 0 && vis !== 'hidden'`
+ *
+ * 与 Playwright `isVisible()` 对齐：**`opacity:0` 仍算 visible**，`display:none` / 零尺寸 /
+ * `visibility:hidden` 算不可见。上游 `isVisible` 把 opacity:0 判成不可见，那是另一套口径。
+ *
+ * 为什么是**函数**而不是常量（B-01 的修法）：变量名不能写死。同一份判据要注入到两种作用域 ——
+ * 「可见密码框」分支里元素变量叫 `pw`，内置特征的循环里叫 `el`。写死 `el` 的后果是生成出来的行
+ * `hasVisiblePasswordInput = el.getClientRects()…` 在页面里立刻 `ReferenceError: el is not defined`
+ * → 子进程打不出结果哨兵 → 试跑恒 `no-result`、体检恒判「判断不了」（真机证据见
+ * docs/证据-元素库-1.40/loop.log）。
+ *
+ * 判据本体仍**只有一处**（本函数）：两份判据必有一份漂移，且漂移后单测只锁一份。
+ * 保留成源码串的目的是让单测能 `new Function('el', 'vis', ...)` **直接执行这段源码** ——
+ * 不是断言注释、不是断言镜像函数，跑的就是注入脚本里那一行。
+ *
+ * @param {string} [name] 目标变量名；空/非字符串回落 `'el'`
+ */
+function visiblePredicateSrc(name) {
+  // 不依赖 `str`（它在第 244 行才初始化，本函数要在模块顶部就用）——只做最小归一
+  const id = typeof name === 'string' && name.trim() ? name.trim() : 'el';
+  return `${id}.getClientRects().length > 0 && vis !== 'hidden'`;
+}
+
+/**
+ * `el` 作用域下的判据源码（= `visiblePredicateSrc('el')`）。
+ *
+ * 点验脚本（`hit-args.js` 的 `isVisible`）与既有单测都还用这个常量，逐字锁着
+ * `el.getClientRects().length > 0 && vis !== 'hidden'`，所以保留、不改值。
+ */
+const VISIBLE_PREDICATE_SRC = visiblePredicateSrc('el');
 /** 体检脚本往 stdout 打结果的哨兵（与试跑的哨兵分开，两个脚本的解析器互不串） */
 const AUTH_SENTINEL = '@@PM_EL_AUTH@@';
 
@@ -129,7 +231,7 @@ const ERR = {
   internal: '登录态目录操作内部错误（详情见应用日志）',
   profileOutside: `拒绝清理：只允许删 <工作目录>/${PROFILE_DIR_NAME}`,
   profileTarget: `只允许清理 <工作目录>/${PROFILE_DIR_NAME}，收到的是外部路径`,
-  pwUnsupported: '这条 Playwright 链含动态部分，暂不能自动试跑（请在 Playwright 里手验）',
+  pwUnsupported: '这条 Playwright 链含正则过滤或动态部分，应用内验不了，请在 Playwright 里手验',
 };
 
 /** 成功路径上的提示文案（契约 §3.9 末尾两条，逐字；单测全等断言） */
@@ -390,7 +492,15 @@ function computeBudget(timeoutMs) {
   const launch = Math.min(BUDGET.launch, total);
   const goto = Math.min(BUDGET.goto, total);
   const items = Math.min(BUDGET.items, Math.max(0, total - launch));
-  return { launch, goto, items: items || BUDGET.trialItem, total, trialItem: BUDGET.trialItem };
+  return {
+    launch,
+    goto,
+    items: items || BUDGET.trialItem,
+    total,
+    trialItem: BUDGET.trialItem,
+    // 1.39.0（④-03）：登录页常驻等待的脚本内上限（恒比主进程硬墙早 3s）
+    waitLogin: Math.max(0, total - LOGIN_RESERVE_MS),
+  };
 }
 
 /**
@@ -440,7 +550,26 @@ function validateTrialArgs(input) {
     out.push(row);
   }
 
-  return { ok: true, url, dir, items: out, withStyle: raw.withStyle === true, budget: computeBudget(raw.timeoutMs) };
+  /**
+   * 1.39.0（④-01 / ④-13c / AC-CK-07）：试跑**接受** `accountAlias`。
+   *
+   * 旧实现根本不认这个字段，渲染层也从没传过 → 试跑恒落在 `origin|`（空别名）桶；
+   * 而体检面板有别名输入框，用户一填就落到另一个桶 → `bucket-missing` 早退（永远报未登录）。
+   * 归一口径**必须**与 `electron/el-profile-store.js:121-123` 的 `aliasOf` 逐字一致
+   * （trim + 折叠空白，**不做大小写归一**：把 `Test`/`test` 并桶的代价是串号）。
+   */
+  const accountAlias = String(raw.accountAlias == null ? '' : raw.accountAlias).trim().replace(/\s+/g, ' ');
+  if (accountAlias.length > ALIAS_MAX_LEN) return { ok: false, error: ERR.longAlias };
+
+  return {
+    ok: true,
+    url,
+    dir,
+    items: out,
+    withStyle: raw.withStyle === true,
+    accountAlias,
+    budget: computeBudget(raw.timeoutMs),
+  };
 }
 
 /**
@@ -463,11 +592,14 @@ function buildTrialScript(input) {
   const withStyle = raw.withStyle === true;
   const budget = raw.budget && typeof raw.budget === 'object' ? raw.budget : computeBudget(0);
   // S-09：落盘内容不含 query/hash（SSO 回调常带 ?code=…）；运行期真值由 PM_EL_URL 环境变量给
+  // 1.40 ADR-6：登录正则源**不**进 INPUT（它由下面的 `const LOGIN_RE` 注入一次），
+  // 否则脚本里会出现两份同样的字面量 —— 那正是「三份判据漂移」的起点。
   const payload = JSON.stringify({ url: redactUrlInText(url), items, withStyle }, null, 2);
   const b = JSON.stringify(budget);
   return `// 由「元素库 · 定位/试跑」即时生成，跑完就删（不进仓库、不进 vault）。
 import { chromium } from 'playwright';
 import os from 'node:os';
+import fs from 'node:fs';
 import nodePath from 'node:path';
 import crypto from 'node:crypto';
 
@@ -477,19 +609,204 @@ const BUDGET = ${b};
 const PROFILE = process.env.PM_EL_PROFILE || '';
 // S-09：真实 URL（含 query/hash）只走环境变量，不落盘
 const TARGET_URL = process.env.PM_EL_URL || INPUT.url;
+// 1.39.0（④-13e）：channel 由主进程按「浏览器灯」探测结果下发（灯绿但 channel 写死 chrome = 必挂）
+const CHANNEL = process.env.PM_EL_CHANNEL || 'chrome';
+// 1.39.0（④-01）：桶的账号别名也只走环境变量（不落盘：别名可能是个人信息）
+const ALIAS = process.env.PM_EL_ALIAS || '';
+// 1.39.0（④-04 / ④-07）：桶内登录态存档（Playwright storageState 原样格式）
+const STATE_FILE_NAME = ${JSON.stringify(STATE_FILE_NAME)};
+const STATE_FILE = PROFILE ? nodePath.join(PROFILE, STATE_FILE_NAME) : '';
+const LOGIN_WAIT_INTERVAL = ${LOGIN_WAIT_INTERVAL_MS};
+// 1.40 ADR-6：内置登录特征选择器（与点验脚本同一份常量，脚本里不再有第二份字面量）
+const SIGNED_IN_MARKER_SELECTOR = ${JSON.stringify(SIGNED_IN_MARKER_SELECTOR)};
+// 1.40 ADR-6：登录正则源（与体检/点验同一份常量，脚本里不再有第二份字面量）
+const LOGIN_RE = ${JSON.stringify(AUTH_LOGIN_RE_SOURCE)};
 
 function emit(payload) {
   // 单独一行 + 哨兵：stdout 里还混着 Playwright 自己的日志，主进程按行找最后一条
   process.stdout.write('\\n' + SENTINEL + JSON.stringify(payload) + '\\n');
 }
 
+/**
+ * 读桶内登录态存档（**一次读**，cookies 与 origins 共用）。
+ *
+ * 1.40 ADR-8 代价③：\`restoreCookies\` 与 \`restoreOrigins\` 读同一个文件两次 ——
+ * 契约要求合并成一次读，避免 IO 翻倍与「两次读之间文件被改」的竞态。
+ *
+ * 返回 { cookies, origins, error }：error 非空表示「存档存在但读不出/用不了」，
+ * 调用方把它并进 scriptError 事实，让这次探测的结论变成「判断不了」而不是假的「没登录」。
+ * 日志只打计数与阶段，**绝不打 cookie / localStorage 值**（④-06）。
+ */
+function readStateFile() {
+  if (!STATE_FILE) return { cookies: [], origins: [], error: '' };
+  let fileText = '';
+  try {
+    fileText = fs.readFileSync(STATE_FILE, 'utf8');
+  } catch (e) {
+    // 文件不存在 = 首次运行，**不是**故障
+    const code = String((e && e.code) || '');
+    if (code === 'ENOENT') return { cookies: [], origins: [], error: '' };
+    console.error('[el-state] restore read failed code=' + code);
+    return { cookies: [], origins: [], error: 'state-restore-read-failed' };
+  }
+  try {
+    const raw = JSON.parse(fileText);
+    return {
+      cookies: raw && Array.isArray(raw.cookies) ? raw.cookies : [],
+      origins: raw && Array.isArray(raw.origins) ? raw.origins : [],
+      error: '',
+    };
+  } catch (e) {
+    // 文件在但解析不了 = 存档损坏 → 必须让排障的人看到（④ 复发时这就是第一现场）
+    console.error('[el-state] restore parse failed');
+    return { cookies: [], origins: [], error: 'state-restore-parse-failed' };
+  }
+}
+
+/**
+ * 1.39.0（④-04 第 2 条）：回放 cookies。**必须在 page.goto 之前**调用 ——
+ * 否则首帧仍是登录页，主进程第 3 层判据立刻判「未登录」。
+ * **不用** launchPersistentContext({storageState})：实测 M-7 持久 profile 上被完全忽略，
+ * 实测 M-8 会丢 expires:-1 的会话 cookie —— 而会话 cookie 正是本缺陷的主角。
+ *
+ * 1.39.0（评审 R2）：返回值不再被丢弃 —— 失败要能在**事实**里看到。
+ */
+async function restoreCookies(context, state) {
+  const cookies = state && Array.isArray(state.cookies) ? state.cookies : [];
+  if (!cookies.length) return { restored: 0, error: '' };
+  try {
+    await context.addCookies(cookies);
+    console.error('[el-state] restore ok n=' + cookies.length);
+    return { restored: cookies.length, error: '' };
+  } catch (e) {
+    console.error('[el-state] restore addCookies failed n=' + cookies.length);
+    return { restored: 0, error: 'state-restore-apply-failed' };
+  }
+}
+
+/**
+ * 1.40 ADR-8：回放 localStorage（SPA 把 token 放这里，只回放 cookies 等于没登录）。
+ *
+ * 为什么用 \`addInitScript\` 而不是 \`page.evaluate\`：后者必须在 goto **之后**执行，
+ * 首帧仍是未登录 → 主进程第 3 层判据立刻判 未登录（实测 M-12：addInitScript 有效）。
+ * \`addInitScript\` 在**每个** frame / navigation 都执行，所以 fn 内必须
+ * \`location.origin\` 精确匹配才写；且必须 try/catch（隐私模式 / 禁用 storage 会抛）。
+ * 日志只打计数，**绝不打值**（里面是 token 明文）。
+ */
+async function restoreOrigins(context, state) {
+  const origins = state && Array.isArray(state.origins) ? state.origins : [];
+  if (!origins.length) return { restored: 0, error: '' };
+  let n = 0;
+  try {
+    for (const entry of origins) {
+      const origin = entry && typeof entry.origin === 'string' ? entry.origin : '';
+      const items = entry && Array.isArray(entry.localStorage) ? entry.localStorage : [];
+      if (!origin || !items.length) continue;
+      await context.addInitScript(({ origin, items }) => {
+        if (location.origin !== origin) return;
+        try {
+          for (const kv of items) localStorage.setItem(kv.name, kv.value);
+        } catch (e) { /* 隐私模式 / 禁用 storage：静默跳过，不影响页面 */ }
+      }, { origin, items });
+      n += 1;
+    }
+    console.error('[el-state] restore origins n=' + n);
+    return { restored: n, error: '' };
+  } catch (e) {
+    console.error('[el-state] restore origins failed n=' + n);
+    return { restored: n, error: 'state-restore-origins-failed' };
+  }
+}
+
+/**
+ * 1.39.0（④-04 第 1 条）：落盘登录态。**必须在关闭 context 之前**调用
+ * （storageState() 需要活着的 context；关完再存 = 什么都存不到）。
+ *
+ * 1.39.0（评审 R2）：失败不再静默 —— 打 [el-state] save ... 标记（只打布尔与字节数口径，不打内容）。
+ * 这里拿不到 verdict（结论已经算完了），所以「可观察」靠日志；脚本再把结果并入哨兵行，
+ * 端到端回归可以断言它（④-09 禁止往 el:auth-check 出参加字段，日志是唯一合法出口）。
+ */
+async function persistState(context) {
+  if (!STATE_FILE || !context) { console.error('[el-state] save skipped no-state-file-or-ctx'); return false; }
+  try {
+    await context.storageState({ path: STATE_FILE });
+    console.error('[el-state] save ok');
+    return true;
+  } catch (e) {
+    console.error('[el-state] save failed code=' + String((e && e.name) || 'error'));
+    return false;
+  }
+}
+
+/**
+ * 「这一页看起来还需要登录吗」——只采事实，不下结论（结论在主进程纯函数里）。
+ *
+ * 1.40 ADR-6 / ADR-9：与体检脚本同一口径（可见密码框 / pathname 登录正则 / 内置特征），
+ * 正则源**只从 LOGIN_RE 来**（同源约束：脚本里不许出现第二份带括号的登录正则字面量）。
+ *
+ * 1.40 修（B-01 第二部分）：page.evaluate(fn, arg) **只接受一个参数**，传两个 Playwright
+ * 会抛 Too many arguments —— 那样第一次 login probe 就失败，整份试跑没有哨兵。所以两个
+ * 注入常量打包成一个对象传进去。
+ */
+function loginProbeOf(page) {
+  return page.evaluate(({ reSource, signedInSel }) => {
+    const pw = document.querySelector('input[type="password"]');
+    let hasVisiblePasswordInput = false;
+    if (pw) {
+      let vis = '';
+      try { vis = String(getComputedStyle(pw).visibility); } catch (e) { vis = ''; }
+      hasVisiblePasswordInput = ${visiblePredicateSrc('pw')};
+    }
+    let loginUrl = false;
+    try { loginUrl = new RegExp(reSource, 'i').test(String(location.pathname)); } catch (e) { loginUrl = false; }
+    let signedInMarker = false;
+    try {
+      const marks = document.querySelectorAll(signedInSel);
+      for (let i = 0; i < marks.length; i++) {
+        const el = marks[i];
+        let vis = '';
+        try { vis = String(getComputedStyle(el).visibility); } catch (e) { vis = ''; }
+        if (${VISIBLE_PREDICATE_SRC}) { signedInMarker = true; break; }
+      }
+    } catch (e) { signedInMarker = false; }
+    return { hasVisiblePasswordInput, loginUrl, signedInMarker };
+  }, { reSource: LOGIN_RE, signedInSel: SIGNED_IN_MARKER_SELECTOR });
+}
+
+/**
+ * 1.39.0（④-03 / P0-①）：**常驻等登录**。每 LOGIN_WAIT_INTERVAL 重探测一次，
+ * 直到「不需要登录了」/「用户关窗」/「到 waitLogin 上限」。
+ * MUST NOT 在循环里重新 goto（会刷掉用户正在填的表单）。
+ *
+ * 1.40 ADR-9：「不需要登录」= 无可见密码框 **且**（URL 不像登录页 **或** 内置特征已出现）。
+ * 返回：'ok'（已离开登录页）/ 'closed'（用户关了窗）/ 'budget'（到预算）。
+ */
+async function waitForLogin(page, session, deadline) {
+  for (;;) {
+    if (session.closed) return 'closed';
+    if (Date.now() >= deadline) return 'budget';
+    let still = null;
+    try { still = await loginProbeOf(page); } catch (e) { return 'closed'; }
+    const needLogin = !!still && (still.hasVisiblePasswordInput || (still.loginUrl && !still.signedInMarker));
+    if (!needLogin) return 'ok';
+    try { await page.waitForTimeout(LOGIN_WAIT_INTERVAL); } catch (e) { return 'closed'; }
+  }
+}
+
 const started = Date.now();
 let ctx = null;
 const results = [];
+// 评审 R1：预留 = 硬墙 - 登录等待上限（= 3000ms），给 finally 的存档 + 关窗留出时间。
+// 所有「从脚本起点算的 deadline」都以 BUDGET.total - RESERVE 收口，保证总时长恒不超墙。
+const RESERVE = BUDGET.total - BUDGET.waitLogin;
+/** 用户中途关窗的标记（关窗后 page.evaluate 会抛，靠这个标记区分「关窗」与「脚本出错」） */
+const session = { closed: false };
 
 /** 每条结果都要能区分「未命中 / 需登录 / 依赖缺失」，三者文案不许混（契约 §12.6 验收 1） */
 function rowOf(it, extra) {
-  return Object.assign({ kind: it.kind, locator: it.locator, hit: 0, visible: false, trial: 'skip' }, extra);
+  // 1.39 / S2.1：三态文案单列出来，UI 不用再从 hit/visible/trial 三个布尔里反推：
+  // count=0 → 没找到；count>0 且不可见 → 找到了但不可见；可见但 click(trial) 失败 → 找到了但不可点击。
+  return Object.assign({ kind: it.kind, locator: it.locator, hit: 0, visible: false, trial: 'skip', state: 'not-found', message: '没找到' }, extra);
 }
 
 /**
@@ -503,31 +820,66 @@ function buildPw(page, plan) {
   return cur;
 }
 
+/**
+ * 1.40 修（B-03）：存档异常的事实变量必须在 try **外面**声明。
+ *
+ * 病根：原来是 const stateErr = … 写在 try 里面（块级作用域），而 catch 里
+ * emit({ …, scriptError: stateErr }) 又引用它 —— **任何一次异常**都会让 catch 自己再抛
+ * ReferenceError: stateErr is not defined，于是哨兵一条都打不出去：主进程看到的是
+ * 「子进程没产出结果」（no-result），而不是真正的错误原因（真机现场只有 stderr 的
+ * [el-state] save ok，因为 finally 照跑）。这一条把 B-01 的真凶也一起埋了。
+ */
+let stateErr = '';
+
 try {
   ctx = await chromium.launchPersistentContext(PROFILE, {
     headless: false,
-    channel: 'chrome',
+    channel: CHANNEL,
     viewport: null,
     timeout: BUDGET.launch,
   });
+  // 1.39.0（④-03）：记下「用户关窗」这个事实 —— 关窗后 evaluate 会抛，不能当成脚本异常
+  ctx.on('close', () => { session.closed = true; });
   const page = ctx.pages()[0] || await ctx.newPage();
   page.setDefaultTimeout(BUDGET.trialItem);
+  // 1.39.0（④-04 第 2 条）+ 1.40 ADR-8：回放登录态，**必须在 goto 之前**
+  // cookies 与 origins 共用**一次读**（readStateFile），避免 IO 翻倍与两次读之间的竞态。
+  // 评审 R2：存档回放的失败要能被观察到（不再丢弃返回值）
+  const state = readStateFile();
+  const restored = await restoreCookies(ctx, state);
+  const restoredOrigins = await restoreOrigins(ctx, state);
+  // 1.39.0（评审 N1）：存档异常**只存一个变量**，再 spread 进**每一条** emit ——
+  // parseTrialOutput 只取最后一条哨兵，只写在第一条等于白写。
+  stateErr = restored.error || restoredOrigins.error || '';
   await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: BUDGET.goto });
 
-  // 登录态检测：有密码框，或 URL 明显落在登录/SSO 页 → 单独回 loginRequired，不报 0 命中
-  const loginRequired = await page.evaluate(() => {
-    const hasPassword = !!document.querySelector('input[type="password"]');
-    const looksLogin = /(login|signin|sign-in|sso|passport|auth)/i.test(String(location.href));
-    return hasPassword || looksLogin;
-  });
+  // 登录态检测（1.40 ADR-9）：可见密码框，或 URL 像登录页且内置特征未出现
+  // → 先报 loginRequired，然后**常驻等用户登录**
+  const probe = await loginProbeOf(page);
+  const loginRequired = !!probe && (probe.hasVisiblePasswordInput || (probe.loginUrl && !probe.signedInMarker));
+  let ready = !loginRequired;
   if (loginRequired) {
-    emit({ loginRequired: true, results: [], ms: Date.now() - started });
-  } else {
-    const deadline = started + BUDGET.items;
+    // 第一条哨兵：让界面立刻进「等待登录」态（而不是干等 3 分钟没有任何反馈）
+    emit({ loginRequired: true, waiting: true, aliasLen: ALIAS.length, results: [], ms: Date.now() - started, ...(stateErr ? { scriptError: stateErr } : {}) });
+    const why = await waitForLogin(page, session, started + BUDGET.waitLogin);
+    ready = why === 'ok';
+    if (!ready) {
+      // 关窗 / 到预算：如实回报「还在登录页」，不编命中数（Z9：未验 ≠ 未命中）
+      emit({ loginRequired: true, waiting: false, waitEnd: why, aliasLen: ALIAS.length, results: [], ms: Date.now() - started, ...(stateErr ? { scriptError: stateErr } : {}) });
+    }
+  }
+  if (ready) {
+    // 1.39.0（④-03）：登录完成后**重新起算** items 预算（否则人工登录花掉的时间会把条目段吃光）。
+    // 评审 R1：但「重新起算」不能突破主进程硬墙 —— 否则「loginRequired 等 47s + items 再 20s = 67s
+    // > 硬墙 50s」必被强杀，finally 不跑、存档不落盘，**恰好复现 ④ 的缺陷形态**。
+    // 收口：items 段的 deadline 与「硬墙 - 预留」取 min（预留 = total - waitLogin = 3000ms，
+    // 留给 finally 的 persistState + ctx.close()）。登录吃满预算时这里有可能会立刻判超时，
+    // 于是条目全部标 skip + 主进程置 truncated —— 如实回报，比被强杀强。
+    const deadline = Math.min(Date.now() + BUDGET.items, started + BUDGET.total - RESERVE);
     for (const it of INPUT.items) {
       if (Date.now() > deadline) {
         // 条目段超预算：已跑完的照回，剩下的标 skip 并让主进程置 truncated
-        results.push(rowOf(it, { trial: 'skip', error: 'items 段超时，未执行' }));
+        results.push(rowOf(it, { trial: 'skip', state: 'skipped', message: 'items 段超时，未执行', error: 'items 段超时，未执行' }));
         continue;
       }
       const row = rowOf(it, {});
@@ -536,7 +888,7 @@ try {
         row.trial = 'skip';
         row.error = it.skipReason;
         results.push(row);
-        emit({ loginRequired: false, results, ms: Date.now() - started });
+        emit({ loginRequired: false, results, ms: Date.now() - started, ...(stateErr ? { scriptError: stateErr } : {}) });
         continue;
       }
       try {
@@ -574,6 +926,18 @@ try {
             // 原文照抄，不吞不改写（契约 §12.6 验收 2）
             row.error = String((e && e.message) || e);
           }
+          // 三态判定只依赖事实字段，不改 error/截图等既有出参：
+          // 没找到 / 找到了但不可见 / 找到了但不可点击（可见且 trial 成功才是 ok）。
+          if (!row.visible) {
+            row.state = 'not-visible';
+            row.message = '找到了但不可见';
+          } else if (row.trial !== 'ok') {
+            row.state = 'not-clickable';
+            row.message = '找到了但不可点击';
+          } else {
+            row.state = 'ok';
+            row.message = '';
+          }
           if (INPUT.withStyle) {
             try {
               row.style = await first.evaluate((el) => {
@@ -600,14 +964,17 @@ try {
       }
       results.push(row);
       // 逐条上报：主进程按「最后一条哨兵」取结果，于是**超时也能拿回已完成的部分**（Q4 硬约束③）
-      emit({ loginRequired: false, results, ms: Date.now() - started });
+      emit({ loginRequired: false, results, ms: Date.now() - started, ...(stateErr ? { scriptError: stateErr } : {}) });
     }
-    emit({ loginRequired: false, results, ms: Date.now() - started });
+    emit({ loginRequired: false, results, ms: Date.now() - started, ...(stateErr ? { scriptError: stateErr } : {}) });
   }
 } catch (e) {
-  emit({ loginRequired: false, results, ms: Date.now() - started, error: String((e && e.message) || e) });
+  emit({ loginRequired: false, results, ms: Date.now() - started, error: String((e && e.message) || e), ...(stateErr ? { scriptError: stateErr } : {}) });
   process.exitCode = 1;
 } finally {
+  // 1.39.0（④-04 第 1 条）：**先落盘再关窗**（storageState 要活的 context）。
+  // 顺序反了 = 关完才存，会话 cookie 已经随浏览器一起没了 —— 这正是本缺陷的原始形态。
+  if (ctx) { try { await persistState(ctx); } catch (e) { /* 存档失败不影响结论 */ } }
   if (ctx) { try { await ctx.close(); } catch (e) { /* 关不掉也要让进程退出 */ } }
 }
 `;
@@ -712,10 +1079,10 @@ const AUTH_VERDICTS = ['logged-in', 'logged-out', 'unknown', 'env-missing'];
  *
  * 三处与 v1 不同，都是裁决直接改的：
  * 1. `criterion-miss` → `login-feature-absent`（M7：旧名读起来就是「选择器没命中」，踩 §12.6 红线）；
- * 2. `both-miss` → `both-feature-absent`，且与 `no-criterion` 一起从 `unknown` **移到 `logged-out`**
- *    （Q6：unknown 只能留给技术异常，否则它会重新变成最常见结论，功能等于废掉）；
+ * 2. `both-miss` → `both-feature-absent`（1.37 时它与 `no-criterion` 一起从 `unknown` 移到 `logged-out`；
+ *    **1.39.0 ④-15 又把 `no-criterion` 移回 `unknown`** —— 没配判据 = 判断不了，不是确认未登录）；
  * 3. `bucket-missing` 从 `env-missing` 移到 `logged-out`（Q2：没有桶是确定事实）；
- *    `unknown` 只剩 `browser-launch-failed` / `navigation-failed` / `script-error`（M7 + Q7）。
+ *    `unknown` 现在四值：`browser-launch-failed` / `navigation-failed` / `script-error` / `no-criterion`（M7 + Q7 + Q7 附加条）。
  */
 const AUTH_REASONS = Object.freeze({
   'logged-in': ['criterion-hit'],
@@ -725,10 +1092,12 @@ const AUTH_REASONS = Object.freeze({
     'login-feature-absent',
     'logout-criterion-hit',
     'both-feature-absent',
-    'no-criterion',
     'bucket-missing',
   ],
-  unknown: ['browser-launch-failed', 'navigation-failed', 'script-error'],
+  // 1.39.0（④-15 / AC-CK-14）：`no-criterion` 从 `logged-out` **移到** `unknown`。
+  // Q7 附加条：没配「已登录特征」= 没有依据下结论，不是「确认未登录」；
+  // 旧口径（fail-closed 到 logged-out）让「体检一直报未登录」变成必然，与 cookie 在不在无关。
+  unknown: ['browser-launch-failed', 'navigation-failed', 'script-error', 'no-criterion'],
   'env-missing': ['env-missing'],
 });
 
@@ -742,13 +1111,23 @@ const AUTH_REASONS = Object.freeze({
  * - `env-missing`：必须说缺什么（「没找到/不存在/没有」），不许以「无法判断」开头。
  */
 const AUTH_MSG = Object.freeze({
-  'logged-in/criterion-hit': '已登录（命中已登录特征）',
+  // 1.40（裁决 S1-5）：`criterion-hit` 有两种来源，文案按 `via` 二选一（同一 reason，两句文案）。
+  // 为什么不新增第 12 个 reason：11 值封闭集（N-4）扩它要同时改 authPanelModel 的文案选择、
+  // 互斥性断言与 UI 12 态状态机 —— 而「两种来源」对用户的可操作差异只有**文案**。
+  'logged-in/criterion-hit': '已登录（命中登录特征）',
+  'logged-in/criterion-hit-builtin': '已登录（命中内置特征：头像 / 退出入口 / 用户容器）',
   'logged-out/login-form': '未登录：页面停在登录页，请到「试跑」打开页面登录后重试',
-  'logged-out/login-url': '未登录：页面停在登录页，请到「试跑」打开页面登录后重试',
+  // 1.40 ADR-6 代价⑤：文案改为指向「去配已登录特征」而不是「去登录」——
+  // 走到这一步的用户多半**已经登录了**，只是没配判据、内置特征也没命中。
+  'logged-out/login-url': '未登录：页面地址像登录页，且没找到已登录特征。请到「试跑」登录；若已登录，请在「登录态体检」配一条「登录后才会出现的元素」',
   'logged-out/login-feature-absent': '未登录：页面上找不到已登录特征。请先到「试跑」重新登录；登录后仍这样，请确认「已登录特征」元素是否还对',
   'logged-out/logout-criterion-hit': '未登录（命中未登录特征），请到「试跑」登录后重试',
   'logged-out/both-feature-absent': '未登录：已登录特征与未登录特征都没命中。请先到「试跑」重新登录；登录后仍这样，请确认两条特征元素是否还对',
-  'logged-out/no-criterion': '未登录（没有配置「已登录特征」，按未登录处理）：请到「试跑」打开页面登录一次',
+  // 1.39.0（④-15 / AC-CK-14）：从 `logged-out/no-criterion` 改为 `unknown/no-criterion`。
+  // 文案三条红线同时满足：含「无法判断」；不含「已登录」「未登录」（unknown 红线④）；
+  // 且**指向要去配置的那个判据** —— 用体检面板输入框自己的占位文案（「登录后才会出现的元素，如 #user-menu」）
+  // 做指引，比抽象说「去配特征」更能让用户找到该填哪一格。
+  'unknown/no-criterion': '无法判断：没配置「登录特征」，没有依据下结论。请在「登录态体检」面板把「登录后才会出现的元素」填一条，再体检一次',
   'logged-out/bucket-missing': '未登录：这个站点的这个账号还没有登录态目录，请到「试跑」登录一次',
   'unknown/browser-launch-failed': '无法判断：浏览器没能启动，请重试（若一直失败请检查本机 Chrome 是否可用）',
   'unknown/navigation-failed': '无法判断：页面没能打开（超时或导航失败），请重试',
@@ -778,14 +1157,17 @@ const ERR_AUTH = Object.freeze({
  */
 function computeAuthBudget(timeoutMs) {
   const asked = Number(timeoutMs);
+  // 1.39.0（④-03）：比 30s 更小的墙几乎必然在人工登录完成前到点 → 抬到 AUTH_CLAMP_MIN
   const total = Number.isFinite(asked) && asked > 0
-    ? Math.min(AUTH_BUDGET.total, Math.max(5000, Math.floor(asked)))
+    ? Math.min(AUTH_BUDGET.total, Math.max(AUTH_CLAMP_MIN, Math.floor(asked)))
     : AUTH_BUDGET.total;
   return {
     launch: Math.min(AUTH_BUDGET.launch, total),
     goto: Math.min(AUTH_BUDGET.goto, total),
     detect: Math.min(AUTH_BUDGET.detect, total),
     total,
+    // 1.39.0（④-03 / AC-CK-07）：登录页常驻等待上限 = total - 3000
+    waitLogin: Math.max(0, total - LOGIN_RESERVE_MS),
   };
 }
 
@@ -859,28 +1241,112 @@ function validateAuthCheckArgs(input) {
 }
 
 /**
- * 登录信号的**唯一判定处**（纯函数，契约 §4.3-1 第 3 层；裁决 M6/M10）。
+ * 「这个地址看起来像登录页吗」——**唯一实现**（1.40 ADR-6 / §5.5）。
  *
- * 事实来自脚本文本（`hasPasswordInput` 与最终 `url`），「像不像登录页」在主进程算 ——
- * 因此 §4.6 的正则漂移点只留 `AUTH_LOGIN_RE_SOURCE` 一处，测试可提取比对。
+ * 只作用于 `URL.pathname`：`/sso?redirect=/home` 的 query 不参与，`/home#/sso` 的 hash 也不参与。
+ * 解析失败（空值 / 非 URL / 非 http(s)）一律 `false` —— 绝不抛，调用方据此当「不是登录页」。
  *
- * 已知误报（M10，契约 §4.3-2，**本批不修**）：`auth` 是子串匹配，`/author`、`/interview`
- * 会命中 → 期望行为，已登记为回归集；实现方顺手修正则会撞红同源性单测。
+ * @param {unknown} url
+ * @param {string} [reSource] 供单测注入漂移值；缺省 `AUTH_LOGIN_RE_SOURCE`
+ * @returns {boolean}
+ */
+function loginUrlOf(url, reSource) {
+  const raw = String(url == null ? '' : url).trim();
+  if (!raw) return false;
+  let pathname = '';
+  try {
+    pathname = new URL(raw).pathname;
+  } catch {
+    return false;
+  }
+  const source = str(reSource) || AUTH_LOGIN_RE_SOURCE;
+  try {
+    return new RegExp(source, 'i').test(pathname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 登录信号的**唯一判定处**（纯函数，1.40 ADR-6 的**七步求值**，先命中先返回）。
  *
- * @param {{ hasPasswordInput?: boolean|null, url?: string, reSource?: string }} input
- * @returns {{ hasPasswordInput: boolean, loginUrl: boolean, login: boolean }}
+ * 事实来自脚本文本（`hasVisiblePasswordInput` / `criterionHit` / `logoutCriterionHit` /
+ * `signedInMarker` / 最终 `url`），「像不像登录页」在主进程算 —— 因此正则漂移点只留
+ * `AUTH_LOGIN_RE_SOURCE` 一处，测试可提取比对。
+ *
+ * 求值顺序（契约 §2.1，**顺序本身是契约**）：
+ *   1.   可见密码框 → login-form（**一票否决**，裁决 S1-3 保留）
+ *   2.   配了 criterion 且命中 → criterion-hit（via='criterion'）
+ *   2.5  没配 criterion + 内置特征命中 → criterion-hit（via='builtin'）  ← 裁决 S1-5
+ *   3.   配了 criterion 未命中 + 未登录特征命中 → logout-criterion-hit
+ *   4.   配了 criterion 未命中 → login-feature-absent
+ *   5.   没配 criterion + 登录 URL + 无内置特征 → login-url
+ *   6.   其余 → no-criterion（**判断不了**，不是「未登录」）
+ *
+ * 为什么第 2/2.5 步排在 URL 之前（A1 的修法）：用户地址的 pathname 就是 `/sso`，
+ * 光把正则改成路径段匹配**仍然命中** —— 只有把「已登录特征」提到 URL 判据之前才修得干净。
+ *
+ * `via` 是**主进程内部字段**：只在 `login === false && reason === 'criterion-hit'` 时有值，
+ * 用于选 `AUTH_MSG` 文案。它**不进** `AuthFacts` 白名单、**不进** IPC 回执（出参形状不变）。
+ *
+ * @param {{ url?: string, hasVisiblePasswordInput?: boolean|null, criterionHit?: number|null,
+ *           logoutCriterionHit?: number|null, hasCriterion?: boolean, signedInMarker?: boolean,
+ *           reSource?: string }} input
+ * @returns {{ login: boolean|null, reason: string, via?: 'criterion'|'builtin' }}
  */
 function loginSignalOf(input) {
   const raw = input && typeof input === 'object' ? input : {};
-  const hasPasswordInput = raw.hasPasswordInput === true;
-  const source = str(raw.reSource) || AUTH_LOGIN_RE_SOURCE;
-  let loginUrl = false;
-  try {
-    loginUrl = new RegExp(source, 'i').test(String(raw.url == null ? '' : raw.url));
-  } catch {
-    loginUrl = false;
+  const url = String(raw.url == null ? '' : raw.url);
+  const hasVisiblePasswordInput = raw.hasVisiblePasswordInput === true;
+  const signedInMarker = raw.signedInMarker === true;
+  // 计数字段只认「非负整数」：负数 / NaN / Infinity 都是**没量到**（技术异常），
+  // 绝不能当成「量到 0 个」往下走去报 login-feature-absent（review-code R2 的假 logged-out）。
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
+  const criterionHit = num(raw.criterionHit);
+  const logoutCriterionHit = num(raw.logoutCriterionHit);
+  // hasCriterion 缺省按「criterionHit 是否为 null」推断（null = 未配置，与 0 = 配了但没命中是两件事）
+  const hasCriterion = typeof raw.hasCriterion === 'boolean' ? raw.hasCriterion : criterionHit !== null;
+
+  // 1. 可见密码框一票否决（裁决 S1-3：保留，优先于一切）
+  if (hasVisiblePasswordInput) return { login: true, reason: 'login-form' };
+
+  // 2. 配了 criterion 且命中
+  if (hasCriterion && criterionHit !== null && criterionHit > 0) {
+    return { login: false, reason: 'criterion-hit', via: 'criterion' };
   }
-  return { hasPasswordInput, loginUrl, login: hasPasswordInput || loginUrl };
+
+  // 2.5（裁决 S1-5）：没配 criterion + 内置特征命中 → 同样算已登录证据
+  if (!hasCriterion && signedInMarker) {
+    return { login: false, reason: 'criterion-hit', via: 'builtin' };
+  }
+
+  // 3. 配了 criterion 但没命中 + 未登录特征命中
+  if (hasCriterion && criterionHit === 0 && logoutCriterionHit !== null && logoutCriterionHit > 0) {
+    return { login: true, reason: 'logout-criterion-hit' };
+  }
+
+  // 4. 配了 criterion 但没命中
+  //    这里必须再分两支，否则 `both-feature-absent` 会变成**不可达**的 reason ——
+  //    而 `AUTH_REASONS` 的 11 值封闭集（N-4）要求它仍在集内且可达：
+  //      · 未登录特征**配了但没命中**（logoutCriterionHit === 0）→ both-feature-absent
+  //      · 未登录特征**没配**（null）→ login-feature-absent
+  //    契约 §2.1 的七步表把这两支合并写成第 4 步，属表述简化；实现按封闭集保留两支。
+  if (hasCriterion && criterionHit === 0) {
+    if (logoutCriterionHit === 0) return { login: true, reason: 'both-feature-absent' };
+    return { login: true, reason: 'login-feature-absent' };
+  }
+
+  // 5. 没配 criterion + 登录 URL + 无内置特征
+  //    `!signedInMarker` 是**冗余但保留**的（契约明确不许删）：第 2.5 步已经拦掉了
+  //    「没配 criterion + 内置特征命中」，所以走到这里 signedInMarker 必然为假。
+  //    保留它有两个理由：① 七步表可以单独读懂；② 将来若有人调整第 2.5 步的位置或条件，
+  //    第 5 步仍能自保 —— 删了会让它的正确性隐式依赖第 2.5 步的存在。
+  if (!hasCriterion && loginUrlOf(url, raw.reSource) && !signedInMarker) {
+    return { login: true, reason: 'login-url' };
+  }
+
+  // 6. 判断不了（没配判据 = 没有依据下结论，不是「确认未登录」）
+  return { login: null, reason: 'no-criterion' };
 }
 
 /** 超时是**注入的布尔**（M8）：真到墙时调用方传 true，单测直接传，不靠在函数里读时钟 */
@@ -905,7 +1371,14 @@ function withTimedOut(result, opts) {
 function parseAuthCheckOutput(facts, opts) {
   const f = facts && typeof facts === 'object' ? facts : {};
   const o = opts && typeof opts === 'object' ? opts : {};
-  const pick = (verdict, reason) => ({ verdict, reason, message: AUTH_MSG[verdict + '/' + reason] || '' });
+  const pick = (verdict, reason, via) => {
+    // 1.40（裁决 S1-5）：`criterion-hit` 有两种来源，按 `via` 选文案（同一 reason，两句文案）。
+    // `via` 是主进程内部字段，**不进** AuthFacts、**不进** IPC 回执 —— 出参形状不变。
+    const key = verdict === 'logged-in' && reason === 'criterion-hit' && via === 'builtin'
+      ? 'logged-in/criterion-hit-builtin'
+      : verdict + '/' + reason;
+    return { verdict, reason, message: AUTH_MSG[key] || '' };
+  };
 
   // 第 0 层：环境自检（起浏览器之前就知道的缺项；文案按缺项复用既有四句）
   const env = str(o.envMissing);
@@ -928,24 +1401,27 @@ function parseAuthCheckOutput(facts, opts) {
   }
 
   // 超时且还没拿到第 3 层证据（连密码框与最终 URL 都没有）→ 只能报「没验成」
-  const hasLayer3Evidence = typeof f.hasPasswordInput === 'boolean' || isStr(f.url);
+  const hasLayer3Evidence = typeof f.hasVisiblePasswordInput === 'boolean' || isStr(f.url);
   if (o.timedOut === true && !hasLayer3Evidence) return withTimedOut(pick('unknown', 'navigation-failed'), o);
 
-  // 第 3 层：登录特征（一票否决，先于第 4 层 —— 有密码框就不许报已登录）
-  const signal = loginSignalOf({ hasPasswordInput: f.hasPasswordInput, url: f.url });
-  if (signal.hasPasswordInput) return withTimedOut(pick('logged-out', 'login-form'), o);
-  if (signal.loginUrl) return withTimedOut(pick('logged-out', 'login-url'), o);
+  // 第 3 层：登录判据的**唯一求值处**（1.40 ADR-6 七步，先命中先返回）。
+  // 1.39 这里是「密码框一票否决 + URL 一票否决」两行手写判断，且 URL 排在特征之前 ——
+  // 于是配了 criterion 也永远轮不到（A1 的根因）。现在全部交给 loginSignalOf。
+  const signal = loginSignalOf({
+    url: f.url,
+    hasVisiblePasswordInput: f.hasVisiblePasswordInput,
+    criterionHit: f.criterionHit,
+    logoutCriterionHit: f.logoutCriterionHit,
+    // hasCriterion 由 criterionHit 是否为 null 推断（null = 未配置，0 = 配了但没命中）
+    hasCriterion: typeof f.criterionHit === 'number',
+    signedInMarker: f.signedInMarker === true,
+  });
+  if (signal.login === false) return withTimedOut(pick('logged-in', signal.reason, signal.via), o);
+  if (signal.login === true) return withTimedOut(pick('logged-out', signal.reason), o);
 
-  // 第 4 层：配了「已登录特征」（null = 未配置，与 0 = 配了但没命中，是两件事）
-  if (typeof f.criterionHit === 'number') {
-    if (f.criterionHit > 0) return withTimedOut(pick('logged-in', 'criterion-hit'), o);
-    if (f.logoutCriterionHit == null) return withTimedOut(pick('logged-out', 'login-feature-absent'), o);
-    if (Number(f.logoutCriterionHit) > 0) return withTimedOut(pick('logged-out', 'logout-criterion-hit'), o);
-    return withTimedOut(pick('logged-out', 'both-feature-absent'), o);
-  }
-
-  // 第 5 层：没配 criterion（默认档，Q6：按未登录处理，文案显式说明）
-  return withTimedOut(pick('logged-out', 'no-criterion'), o);
+  // 第 6 步：判断不了（没配判据 = 没有依据下结论，属可恢复的「判断不了」；
+  // 把它报成「未登录」等于用默认值替用户下一个他没给的结论 —— Q7 附加条 / Q6 的 fail-closed 翻面）
+  return withTimedOut(pick('unknown', 'no-criterion'), o);
 }
 
 /**
@@ -960,9 +1436,15 @@ function authFactsOf(parsed) {
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   return {
     url: typeof f.url === 'string' ? f.url : '',
-    hasPasswordInput: typeof f.hasPasswordInput === 'boolean' ? f.hasPasswordInput : null,
+    // 1.40 ADR-7：字段名从 hasPasswordInput 改为 hasVisiblePasswordInput ——
+    // 判据统一到 isVisible（后台常驻一个 display:none 的密码框不再恒判登录页）。
+    hasVisiblePasswordInput: typeof f.hasVisiblePasswordInput === 'boolean' ? f.hasVisiblePasswordInput : null,
     criterionHit: num(f.criterionHit),
     logoutCriterionHit: num(f.logoutCriterionHit),
+    // 1.40 裁决 S1-5：内置登录特征是否命中（第 2.5 步的输入）。
+    // 注意：来源标记（criterion / builtin）**不在**本白名单里 —— 它是主进程内部字段，
+    // 不进 AuthFacts、不进 IPC 回执（判据见契约 ADR-6 代价⑦）。
+    signedInMarker: typeof f.signedInMarker === 'boolean' ? f.signedInMarker : null,
     readyState: str(f.readyState),
     navError: isStr(f.navError) ? String(f.navError) : (isStr(p.navError) ? String(p.navError) : null),
     scriptError: isStr(f.scriptError) ? String(f.scriptError) : null,
@@ -1022,31 +1504,232 @@ function buildAuthCheckScript(input) {
     url: redactUrlInText(url),
     criterion: raw.criterion || null,
     logoutCriterion: raw.logoutCriterion || null,
-    loginRe: str(raw.loginReSource) || AUTH_LOGIN_RE_SOURCE,
   }, null, 2);
   const b = JSON.stringify(budget);
-  return makeAuthScriptText(payload, b);
+  // 1.40 ADR-6：登录正则源**只注入一次**（`const LOGIN_RE`），不进 INPUT ——
+  // 否则脚本里会出现两份同样的字面量，那正是「三份判据漂移」的起点。
+  const loginRe = str(raw.loginReSource) || AUTH_LOGIN_RE_SOURCE;
+  return makeAuthScriptText(payload, b, JSON.stringify(loginRe));
 }
-
 /**
  * 脚本正文（单独一个函数只为让 `buildAuthCheckScript` 保持「只拼参数」的形态；
  * 正文里的 `${...}` 都是**生成的脚本**自己的插值，在主进程侧由这里一次性求值）。
  */
-function makeAuthScriptText(payload, budgetJson) {
+function makeAuthScriptText(payload, budgetJson, loginReJson) {
   return `// 由「元素库 · 登录态体检」即时生成，跑完就删（不进仓库、不进 vault）。
 // 只报事实（url / 密码框 / 特征命中数 / readyState / 导航与脚本错误 / ms），结论由主进程算。
 import { chromium } from 'playwright';
+import fs from 'node:fs';
+import nodePath from 'node:path';
 
 const SENTINEL = ${JSON.stringify(AUTH_SENTINEL)};
 const INPUT = ${payload};
 const BUDGET = ${budgetJson};
+// 1.40 ADR-6：登录正则源（与试跑/点验同一份常量，脚本里不再有第二份字面量）
+const LOGIN_RE = ${loginReJson};
 const PROFILE = process.env.PM_EL_PROFILE || '';
 // S-09：真实 URL（含 query/hash）只走环境变量，不落盘
 const TARGET_URL = process.env.PM_EL_URL || INPUT.url;
+// 1.39.0（④-13e）：channel 由主进程按「浏览器灯」探测结果下发
+const CHANNEL = process.env.PM_EL_CHANNEL || 'chrome';
+// 1.39.0（④-04 / ④-07）：桶内登录态存档
+const STATE_FILE_NAME = ${JSON.stringify(STATE_FILE_NAME)};
+const STATE_FILE = PROFILE ? nodePath.join(PROFILE, STATE_FILE_NAME) : '';
+const LOGIN_WAIT_INTERVAL = ${LOGIN_WAIT_INTERVAL_MS};
+// 1.40 ADR-6 / ADR-9：内置登录特征选择器（与点验脚本同一份常量，脚本里不再有第二份字面量）。
+// 采集**只有一处**（collectDom），loginSignalOf 的第 2.5 步与 waitForLogin 的触发条件共用它。
+const SIGNED_IN_MARKER_SELECTOR = ${JSON.stringify(SIGNED_IN_MARKER_SELECTOR)};
 
 function emit(payload) {
   // 单独一行 + 哨兵：stdout 里还混着 Playwright 自己的日志，主进程按行找最后一条
   process.stdout.write('\\n' + SENTINEL + JSON.stringify(payload) + '\\n');
+}
+
+/**
+ * 读桶内登录态存档（**一次读**，cookies 与 origins 共用）。
+ *
+ * 1.40 ADR-8 代价③：\`restoreCookies\` 与 \`restoreOrigins\` 读同一个文件两次 ——
+ * 契约要求合并成一次读，避免 IO 翻倍与「两次读之间文件被改」的竞态。
+ *
+ * 返回 { cookies, origins, error }：error 非空表示「存档存在但读不出/用不了」，
+ * 调用方把它并进 scriptError 事实，让这次探测的结论变成「判断不了」而不是假的「没登录」。
+ * 日志只打计数与阶段，**绝不打 cookie / localStorage 值**（④-06）。
+ */
+function readStateFile() {
+  if (!STATE_FILE) return { cookies: [], origins: [], error: '' };
+  let fileText = '';
+  try {
+    fileText = fs.readFileSync(STATE_FILE, 'utf8');
+  } catch (e) {
+    const code = String((e && e.code) || '');
+    if (code === 'ENOENT') return { cookies: [], origins: [], error: '' }; // 首次运行，不是故障
+    console.error('[el-state] restore read failed code=' + code);
+    return { cookies: [], origins: [], error: 'state-restore-read-failed' };
+  }
+  try {
+    const raw = JSON.parse(fileText);
+    return {
+      cookies: raw && Array.isArray(raw.cookies) ? raw.cookies : [],
+      origins: raw && Array.isArray(raw.origins) ? raw.origins : [],
+      error: '',
+    };
+  } catch (e) {
+    console.error('[el-state] restore parse failed');
+    return { cookies: [], origins: [], error: 'state-restore-parse-failed' };
+  }
+}
+
+/**
+ * 1.39.0（④-04 第 2 条）：回放 cookies，**必须在 page.goto 之前**调用。
+ * **不用** launchPersistentContext({storageState})：实测 M-7 持久 profile 上被完全忽略，
+ * 实测 M-8 会丢 expires:-1 的会话 cookie —— 而会话 cookie 正是本缺陷的主角。
+ */
+async function restoreCookies(context, state) {
+  const cookies = state && Array.isArray(state.cookies) ? state.cookies : [];
+  if (!cookies.length) return { restored: 0, error: '' };
+  try {
+    await context.addCookies(cookies);
+    console.error('[el-state] restore ok n=' + cookies.length);
+    return { restored: cookies.length, error: '' };
+  } catch (e) {
+    console.error('[el-state] restore addCookies failed n=' + cookies.length);
+    return { restored: 0, error: 'state-restore-apply-failed' };
+  }
+}
+
+/**
+ * 1.40 ADR-8：回放 localStorage（SPA 把 token 放这里，只回放 cookies 等于没登录）。
+ *
+ * 为什么用 \`addInitScript\` 而不是 \`page.evaluate\`：后者必须在 goto **之后**执行，
+ * 首帧仍是未登录 → 主进程第 3 层判据立刻判 未登录（实测 M-12：addInitScript 有效，
+ * goto 前注入，页面首帧就能读到）。
+ *
+ * \`addInitScript\` 在**每个** frame / navigation 都执行，所以 fn 内必须
+ * \`location.origin\` 精确匹配才写；且必须 try/catch（隐私模式 / 禁用 storage 会抛）。
+ * 日志只打计数，**绝不打值**（里面是 token 明文）。
+ */
+async function restoreOrigins(context, state) {
+  const origins = state && Array.isArray(state.origins) ? state.origins : [];
+  if (!origins.length) return { restored: 0, error: '' };
+  let n = 0;
+  try {
+    for (const entry of origins) {
+      const origin = entry && typeof entry.origin === 'string' ? entry.origin : '';
+      const items = entry && Array.isArray(entry.localStorage) ? entry.localStorage : [];
+      if (!origin || !items.length) continue;
+      await context.addInitScript(({ origin, items }) => {
+        if (location.origin !== origin) return;
+        try {
+          for (const kv of items) localStorage.setItem(kv.name, kv.value);
+        } catch (e) { /* 隐私模式 / 禁用 storage：静默跳过，不影响页面 */ }
+      }, { origin, items });
+      n += 1;
+    }
+    console.error('[el-state] restore origins n=' + n);
+    return { restored: n, error: '' };
+  } catch (e) {
+    console.error('[el-state] restore origins failed n=' + n);
+    return { restored: n, error: 'state-restore-origins-failed' };
+  }
+}
+
+/** 1.39.0（④-04 第 1 条 + 评审 R2）：落盘登录态，**必须在关闭 context 之前**调用；失败打 [el-state] save 标记 */
+async function persistState(context) {
+  if (!STATE_FILE || !context) { console.error('[el-state] save skipped no-state-file-or-ctx'); return false; }
+  try {
+    await context.storageState({ path: STATE_FILE });
+    console.error('[el-state] save ok');
+    return true;
+  } catch (e) {
+    console.error('[el-state] save failed code=' + String((e && e.name) || 'error'));
+    return false;
+  }
+}
+
+/**
+ * 采集页面事实（**唯一采集点**，1.40 ADR-7 / ADR-9）。
+ *
+ * 一次采集、两处消费：\`loginSignalOf\` 的第 2.5 步（内置特征判已登录）与
+ * \`waitForLogin\` 的触发条件（内置特征出现即不再等）。**不许各查一次** ——
+ * 否则会出现「等待循环认为还没登录、而结论已经判已登录」的自相矛盾。
+ *
+ * 判据本体全部来自主进程注入的单一真源（\`VISIBLE_PREDICATE_SRC\` /
+ * \`SIGNED_IN_MARKER_SELECTOR\` / \`LOGIN_RE\`），脚本里不再有第二份字面量。
+ * 采集到的 \`loginUrl\` **只用于**「要不要继续等」这个生命周期判断，不进事实出参。
+ */
+function collectDom(page) {
+  // page.evaluate(fn, arg) 只接受**一个**参数：两个注入常量打包成一个对象（见 loginProbeOf）
+  return page.evaluate(({ reSource, signedInSel }) => {
+    const pw = document.querySelector('input[type="password"]');
+    let hasVisiblePasswordInput = false;
+    if (pw) {
+      let vis = '';
+      try { vis = String(getComputedStyle(pw).visibility); } catch (e) { vis = ''; }
+      hasVisiblePasswordInput = ${visiblePredicateSrc('pw')};
+    }
+    // 1.40 修（B-02）：登录 URL 的判定**在页内**用已注入的正则源算成布尔（只看 pathname）。
+    // 原来这里引用主进程纯函数 loginUrlOf —— 生成文件里没有它 → 体检子进程在页内直接抛
+    // ReferenceError、打不出事实哨兵，主进程只能按「判断不了」收场（真机证据见
+    // docs/证据-元素库-1.40/loop.log）。
+    // 同源约束（ADR-6）仍然成立：正则源只有一个（LOGIN_RE），且与试跑 loginProbeOf 同一口径。
+    let loginUrl = false;
+    try { loginUrl = new RegExp(reSource, 'i').test(String(location.pathname)); } catch (e) { loginUrl = false; }
+    let signedInMarker = false;
+    try {
+      const marks = document.querySelectorAll(signedInSel);
+      for (let i = 0; i < marks.length; i++) {
+        const el = marks[i];
+        let vis = '';
+        try { vis = String(getComputedStyle(el).visibility); } catch (e) { vis = ''; }
+        if (${VISIBLE_PREDICATE_SRC}) { signedInMarker = true; break; }
+      }
+    } catch (e) { signedInMarker = false; }
+    return {
+      hasVisiblePasswordInput,
+      loginUrl,
+      signedInMarker,
+      readyState: String(document.readyState || ''),
+      url: String(location.href),
+    };
+  }, { reSource: LOGIN_RE, signedInSel: SIGNED_IN_MARKER_SELECTOR });
+}
+
+/**
+ * 「这一页看起来还需要登录吗」——只采事实，不下结论（结论在主进程纯函数里）。
+ *
+ * 1.40 ADR-9：与主进程 \`loginSignalOf\` 同一口径，且**复用 collectDom 的采集结果**
+ * （不重复查 DOM）：可见密码框 / 登录 URL（只跑 pathname）/ 内置登录特征。
+ * 正则源**只从 LOGIN_RE 来**（同源约束：脚本里不许出现第二份带括号的登录正则字面量）。
+ */
+async function loginProbeOf(page) {
+  const dom = await collectDom(page);
+  return {
+    hasVisiblePasswordInput: dom.hasVisiblePasswordInput,
+    signedInMarker: dom.signedInMarker,
+    // 复用同一个采集点算出的布尔（不再第二遍 new RegExp —— 一次采集、两处消费）
+    loginUrl: dom.loginUrl,
+  };
+}
+
+/**
+ * 1.39.0（④-03 / ④-13a）：体检脚本同样**常驻等登录**（旧版在这里 emit 完就关窗）。
+ * 只用于「要不要继续等」这个生命周期判断，**不产出任何结论**（M6 红线不变）。
+ *
+ * 1.40 ADR-9：触发条件从「有密码框」放宽为「可见密码框 **或** 登录 URL 且无内置特征」——
+ * SSO 跳转中间页没有密码框，旧条件会直接 emit 不等，用户来不及登录。
+ * 内置特征一旦出现就提前结束（否则用户地址恒含 \`/sso\` → 每次体检都等满 177 s）。
+ */
+async function waitForLogin(page, session, deadline) {
+  for (;;) {
+    if (session.closed) return 'closed';
+    if (Date.now() >= deadline) return 'budget';
+    let still = null;
+    try { still = await loginProbeOf(page); } catch (e) { return 'closed'; }
+    // 「还需要登录」= 可见密码框，或（URL 像登录页 且 内置特征还没出现）
+    const needLogin = !!still && (still.hasVisiblePasswordInput || (still.loginUrl && !still.signedInMarker));
+    if (!needLogin) return 'ok';
+    try { await page.waitForTimeout(LOGIN_WAIT_INTERVAL); } catch (e) { return 'closed'; }
+  }
 }
 
 /** 与试跑同一套 10 种定位方式（kind 白名单在纯函数层，脚本只做方法调用，不拼代码） */
@@ -1067,19 +1750,33 @@ function locatorFor(page, c) {
 const started = Date.now();
 let ctx = null;
 let phase = 'launch';
+const session = { closed: false };
+// 1.39.0（评审 AR2-04）：登录等待上限沿用 BUDGET.waitLogin（= total - 3000，与试跑的 RESERVE 同一语义），
+// 留给 finally 的 persistState + ctx.close()。体检在登录之后还要跑一段 detect（≤ BUDGET.detect），
+// 所以登录等待的 deadline 必须把这整段再扣掉：40 吃满 177s 时仍剩 3s 跑 detect、3s 收尾，
+// 而不是「177s 吃完 + detect 3s = 正好撞墙 → 被 gracefulKillTree 打断 → 存档不落」。
 try {
   ctx = await chromium.launchPersistentContext(PROFILE, {
     headless: false,
-    channel: 'chrome',
+    channel: CHANNEL,
     viewport: null,
     timeout: BUDGET.launch,
   });
+  ctx.on('close', () => { session.closed = true; });
   const page = ctx.pages()[0] || await ctx.newPage();
   page.setDefaultTimeout(BUDGET.detect);
 
   phase = 'goto';
   let navError = null;
+  // 评审 R2：回放失败要进事实（主进程据此判技术异常，不新增结论取值）
+  let stateError = '';
   try {
+    // 1.39.0（④-04 第 2 条）+ 1.40 ADR-8：回放登录态，**必须在 goto 之前**
+    // cookies 与 origins 共用**一次读**（readStateFile），避免 IO 翻倍与两次读之间的竞态。
+    const state = readStateFile();
+    const restored = await restoreCookies(ctx, state);
+    const restoredOrigins = await restoreOrigins(ctx, state);
+    stateError = restored.error || restoredOrigins.error || '';
     await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: BUDGET.goto });
   } catch (e) {
     navError = String((e && e.message) || e);
@@ -1088,11 +1785,23 @@ try {
     emit({ phase: 'goto', error: navError, ms: Date.now() - started });
   } else {
     phase = 'detect';
-    const dom = await page.evaluate(() => ({
-      hasPasswordInput: !!document.querySelector('input[type="password"]'),
-      readyState: String(document.readyState || ''),
-      url: String(location.href),
-    }));
+    // 1.40 ADR-7 / ADR-9：一次采集，两处消费（loginSignalOf 的第 2.5 步与 waitForLogin 的触发条件）。
+    // 采集函数是 collectDom（唯一采集点），判据本体全部来自主进程注入的单一真源。
+    let dom = await collectDom(page);
+
+    // 1.39.0（④-03）+ 1.40 ADR-9：停在登录页就先等用户登录（常驻、每 1s 重探测），
+    // 等完**重新采一次事实** —— MUST NOT 在循环里重新 goto（会刷掉用户正在填的表单）。
+    // 触发条件：可见密码框 **或**（登录 URL 且内置特征还没出现）。
+    // 1.40 修（B-02）：loginUrl 是 collectDom 在页内算好的布尔（facts 里不发，出参形状不变），
+    // 这里**不许**再引用主进程的 loginUrlOf —— 生成文件里没有它，引用即 ReferenceError。
+    if (dom.hasVisiblePasswordInput || (dom.loginUrl && !dom.signedInMarker)) {
+      const why = await waitForLogin(page, session, started + BUDGET.waitLogin - BUDGET.detect);
+      if (why === 'ok') {
+        try {
+          dom = await collectDom(page);
+        } catch (e) { /* 等待期间用户关窗：保留上一份事实，交给主进程判 */ }
+      }
+    }
 
     // null = 没配（与 0 = 配了但没命中是两件事）；
     // review-code R2：locator 求值**抛错**属于技术异常，绝不许编码成 -1 —— 那会让求值侧把
@@ -1100,7 +1809,8 @@ try {
     // 抛错时该字段保持 null，并把错误写进 scriptError 事实，判定交给主进程。
     let criterionHit = null;
     let logoutCriterionHit = null;
-    let scriptError = null;
+    // 评审 R2：把「登录态存档回放失败」并进同一个事实字段（主进程据此判技术异常）
+    let scriptError = stateError ? 'state: ' + stateError : null;
     if (INPUT.criterion) {
       try {
         criterionHit = await locatorFor(page, INPUT.criterion).count();
@@ -1121,7 +1831,10 @@ try {
       phase: 'detect',
       facts: {
         url: dom.url,
-        hasPasswordInput: dom.hasPasswordInput,
+        // 1.40 ADR-7：字段名与判据一起改（可见密码框，不是「存在密码框」）
+        hasVisiblePasswordInput: dom.hasVisiblePasswordInput,
+        // 1.40 裁决 S1-5：内置登录特征命中（第 2.5 步的输入）
+        signedInMarker: dom.signedInMarker,
         criterionHit: criterionHit,
         logoutCriterionHit: logoutCriterionHit,
         readyState: dom.readyState,
@@ -1135,6 +1848,8 @@ try {
 } catch (e) {
   emit({ phase: phase, error: String((e && e.message) || e), ms: Date.now() - started });
 } finally {
+  // 1.39.0（④-04 第 1 条）：**先落盘再关窗**
+  if (ctx) { try { await persistState(ctx); } catch (e) { /* 存档失败不影响结论 */ } }
   if (ctx) { try { await ctx.close(); } catch (e) { /* 关不掉也要让进程退出 */ } }
 }
 `;
@@ -1142,7 +1857,105 @@ try {
 
 /** 旧名保留（1.37 v1 期间用过的内部名；正式名以 `buildAuthCheckScript` 为准，实现只有一份） */
 const buildAuthScript = buildAuthCheckScript;
-/** 旧名保留（同上；正式名 `parseAuthCheckOutput`） */
+
+/* ================================================================== *
+ * 1.40 ADR-5 ③ · 录制结束的登录态快照（纯函数层）
+ *
+ * 为什么必须有这一段：录制窗口里登录一次之后，**会话 cookie（expires:-1）在优雅
+ * close() 后从磁盘消失**（实测 M-8）—— 只加 `--user-data-dir` 修不干净 R1，
+ * 用户关窗后去试跑仍报未登录。
+ *
+ * 为什么不用 `--save-storage`（实测 M-11）：它的写入点在 codegen 的 `closeBrowser()`，
+ * 只由 SIGINT / 关最后一个 page 触发，且失败被 `.catch(() => null)` 静默吞掉；
+ * 本仓的收尾路径是 `gracefulKillTree`（taskkill /T），实测两条收尾路径下 state 文件
+ * **都保持原样**（未写入）。所以必须由主进程自己起一个短命子进程导出。
+ *
+ * 边界：主进程仍**不** `require('playwright')` —— 这里只生成 `.mjs` 文本。
+ * ================================================================== */
+
+/** 快照子进程的哨兵（与试跑 / 体检的哨兵分开，三个解析器互不串） */
+const SNAPSHOT_SENTINEL = '@@PM_EL_SNAPSHOT@@';
+/** 快照预算缺省值（实测 launch 0.4–0.5s + storageState 1.4–2.3s + close 0.15–0.85s，4 倍余量） */
+const SNAPSHOT_BUDGET_MS = 15000;
+
+/**
+ * 生成「从持久 profile 导出 storageState」的临时 `.mjs` 全文。
+ *
+ * 行为：`launchPersistentContext(profileDir, { headless:true, channel })`
+ * → `context.storageState({ path: stateFile })` → `context.close()`。
+ * stdout 打哨兵 `@@PM_EL_SNAPSHOT@@{"ok":true,"cookies":N,"origins":M}` —— **只打计数，不打值**
+ * （与 `persistState` 同口径：cookie / localStorage 里是凭证明文）。
+ *
+ * 入参缺失（profileDir 或 stateFile 为空）→ 返回**空串**：调用方据此跳过，
+ * 不 spawn 一个必挂的进程（也避免把空路径拼进脚本）。
+ *
+ * @param {{ profileDir: string, stateFile: string, budgetMs?: number }} p
+ * @returns {string} 可直接 `node xxx.mjs` 的源码；入参不全时为空串
+ */
+function buildStateSnapshotScript(p) {
+  const opt = p && typeof p === 'object' ? p : {};
+  const profileDir = str(opt.profileDir);
+  const stateFile = str(opt.stateFile);
+  if (!profileDir || !stateFile) return '';
+  const asked = Number(opt.budgetMs);
+  const budgetMs = Number.isFinite(asked) && asked > 0 ? Math.floor(asked) : SNAPSHOT_BUDGET_MS;
+  return `// 由「元素库 · 录制」在收尾时即时生成，跑完就删（不进仓库、不进 vault）。
+// 只做一件事：把持久 profile 的 storageState 导出到桶内 .pm-state.json。
+// 为什么必须单独起一个进程：会话 cookie（expires:-1）在优雅 close() 后从磁盘消失，
+// 而 codegen 的 --save-storage 在本仓的收尾路径（taskkill /T）下不写文件。
+import { chromium } from 'playwright';
+
+const SENTINEL = ${JSON.stringify(SNAPSHOT_SENTINEL)};
+const PROFILE = ${JSON.stringify(profileDir)};
+const STATE_FILE = ${JSON.stringify(stateFile)};
+const BUDGET = ${budgetMs};
+const CHANNEL = process.env.PM_EL_CHANNEL || '';
+
+function emit(payload) {
+  process.stdout.write('\\n' + SENTINEL + JSON.stringify(payload) + '\\n');
+}
+
+let ctx = null;
+try {
+  const opts = { headless: true, timeout: BUDGET };
+  if (CHANNEL) opts.channel = CHANNEL;
+  ctx = await chromium.launchPersistentContext(PROFILE, opts);
+  await ctx.storageState({ path: STATE_FILE });
+  // 只打计数：cookie / localStorage 里是凭证明文，绝不进日志
+  let cookies = 0;
+  let origins = 0;
+  try {
+    const st = await ctx.storageState();
+    cookies = Array.isArray(st.cookies) ? st.cookies.length : 0;
+    origins = Array.isArray(st.origins) ? st.origins.length : 0;
+  } catch (e) { /* 计数拿不到不影响「已落盘」这个事实 */ }
+  emit({ ok: true, cookies: cookies, origins: origins });
+} catch (e) {
+  emit({ ok: false, error: String((e && e.name) || 'error') });
+} finally {
+  if (ctx) { try { await ctx.close(); } catch (e) { /* 关不掉也要让进程退出 */ } }
+}
+`;
+}
+
+/**
+ * 从快照子进程 stdout 里取最后一条结果（哨兵 + JSON）。半截 / 坏 JSON → null。
+ * @param {string} stdout
+ * @returns {any|null}
+ */
+function parseSnapshotOutput(stdout) {
+  const text = typeof stdout === 'string' ? stdout : '';
+  const idx = text.lastIndexOf(SNAPSHOT_SENTINEL);
+  if (idx < 0) return null;
+  const line = text.slice(idx + SNAPSHOT_SENTINEL.length).split(/\r?\n/)[0];
+  if (!line || !line.trim()) return null;
+  try {
+    const parsed = JSON.parse(line);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}/** 旧名保留（同上；正式名 `parseAuthCheckOutput`） */
 const resolveAuthVerdict = parseAuthCheckOutput;
 /** 旧名保留（同上；正式名 `validateAuthCheckArgs`） */
 const validateAuthArgs = validateAuthCheckArgs;
@@ -1225,7 +2038,11 @@ function redactUrlInText(text) {
  */
 function sanitizeAuthFacts(facts) {
   const f = facts && typeof facts === 'object' ? facts : {};
-  return Object.assign({}, f, {
+  // 1.40 裁决 S1-5：`via` 是**主进程内部字段**（只用于选 AUTH_MSG 文案），
+  // 绝不进出参 —— 这里显式剥掉，而不是靠「上游没传」这种隐式约定。
+  const out = Object.assign({}, f);
+  delete out.via;
+  return Object.assign(out, {
     url: maskUrl(f.url),
     navError: f.navError == null ? null : redactUrlInText(f.navError),
     scriptError: f.scriptError == null ? null : redactUrlInText(f.scriptError),
@@ -1386,6 +2203,20 @@ module.exports = {
   // 这里只留一个共用的字符上限与提示文案（ERR / MSG 是逐字文案的唯一真源）。
   ALIAS_MAX_LEN,
   MSG,
+  // ---- 1.39.0（④）：登录态存档 / 常驻等待（纯函数层，供单测与 ipc-element 共用） ----
+  STATE_FILE_NAME,
+  LOGIN_WAIT_INTERVAL_MS,
+  LOGIN_RESERVE_MS,
+  AUTH_CLAMP_MIN,
+  // ---- 1.40（ADR-5 ③ / ADR-6 / ADR-7）：录制快照 + 登录判据单一真源 ----
+  SNAPSHOT_SENTINEL,
+  SNAPSHOT_BUDGET_MS,
+  SIGNED_IN_MARKER_SELECTOR,
+  visiblePredicateSrc,
+  VISIBLE_PREDICATE_SRC,
+  buildStateSnapshotScript,
+  parseSnapshotOutput,
+  loginUrlOf,
   // ---- 1.37.0 [E2] 登录态体检（契约 v2 §4） ----
   AUTH_BUDGET,
   AUTH_LOGIN_RE_SOURCE,

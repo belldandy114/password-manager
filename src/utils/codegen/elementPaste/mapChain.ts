@@ -16,6 +16,7 @@
 import type { PomLocatorKind } from '../pageobject';
 import type { ElementPasteCandidate, PasteConfidence, PasteSource, PasteTarget } from './types';
 import { PASTE_TARGET_LABEL, nameHint } from './types';
+import { regexTextOf } from './scan';
 
 /* ================================================================
    方法清单（三语法归一后）
@@ -110,7 +111,9 @@ export function skipReasonOf(segments: ParsedSegment[]): string {
   const unknownMethod = list.slice(1).find((s) => !INDEX_SET.has(s.method));
   if (unknownMethod) return `链里有元素库表达不了的段落（${unknownMethod.method}）`;
   const missingArg = list.slice(1).find(
-    (s) => s.method !== 'first' && s.method !== 'last' && !String(s.locatorArg ?? '').trim(),
+    (s) => s.method !== 'first' && s.method !== 'last'
+      // 1.40（ADR-4）：正则 hasText 也是有效实参，不能报「参数不是字面量」
+      && !String(s.locatorArg ?? '').trim() && !String(s.regexArg ?? '').trim(),
   );
   if (!String(head.locatorArg ?? '').trim()) return '定位实参不是字符串字面量（f-string / 变量插值）';
   if (missingArg) return `链上 .${missingArg.method}() 的参数不是字面量`;
@@ -130,6 +133,14 @@ export interface ParsedSegment {
   method: string;
   /** 已解引号的定位实参（`role`→角色名；`filter`→hasText 文本；`nth`→序号原文） */
   locatorArg?: string;
+  /**
+   * 1.40（契约 §1.4 ADR-4）：`filter({ hasText: /…/ })` 的**正则原文**（含定界符与 flags）。
+   *
+   * 与 `locatorArg` 互斥：引号字面量走 `locatorArg`（行为不变），正则字面量走这里。
+   * 为什么必须分开：`renderPlaywrightJs` 对 `locatorArg` 一律 `jsString()` 包引号，
+   * 正则被包成 `'\/^x$\/'` 就从「全等正则」变成「包含这段字面量」—— 比不修更坏（R5）。
+   */
+  regexArg?: string;
   /** `getByRole` 的可访问名 */
   roleName?: string;
   /** 原写法带 `exact` 选项（JS `{ exact: true }` / PY `exact=True` / Java `setExact(true)`） */
@@ -232,6 +243,12 @@ function textKeyConfidence(
 function suggestName(segments: ParsedSegment[], roleName?: string, locator?: string): string {
   for (const seg of segments) {
     if (seg.method === 'filter' && seg.locatorArg) return nameHint(seg.locatorArg);
+    // 1.40（ADR-4）：正则 hasText 也要能取名字 —— 否则这类行会叫「未命名元素」，
+    // 用户在候选表里根本认不出是哪一条。取的是去定界符与锚点后的可读文本。
+    if (seg.method === 'filter' && seg.regexArg) {
+      const text = regexTextOf(seg.regexArg);
+      if (text) return nameHint(text);
+    }
   }
   const byMethod = (m: string) => segments.find((s) => s.method === m && s.locatorArg)?.locatorArg;
   const ph = byMethod('getByPlaceholder');
@@ -406,6 +423,12 @@ export function renderPlaywrightJs(segments: ParsedSegment[]): string | null {
         parts.push(`${seg.method}(${jsString(arg)}${seg.exact ? ', { exact: true }' : ''})`);
         break;
       case 'filter':
+        // 1.40（ADR-4 / R5）：正则**原样输出**（不加引号、不 jsString）。
+        // 字符串仍走 jsString —— 两条路径互斥，靠 `regexArg` 是否存在分流。
+        if (seg.regexArg) {
+          parts.push(`filter({ hasText: ${seg.regexArg} })`);
+          break;
+        }
         if (!arg) return null;
         parts.push(`filter({ hasText: ${jsString(arg)} })`);
         break;
@@ -505,12 +528,22 @@ export function mapChain(line: ParsedLine, ctx: MapContext): ElementPasteCandida
   if (hasIndex) {
     const chain = renderPlaywrightJs(segments);
     if (!chain) return null;
+    /*
+     * 1.40（契约 §1.4 ADR-4 第 3 条）：链里含正则 `hasText` → `confidence:'guess'` + 逐字原因。
+     *
+     * 为什么必须单独一句：这类元素**永远验不了**（`pwChainPlan` 的 `parseLiteralArgs` 只认
+     * 字符串/数字/`{name|hasText: 字符串}`，正则对象会被拒 → 试跑标 `skip`；点验同样 `unsupported`）。
+     * 沿用「整条链只能原样存」的通用原因会让用户以为是 bug，所以文案直接指向「请在 Playwright 里手验」。
+     */
+    const hasRegex = segments.some((s) => Boolean(s.regexArg));
     return {
       name: suggestName(segments),
       locator: chain,
       kind: 'pw',
       confidence: 'guess',
-      reason: `Playwright codegen（${PASTE_TARGET_LABEL[line.target]}）：这是「定位器 + 过滤/索引」的整条链，元素库只能原样存成 Playwright 链`,
+      reason: hasRegex
+        ? `Playwright codegen（${PASTE_TARGET_LABEL[line.target]}）：含正则过滤（hasText 是正则），应用内验不了，请在 Playwright 里手验`
+        : `Playwright codegen（${PASTE_TARGET_LABEL[line.target]}）：这是「定位器 + 过滤/索引」的整条链，元素库只能原样存成 Playwright 链`,
       source: ctx.source,
       target: line.target,
     };

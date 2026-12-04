@@ -314,18 +314,31 @@ input[type='radio']:not(.switch input):checked::after {
     color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
 }
 
-.btn-sm { height: calc(var(--d-control-h) - 6px); padding: 0 10px; font-size: var(--fs-sm); font-weight: 500; }
+/* 1.40 · B1（方案 §2.2 / §6.2）：删掉 `height: calc(var(--d-control-h) - 6px)`。
+   理由：min-height 永远压过 height，这条是死声明（实测全站按钮高度 = {34}）；
+   留着会让下次改 --d-control-h 的人以为 .btn-sm 会跟着矮 6px。高度统一由
+   redesign.css 的 `.btn, .btn-sm, … { min-height: var(--d-control-h) }` 两处提供。 */
+.btn-sm { padding: 0 10px; font-size: var(--fs-sm); font-weight: 500; }
 .btn-lg { height: calc(var(--d-control-h) + 8px); padding: 0 20px; font-size: var(--fs-md); font-weight: 500; }
 /* 按钮里的图标跟着文字走，别比字大一圈 */
 .btn svg { width: 13px; height: 13px; flex: none; }
 
+/* 1.40 · C1（方案 §5.4 / §6.6，队长裁决 R-1 本批一并修）：主按钮对比度。
+   旧值 base 74% / hover 86% 的实测（WCAG 相对亮度逐对重算，不是抄方案表）：
+   base 有 2/6 套不达标（green 3.98 / amber 3.45），hover 有 5/6 套不达标（最差 amber 2.68）。
+   新值 base 62% / hover 66%（文字 #f2fbfa，dark 六套实测）：
+     base 62% → teal 6.08 / indigo 7.81 / blue 6.75 / green 5.13 / rose 7.01（amber 4.54 由例外接管）
+     hover 66% → teal 5.59 / indigo 7.26 / blue 6.31 / green 4.69 / rose 6.50（最差余量 +0.19）
+   hover 为什么是 66% 而不是 70%：70% 时 green 只有 4.34（低于 4.5），68% 只有 4.51（余量 0.01 太薄），
+   66% 是「六套全达标 + 与 base 仍差 4pp、悬停变化看得见」的交点。
+   amber（浅底深字）与 image（取色）两个例外在文件末尾单独覆盖。 */
 .btn-primary {
-  background: color-mix(in srgb, var(--accent) 74%, #0a1012);
+  background: color-mix(in srgb, var(--accent) 62%, #0a1012);
   color: #f2fbfa;
   box-shadow: none;
 }
 .btn-primary:hover {
-  background: color-mix(in srgb, var(--accent) 86%, #0a1012);
+  background: color-mix(in srgb, var(--accent) 66%, #0a1012);
   box-shadow: none;
   transform: none;
 }
@@ -489,13 +502,19 @@ select {
 
 html[data-density='compact'] .entry-card { gap: 6px; }
 html[data-density='compact'] .pg { padding: 14px 18px 32px; }
-html[data-density='compact'] .pg-title { font-size: 17px; }
+html[data-density='compact'] .pg-title {
+  /* 1.40 · F11（方案 §1.4）：17px → T5 18（--fs-xl），密度档不再单独降字号（方案 §1.5） */
+  font-size: var(--fs-xl);
+}
 html[data-density='compact'] .pg-title .pg-ico { width: 26px; height: 26px; }
 html[data-density='compact'] .toolbar { padding-left: 18px; padding-right: 18px; }
 html[data-density='compact'] .modal-header { font-size: 15px; }
 
 html[data-density='cozy'] .pg { padding: 28px 32px 56px; }
-html[data-density='cozy'] .pg-title { font-size: 21px; }
+html[data-density='cozy'] .pg-title {
+  /* 1.40 · F11（方案 §1.4）：21px → T5 18（--fs-xl） */
+  font-size: var(--fs-xl);
+}
 html[data-density='cozy'] .toolbar { padding-left: 32px; padding-right: 32px; }
 
 /* ---------------- 13. 细节修正 ---------------- */
@@ -518,10 +537,11 @@ code, kbd, pre, .mono {
 
 /* ---------------- 13. 排版走查 V9.1 ---------------- */
 
-/* 页头：标题收敛到 18.5px，图标块 28px，纯色微底（去渐变） */
+/* 页头：标题收敛到 T5 18px（1.40 · F10：18.5px → var(--fs-xl)，方案 §1.2 第 4 点 / §1.4），
+   图标块 28px，纯色微底（去渐变） */
 .pg { padding: 22px 28px 36px; }
 .pg-head { align-items: center; }
-.pg-title { font-size: 18.5px; font-weight: 600; letter-spacing: 0.01em; }
+.pg-title { font-size: var(--fs-xl); font-weight: 600; letter-spacing: 0.01em; }
 .pg-title .pg-ico {
   width: 28px;
   height: 28px;
@@ -550,8 +570,9 @@ code, kbd, pre, .mono {
   background: var(--accent-soft);
   border: 1px solid var(--accent-line);
 }
-.empty-title { font-size: 13px; font-weight: 600; color: var(--text-2); }
-.empty-desc { font-size: 12px; color: var(--text-3); }
+/* 1.40 · F7 / F5（方案-元素库-1.40-界面 §1.4）：13px→T2 12.5、12px→T2 12.5 */
+.empty-title { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); }
+.empty-desc { font-size: var(--fs-sm); color: var(--text-3); }
 
 /* 侧栏分组标签：小号大写风格（与表头一致的信息层级） */
 .sidebar-group-title {
@@ -626,7 +647,8 @@ code, kbd, pre, .mono {
 }
 .empty-hint kbd {
   font-family: var(--font-code);
-  font-size: 11px;
+  /* 1.40 · F2（方案 §1.4）：11px → T1 11.5（--fs-xs） */
+  font-size: var(--fs-xs);
   padding: 1px 6px;
   border: 1px solid var(--line);
   border-bottom-width: 2px;
@@ -6456,9 +6478,11 @@ input[type='number'] {
   height: var(--d-control-h);
   line-height: calc(var(--d-control-h) - 2px);
 }
-/* .btn-sm 也要跟主按钮同高（它只是字号/内边距小，不该矮一截） */
+/* .btn-sm 也要跟主按钮同高（它只是字号/内边距小，不该矮一截）
+   1.40 · B2（方案 §2.2 / §6.2）：删掉这里的 `min-height: var(--d-control-h)` ——
+   它是同一属性的第三次重复声明（前面 `.btn, .btn-sm, … { min-height }` 已有两份）。
+   只删重复的那份，高度语义不变。 */
 .btn-sm {
-  min-height: var(--d-control-h);
   padding-block: 0;
   display: inline-flex;
   align-items: center;
@@ -8813,7 +8837,14 @@ html[data-bg='image'] :is(
   white-space: nowrap;
   vertical-align: middle;
 }
-.dev-tag > svg { flex: 0 0 auto; }
+.dev-tag > svg {
+  flex: 0 0 auto;
+  /* 1.40 · B3（方案 §2.4 第 1 点）：13×13 收到 CSS 层。取值已逐文件核对唯一
+     （ElementLibTab / GeneratedFiles / JtlTab / OpenApiTab 的 .dev-tag 图标全是 size={13}）。
+     并进既有同名规则而不是末尾再写一条：重复选择器会让 check-css-dup 新增一条「声明冲突」。 */
+  width: 13px;
+  height: 13px;
+}
 
 /* 已确认：确定命中 / 已覆盖 */
 .dev-tag.is-ok { border-left-color: var(--ok); }
@@ -8901,7 +8932,13 @@ html[data-bg='image'] .pg-sub {
   font-size: var(--fs-sm);
   line-height: var(--lh-normal);
 }
-.dev-banner > svg { flex: 0 0 auto; margin-top: 2px; }
+.dev-banner > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  /* 1.40 · B3（方案 §2.4 第 1 点）：14×14 收到 CSS 层（.dev-banner 内图标全为 size={14}） */
+  width: 14px;
+  height: 14px;
+}
 /* 阻断级错误 */
 .dev-banner.is-error { border-left-color: var(--bad); }
 .dev-banner.is-error > svg { color: var(--bad); }
@@ -9172,7 +9209,9 @@ html[data-bg='image'] pre.dev-code {
 /* 计数：右对齐纯文本，不做胶囊底（普通列表不叠第二层实心块） */
 .dev-list-count {
   flex: 0 0 auto;
-  font-size: var(--fs-2xs);
+  /* 1.40 · F4（方案 §1.3 / §1.4）：--fs-2xs(10.5) → --fs-xs(11.5)。
+     只迁移元素库页这一处；token 本身保留（全站还有 16 处非元素库页使用，方案 E-10） */
+  font-size: var(--fs-xs);
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
@@ -9322,7 +9361,8 @@ html[data-bg='image'] pre.dev-code {
 /* 截图路径一行显示，超长省略 —— 全路径留在 title 里，复制按钮给的是完整路径 */
 .el-shot-path {
   font-family: var(--font-mono, monospace);
-  font-size: 11px;
+  /* 1.40 · F3（方案 §1.4）：11px → T1 11.5（--fs-xs） */
+  font-size: var(--fs-xs);
   color: var(--text-3);
   max-width: 210px;
   overflow: hidden;
@@ -9863,3 +9903,117 @@ html[data-theme='light'][data-bg='image'] .set-rail .set-nav:not(.is-active) .se
 html[data-theme='light'][data-bg='image'] .set-rail .set-nav:not(.is-active) .set-nav-text i {
   color: color-mix(in srgb, var(--text-secondary) 70%, var(--text-muted));
 }
+
+/* ================================================================
+   元素库 1.40 · 界面收敛（t6 落地；真源 docs/方案-元素库-1.40-界面.md §6）
+   ----------------------------------------------------------------
+   全部写在最后加载的 redesign.css 末尾 —— AGENTS.md 硬约束：tokens → global → pages → redesign
+   三份样式表叠加载，新增 / 修复样式一律追加到末尾，不靠猜优先级去改前面文件里的同名声明。
+
+   本块只有两类规则，且都不改前面任何文件的既有声明值：
+   1. 页面作用域覆盖：#codetools-panel-pom 是 CodeTools.tsx 的 role=tabpanel id，
+      只包住「代码工具 → 元素库 → POM」这一个页签，openapi / audit 两个页签不受影响；
+   2. 全仓此前 0 处同名声明的新增规则（折叠组 caret 图标、C1 的两个 accent 例外）。
+   ================================================================ */
+
+/* ---- 1.40 · F9：面板标题升 T4 15（方案 §1.2 第 3 点 / §1.4）----
+   现状 `.pnl-title` 是 redesign.css 里的 13px，全站 20+ 个面板共用。直接改原声明会让每个页面的
+   面板标题都变大 2px，所以**原值一字不动**，只加页面作用域覆盖。
+   为什么升：元素库页 5 个折叠组的组头要能一眼扫出「组标题 15 / 正文 13.5 / 标签 11.5」三级层级；
+   13px 与正文 13.5 只差 0.5px，组头看起来就是「加粗的正文」。 */
+#codetools-panel-pom .pnl-title { font-size: var(--fs-lg); }
+
+/* ---- 1.40 · F12：页内 .text-sm 与表单控件收到 T2 12.5（方案 §1.4 的两条作用域纪律）----
+   `.text-sm` 全站 245 处使用（global.css 的 13px），`:where(input, textarea, select)` 是
+   pages.css:1592 的全局 13px —— 两个都是全站共用选择器，**不许改原声明**，只在本页签内覆盖。
+   `:where()` 的特异性是 0，这里的 #id 必然赢，不依赖加载顺序。 */
+#codetools-panel-pom .text-sm { font-size: var(--fs-sm); }
+#codetools-panel-pom :where(input, textarea, select) { font-size: var(--fs-sm); }
+
+/* ---- 1.40 · B3：折叠组 caret 图标尺寸收到 CSS 层（方案 §2.4 第 1 点）----
+   取值已逐文件核对唯一：.el-note-toggle 的 caret 只有 size={11}，.el-grp 的 caret 只有 size={13}，
+   两者都只出现在 elGroup.tsx，所以可以全局写、不需要页面作用域。
+   ⚠️ 另两条（.dev-tag > svg 13 / .dev-banner > svg 14）**不在这里**：那两个选择器在本文件里
+      各已有一处声明，末尾再写一条同名规则会给 check-css-dup 新增「声明冲突」条目，
+      所以按 §2.4 的取值并进了既有规则（见 .dev-tag > svg / .dev-banner > svg 处的 1.40 注释）。
+   ⚠️ `.pg-ico > svg` **不加规则**：PageHead 的 icon 在 31 个调用点用了 5 种尺寸（14/16/18/20/22），
+      加一条全局规则会改掉另外 30 个页面的页头图标（方案 §2.4 第 2 点，这是唯一的例外，不是漏项）。
+   ⚠️ B-04 回归修正（1.40 真机回测）：11px 那条原写 `.el-note-toggle .pnl-caret > svg`，
+      与下一行 `.el-grp .pnl-caret > svg` **同为 (0,2,1)**，后者在文件里更靠后 → 三个提示条
+      （`.el-note-toggle` 全都长在 `.el-grp` 的 section 里）的 caret 全被抬到 13px，真机 SVG 分布
+      因此变成 {13:31, 11:0}。修法是把 11px 提到 (0,3,1)：`.el-note` 是 toggle 的**直接父级**
+      （elGroup.tsx 的 PanelNote 里 <div className="el-note"><button className="el-note-toggle">），
+      三个调用点（ElementLibTab / HitTestPanel / AuthCheckPanel）都成立。
+      **不许靠调换两条规则顺序**：那样只是把冲突挪个位置，下一次谁在前面又会翻回去。 */
+.el-note .el-note-toggle .pnl-caret > svg { width: 11px; height: 11px; }
+.el-grp .pnl-caret > svg { width: 13px; height: 13px; }
+
+/* ---- 1.40 · C1 例外一：amber 预设走「浅底深字」（方案 §5.4 第 2 点，队长裁决 R-1 本批修）----
+   amber 的 --accent(#f59e0b) 是最亮的预设：混合比例压到 62% 后实测仍然只有 base 4.54 / hover 3.80，
+   hover 照旧不达标。所以 amber **保持旧的 74% / 86%**（底色更亮），把文字改成深色 #1a1206
+   → base 5.10 / hover 6.57（同一口径：`--env-cell-staging-fg: #1a1a1a` 也是浅底深字）。
+   ⚠️ 作用域**必须限深色**：浅色主题的 amber 是 #9d6507（很深），套同一条「深字」规则会掉到 2.56。
+      所以这里写 html[data-theme='dark']，而不是队长回执里简写的 :root[data-accent='amber']；
+      浅色主题 6 套预设本来就 ≥5.86，不需要例外。
+   ⚠️ 拼写：theme.ts 写的值是 'orange'（types.ts 的 AccentColor 也是 'orange'），而 CSS 预设写的是
+      'amber' —— 两个目前对不上（选「琥珀」实际命中不了任何预设）。这是既有缺陷、不在本批 inScope
+      （不许改 TS），所以这里把 'amber' 与 'orange' 两个拼写都覆盖：真值修好那天规则立刻生效。 */
+html[data-theme='dark'][data-accent='amber'] .btn-primary,
+html[data-theme='dark'][data-accent='orange'] .btn-primary {
+  background: color-mix(in srgb, var(--accent) 74%, #0a1012);
+  color: #1a1206;
+}
+html[data-theme='dark'][data-accent='amber'] .btn-primary:hover,
+html[data-theme='dark'][data-accent='orange'] .btn-primary:hover {
+  background: color-mix(in srgb, var(--accent) 86%, #0a1012);
+}
+
+/* ---- 1.40 · C1 例外二：图片取色的兜底（方案 §5.4 第 3 点 / §8 最后一行）----
+   data-accent='image' 的 --accent 从背景图采样（见本文件 `:root[data-accent='image']`），
+   跨档 3.51~8.24，无法预算。兜底值：混合比例降到 55% + 纯白文字
+   （#4f9d99 在 55% 时白字 6.93；比默认档的 62% 更暗，任何采样色都不会比默认档更差）。
+   hover 取 62%（= 新默认档的 base 值），保住「hover 一亮」的既有观感，且不比默认档更亮。
+   ⚠️ 已登记为未验证项：极端浅色背景图（采样接近 #ffffff）仍可能低于 4.5 —— 这是「无预算能力」的
+      物理上限，方案 §8 明确要真机跑一遍 6 张测试图后才能定稿，本批不做假验证。 */
+:root[data-accent='image'] .btn-primary {
+  background: color-mix(in srgb, var(--accent) 55%, #0a1012);
+  color: #ffffff;
+}
+:root[data-accent='image'] .btn-primary:hover {
+  background: color-mix(in srgb, var(--accent) 62%, #0a1012);
+}
+
+/* ================================================================
+   元素库 1.40 · 回归修正 B-03 / B-06（真机取证：docs/证据-元素库-1.40/）
+   ----------------------------------------------------------------
+   两条都不是 t6 改坏的样式值，而是**这一组类历史上从没写过样式**（全仓 `.el-note*` 0 条声明），
+   一直靠 UA 默认值顶着：字体 13.3333px、命中区 22.5px。真机一量就露出来了。
+   ================================================================ */
+
+/* ---- B-03：`.el-note-toggle` 吃 UA 默认 13.3333px，面板字号多出第 6 档 ----
+   实测（style.log）`#codetools-panel-pom` 子树字号 = {11.5, 12.5, 13.33, 13.5, 15}，
+   多出的 13.33 × 3 恰好是三个 `button.el-note-toggle`「口径说明」。
+   按方案 §1.4 的 T2 档补成 12.5（--fs-sm）。
+
+   ---- B-06：`.el-note-toggle` 命中区 22.5px < 24 门槛（WCAG 2.5.8）----
+   实测 `div.el-note > button.el-note-toggle` = 75.3×22.5px；且它顶边 794.14 贴在 800 视口下沿，
+   html（800 高 + overflow:hidden）是裁剪祖先 → 可见命中区只剩 75×6。
+   **只加 min-height 清不掉**（加高不增加可见高度，顶边仍在 794），必须上移。
+
+   ⚠️ 第一版把 `mt-16` / `mt-8` 两条上外边距抽成 0（共 24px）—— 几何门绿了，但实测两处
+   「兄弟块间距」被压成 **0px**（16→0 / 8→0），是把呼吸间距吃掉换命中区，不可接受，已改掉。
+   现在这版从三处各取一点，**每处都保住 ≥8px**（实测值见 docs 回执）：
+     ① 组头 → 首个块：`padding-top` 14 → 8          （−6）
+     ② 组体 → 第一条动作行：`.mt-16` 16 → 8         （−8，不再归零）
+     ③ 元素表单元格纵向内距：硬编码 11 → `var(--d-row-py)`（standard 10px，4 行共 −8）
+        顺带把「硬编码 11px」换成密度令牌 —— 这一处本来就该跟密度档走（tokens.css:296 的注释
+        就是「表格单元格纵向内边距」），compact 5 / cozy 16 自动生效。
+   合计 −22px：note 顶边 794.14 → **772.14**，底边 796.14，整块落在 800 内，命中区 72×24。
+   三处作用域都只到 `#pg-body-el-table`（元素库页的元素表子面板），全站 `.mt-16 / .mt-8 / .tbl td`
+   一个字节不动。
+   ================================================================ */
+.el-note-toggle { font-size: var(--fs-sm); min-height: 24px; }
+
+#pg-body-el-table { padding-top: 8px; }
+#pg-body-el-table > .tool-inline.mt-16 { margin-top: 8px; }
+#pg-body-el-table > .dev-scroll > .tbl td { padding-block: var(--d-row-py); }

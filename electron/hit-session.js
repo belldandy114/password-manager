@@ -87,6 +87,12 @@ let deps = {
 /** PowerShell 解释器名的缓存（`where pwsh` 一次 ~50ms，别每个 pid 都探一次） */
 let procShellCache = '';
 
+/** headless 选项：默认有头；PM_EL_HEADLESS=1/true/yes 才切无头（不读渲染层状态） */
+function headlessEnabled() {
+  const v = String(process.env.PM_EL_HEADLESS || '').trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes';
+}
+
 /** 取「本次可用的 PowerShell」：pwsh 优先，没有就 powershell.exe（C-02） */
 function procShell() {
   if (!procShellCache) procShellCache = pickProcShell(deps.which);
@@ -155,17 +161,29 @@ function writePidFile(profileDir, info) {
   }
 }
 
-function readPidFile(profileDir) {
+/**
+ * 1.39：账本由单 pid 升为 `pids[]`。老版本写的 `{pid:123,...}` 仍要认；
+ * 两种都没有 / 含非法值就整条作废，绝不把不可信 pid 交给 taskkill。
+ * @returns {{pid:number, pids:number[], sessionId:string, exe:string, startedAt:string}|null}
+ */
+function readPidLedger(profileDir) {
   const file = pidFilePath(profileDir);
   const text = readTextSafe(file);
   if (!text) return null;
   try {
     const j = JSON.parse(text);
     if (!j || typeof j !== 'object') return null;
-    const pid = Number(j.pid);
-    if (!Number.isInteger(pid) || pid <= 0) return null;
+    const legacy = Number(j.pid);
+    const fromArray = Array.isArray(j.pids)
+      ? j.pids.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0)
+      : [];
+    const pids = fromArray.length
+      ? Array.from(new Set(fromArray))
+      : (Number.isInteger(legacy) && legacy > 0 ? [legacy] : []);
+    if (!pids.length) return null;
     return {
-      pid,
+      pid: pids[0], // 兼容老调用点
+      pids,
       sessionId: String(j.sessionId || ''),
       exe: String(j.exe || ''),
       startedAt: String(j.startedAt || ''),
@@ -173,6 +191,13 @@ function readPidFile(profileDir) {
   } catch {
     return null;
   }
+}
+
+/** 老 API：保持 4 字段形状（单测与外部调用点都按这个断言）；内部收尾请用 readPidLedger() */
+function readPidFile(profileDir) {
+  const l = readPidLedger(profileDir);
+  if (!l) return null;
+  return { pid: l.pid, sessionId: l.sessionId, exe: l.exe, startedAt: l.startedAt };
 }
 
 function clearPidFile(profileDir) {
@@ -531,7 +556,7 @@ async function startSession(url, budget) {
 
   let child;
   try {
-    child = deps.spawn(exe, buildLaunchArgs({ profileDir, url }), {
+    child = deps.spawn(exe, buildLaunchArgs({ profileDir, url, headless: headlessEnabled() }), {
       stdio: 'ignore',
       windowsHide: false,
       detached: false,
@@ -545,7 +570,7 @@ async function startSession(url, budget) {
   }
 
   // 启动后**立即**记账：哪怕这个 pid 只是转发进程，它也是我们拉起的
-  const rec = writePidFile(profileDir, { pid, sessionId, exe, profileDir, startedAt });
+  const rec = writePidFile(profileDir, { pid, pids: [pid], sessionId, exe, profileDir, startedAt });
   if (!rec.ok) deps.log('[hit] pid 账本写不进去，残留清理只能靠命令行匹配');
 
   // 子进程事件只记日志（Windows 转发进程转完就退是常态，不代表浏览器退出）
@@ -760,6 +785,8 @@ async function verify(plan) {
 async function runVerify(plan) {
   const startedMs = deps.now();
   const budget = plan.budget || computeHitBudget(plan.timeoutMs);
+  // op:'verify' 一旦活跃就把 idle 计时器推后；120s 是「无人点验」的阈值，不是单次 verify 的预算。
+  if (session) resetIdleTimer();
 
   const ready = await ensureReady(plan.url, budget);
   if (!ready.ok) return fail(ready.error, ready.code); // [A2-4]：不带 hit 字段
@@ -841,7 +868,10 @@ async function stopSession(reason) {
   if (!s) {
     return {
       success: true,
-      data: { op: 'stop', stopped: true, killed: false, alreadyStopped: true, session: status() },
+      data: {
+        op: 'stop', stopped: true, killed: false, alreadyStopped: true,
+        reason: 'already-stopped', session: status(),
+      },
     };
   }
   session = null; // 立刻从单例摘掉：后续 verify 会重新拉起，不会再拿到这个半死会话
@@ -849,13 +879,49 @@ async function stopSession(reason) {
 
   let level = 'none';
   let killed = false;
+  /** 逐级原因（含 verifyProcess 的 skipped.why），最后并进 stop 回执的 reason */
+  const stopReasons = [];
+
+  /**
+   * 1.39 / D1：异步 stop 也消费 pids[] 账本（原来只有退出路径 stopSessionSync 读）。
+   * Windows 上 spawn 到的常常只是转发进程，真正的浏览器进程在账本第二项里；
+   * 只认 s.pid 会把「转发 pid 已退、浏览器还在」误判成干净退出或 stop-failed。
+   * 收窄策略与 stopSessionSync 一致：s.pid 优先、账本补足、**至多 2 个 target**、
+   * 不做全盘进程盘点；每个 pid 仍逐项 verifyProcess，校验不过绝不 kill。
+   */
+  const targets = [];
+  const seenPids = new Set();
+  const pushTarget = (pid, startedAt) => {
+    const p = Number(pid);
+    if (!Number.isInteger(p) || p <= 0 || seenPids.has(p) || targets.length >= 2) return;
+    seenPids.add(p);
+    targets.push({ pid: p, startedAt: String(startedAt || '') });
+  };
+  pushTarget(s.pid, s.startedAt);
+  // 账本是不可信输入；readPidLedger 会先做形态校验（兼容老单 pid），不在这里展开更多 pid。
+  const ledger = s.profileDir ? readPidLedger(s.profileDir) : null;
+  for (const pid of (ledger && ledger.pids) || []) {
+    if (targets.length >= 2) break;
+    pushTarget(pid, ledger.startedAt);
+  }
 
   // L1：CDP Browser.close（browser 端点，等 ≤ 2000ms）
-  if (s.port && s.browserWsPath) {
+  let canL1 = !!(s.port && s.browserWsPath);
+  if (canL1) {
     const closed = await closeBrowser(s.port, s.browserWsPath, { timeout: 2000 });
     if (closed.ok) level = 'browser-close';
+    else stopReasons.push(`L1：${closed.code || 'close-failed'}`);
+  } else {
+    // browserWsPath 为空 = 没有优雅关闭的端点，不再空等一轮，直接进 L2/L3。
+    stopReasons.push('L1：没有 browserWsPath，跳过 Browser.close');
   }
-  let gone = await waitPidGone(s.pid, KILL_WAIT_MS.l2);
+  // 即使没有 browserWsPath，也先做一次「全部 target 是否还在」的只读判断：
+  // 人已经关掉窗口时不该再走 L2/L3；任一 target 还活着才进入降级路径。
+  let gone = true;
+  for (const t of targets) {
+    if (!isPidAlive(t.pid)) continue;
+    if (!(await waitPidGone(t.pid, KILL_WAIT_MS.l2))) gone = false;
+  }
 
   /**
    * L1 之后进程已经不在 → **直接判干净退出**：`stopped:true, killed:false`。
@@ -880,37 +946,40 @@ async function stopSession(reason) {
     deps.log(`[hit] 会话已关闭（${reason} / ${level} / killed=false，进程在 L1 后已不在）`);
     return {
       success: true,
-      data: { op: 'stop', stopped: true, killed: false, alreadyStopped: false, session: status() },
+      data: {
+        op: 'stop', stopped: true, killed: false, alreadyStopped: false,
+        reason: stopReasons.join('；') || 'browser-close', session: status(),
+      },
     };
   }
 
-  // L2：taskkill /T（不带 /F）
-  if (!gone) {
-    const v = verifyProcess(s.pid, s.profileDir, s.startedAt);
-    if (v.ok) {
-      if (taskkill(s.pid, false)) {
-        killed = true;
-        level = 'taskkill';
+  /**
+   * L2 / L3：对每个 target 逐个校验再动手。
+   * verifyProcess 自带的「进程名 + 命令行含本 profile + CreationDate」三项全过才 taskkill；
+   * skipped.why 一律并进 stopReasons → 回执 reason，便于 UI/日志解释「为什么没关干净」。
+   */
+  const killPass = async (force, label, budget) => {
+    for (const t of targets) {
+      const v = verifyProcess(t.pid, s.profileDir, t.startedAt);
+      if (!v.ok) {
+        stopReasons.push(`${label}：pid=${t.pid} ${v.why || '校验不通过'}`);
+        deps.log(`[hit] stop ${label} 停手 pid=${t.pid}：${v.why}`);
+        continue;
       }
-      gone = await waitPidGone(s.pid, KILL_WAIT_MS.l2);
-    } else {
-      deps.log('[hit] stop L2 停手：' + v.why);
+      if (taskkill(t.pid, force)) {
+        killed = true;
+        level = force ? 'taskkill-force' : 'taskkill';
+      }
+      await waitPidGone(t.pid, budget);
     }
-  }
+    return !targets.some((t) => isPidAlive(t.pid));
+  };
+
+  // L2：taskkill /T（不带 /F）
+  if (!gone) gone = await killPass(false, 'L2', KILL_WAIT_MS.l2);
 
   // L3：taskkill /T /F
-  if (!gone) {
-    const v = verifyProcess(s.pid, s.profileDir, s.startedAt);
-    if (v.ok) {
-      if (taskkill(s.pid, true)) {
-        killed = true;
-        level = 'taskkill-force';
-      }
-      gone = await waitPidGone(s.pid, KILL_WAIT_MS.l3);
-    } else {
-      deps.log('[hit] stop L3 停手：' + v.why);
-    }
-  }
+  if (!gone) gone = await killPass(true, 'L3', KILL_WAIT_MS.l3);
 
   try {
     if (s.client && !s.client.closed) s.client.close();
@@ -928,12 +997,18 @@ async function stopSession(reason) {
   auditHitSession(s, { killed, ok: gone });
   if (!gone) {
     deps.log(`[hit] stop 失败（${reason}）：浏览器没能关掉，已放弃调试端口`);
-    return fail(ERR_HIT.stopFailed, 'stop-failed');
+    return {
+      ...fail(ERR_HIT.stopFailed, 'stop-failed'),
+      reason: stopReasons.join('；') || 'unknown',
+    };
   }
   deps.log(`[hit] 会话已关闭（${reason} / ${level} / killed=${killed}）`);
   return {
     success: true,
-    data: { op: 'stop', stopped: true, killed, alreadyStopped: false, session: status() },
+    data: {
+      op: 'stop', stopped: true, killed, alreadyStopped: false,
+      reason: stopReasons.join('；') || level, session: status(),
+    },
   };
 }
 
@@ -955,11 +1030,20 @@ function stopSessionSync(reason) {
   session = null;
   clearIdleTimer();
   const profileDir = s ? s.profileDir : hitProfileDirOf(deps.dataDir);
-  const ledger = profileDir ? readPidFile(profileDir) : null;
+  const ledger = profileDir ? readPidLedger(profileDir) : null;
   const targets = [];
-  if (s && s.pid) targets.push({ pid: s.pid, startedAt: s.startedAt });
-  if (ledger && ledger.pid && (!s || ledger.pid !== s.pid)) {
-    targets.push({ pid: ledger.pid, startedAt: ledger.startedAt });
+  const seen = new Set();
+  const pushTarget = (pid, startedAt) => {
+    const p = Number(pid);
+    if (!Number.isInteger(p) || p <= 0 || seen.has(p)) return;
+    seen.add(p);
+    targets.push({ pid: p, startedAt: startedAt || '' });
+  };
+  if (s && s.pid) pushTarget(s.pid, s.startedAt);
+  // pids[] 账本 + 现场会话合计最多 2 个 pid，不做全盘盘点；每个仍逐项双校验。
+  for (const pid of (ledger && ledger.pids) || []) {
+    if (targets.length >= 2) break;
+    pushTarget(pid, ledger.startedAt);
   }
   // 退出路径的超时要更紧：2 个 pid × 2.5s = 5s 最坏，仍比「扫全盘」可控
   const syncBudget = { timeoutTasklist: 1000, timeoutShell: 1500 };
@@ -1018,6 +1102,14 @@ function auditHitSession(s, extra) {
   if (extra && extra.ok === false) deps.log('[hit] 审计标记：本次 stop 未成功（ok:false）');
 }
 
+/**
+ * 当前点验会话的 CDP page 客户端（只读，不拉起、不导航）。
+ * el:session-import 用它注入 cookies；没有会话 / 已关闭时返回 null。
+ */
+function activeClient() {
+  return session && session.client && !session.client.closed ? session.client : null;
+}
+
 /** 测试/排障用：当前会话快照（不做任何副作用） */
 function peek() {
   return session ? Object.assign({}, session, { client: undefined }) : null;
@@ -1064,11 +1156,14 @@ module.exports = {
   safeHost,
   writePidFile,
   readPidFile,
+  readPidLedger,
   clearPidFile,
   clearStaleDevToolsPort,
   guardProfileForCleanup,
   isPidAlive,
   waitPidGone,
+  activeClient,
+  headlessEnabled,
   peek,
   _reset,
   __setSessionForTest,

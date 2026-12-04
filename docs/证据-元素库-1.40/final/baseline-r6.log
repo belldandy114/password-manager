@@ -1,0 +1,66 @@
+================ 1.40 最终基线 ================
+工作区：E:\测试数据\test_cases\01_项目源码\password-manager
+树指纹（开跑前）：6524e088e137（586 个文件参与）
+PLAYWRIGHT_BROWSERS_PATH=E:/Playwright/browsers
+PM_PRESET_SCRIPTS=C:/Users/Administrator/.workbuddy/plugins/marketplaces/my-experts/plugins/dev-delivery-team/scripts
+
+>>> vitest：npx vitest run
+    口径：基线应为 152 文件 / 2824 用例（若文件数变了，先查有没有人新增测试）
+    exit=0 耗时=101s 
+    尾行：/* assert on the output */ |  | This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+>>> tsc：npx tsc --noEmit
+    口径：空输出 = 无类型错误
+    exit=0 耗时=97s 
+
+>>> build：npm run build:renderer
+    口径：会清空 dist/，所以必须排在 panels 之前
+    exit=1 耗时=41s 
+    尾行：    at async CAC.<anonymous> (file:///E:/%E6%B5%8B%E8%AF%95%E6%95%B0%E6%8D%AE/test_cases/01_%E9%A1%B9%E7%9B%AE%E6%BA%90%E7%A0%81/password-manager/node_modules/vite/dist/node/cli.js:777:3) { |   errors
+
+>>> check-ipc：npm run check:ipc
+    口径：契约检查
+    exit=0 耗时=32s 
+    尾行：    pin:count |  | 结果：通过（无 error 级问题）
+
+>>> check：npm run check
+    口径：preflight（含静态债预算）
+    exit=0 耗时=363s 
+    尾行：/* assert on the output */ |  | This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+>>> panels：node scripts/ui-el-steps-panels.js --narrow
+    口径：出快照 1200x800 / 390x844 / 弹窗面
+    exit=0 耗时=37s 
+    尾行：结果：22 通过 / 0 失败 | ✓ UI 驱动链路全绿。接下来跑门（判定与记账交给下面这条命令，别手工算三数）： |   node scripts/ui-gate-el-steps.js --narrow
+
+>>> gate：node scripts/ui-gate-el-steps.js --narrow
+    口径：几何门 + 设计门；🔴 必须清零
+    exit=0 耗时=175s 
+    尾行：ui-geometry · paste-dialog：原始 🔴 66 → 扣除 66 → 剩余 0 | ui-detect · 两面：未豁免 0 条；🟡 0 条为登记过的存量红（归属见豁免表 §2） | ✓ 两门在门禁尺寸全部通过（exit 0）
+
+>>> style：node scripts/verify-140-style.js
+    口径：样式 5 条（V1a/V1a2/V1b/V1c/V2/V3/V4/V5）
+    exit=0 耗时=19s 
+    尾行：✓ V5 元素表输入框没有被 id 级规则一律拉到 12.5（mono/搜索类不被误伤）  → 未发现（明细见上） |  | 汇总：13 ✓ / 0 ✗
+
+>>> loop：node scripts/verify-140-record-loop.js
+    口径：真机闭环 L1–L5（需要 PLAYWRIGHT_BROWSERS_PATH）
+    exit=0 耗时=275s 
+    尾行：[el-auth] {"hash":"2e2c31042843f6b3","verdict":"unknown","ms":4513,"detail":"[el-state] restore ok n=1"} |  | 结果：25 通过 / 0 失败
+
+================ 汇总 ================
+| 步 | exit | 耗时 | 跑期间树变? | 日志 |
+|---|---|---|---|---|
+| vitest | 0 | 101s | 否 | docs\证据-元素库-1.40\final\vitest.log |
+| tsc | 0 | 97s | 否 | docs\证据-元素库-1.40\final\tsc.log |
+| build | 1 | 41s | 否 | docs\证据-元素库-1.40\final\build.log |
+| check-ipc | 0 | 32s | 否 | docs\证据-元素库-1.40\final\check-ipc.log |
+| check | 0 | 363s | 否 | docs\证据-元素库-1.40\final\check.log |
+| panels | 0 | 37s | 否 | docs\证据-元素库-1.40\final\panels.log |
+| gate | 0 | 175s | 否 | docs\证据-元素库-1.40\final\gate.log |
+| style | 0 | 19s | 否 | docs\证据-元素库-1.40\final\style.log |
+| loop | 0 | 275s | 否 | docs\证据-元素库-1.40\final\loop.log |
+
+树指纹：开跑前 6524e088e137 → 收尾 6524e088e137（全程未变，本轮数字可对账）
+
+✗ 退出码 1：以下步未通过 → build

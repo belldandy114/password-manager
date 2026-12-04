@@ -21,9 +21,15 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 
 // 2026-11 的实测值（PR 里改小它可以，改大必须说明）
+//
+// 2026-12-04 重定基线 colorLiterals 207 → 196（**变小**，不是放宽）：
+// 旧口径把 CSS **注释里**的色值也算进债里。1.40 的 C1 在注释中写「旧 74% #bbbb / 新 62% #aaaa」
+// 作为对比度证据，一次性被记了 7 个虚假债；历史注释里另躺着 15 个（redesign.css 共 22 个）。
+// 度量对象应当是**声明**而不是散文，因此改为先剥注释再数（见 stripComments 的注释）。
+// 同时把预算压到「剥注释后的实测值 196」——不留凭空多出来的 11 格余量，仍然是只许下降。
 const BUDGET = {
   important: 64,
-  colorLiterals: 207,
+  colorLiterals: 196,
   eslintDisable: 15,
 };
 
@@ -34,6 +40,18 @@ function stripTokenBlocks(css) {
   return css.replace(/(:root|\[data-theme[^\]]*\])\s*\{[^}]*\}/g, '');
 }
 
+/**
+ * 注释不是声明。
+ *
+ * 旧口径直接在原文上数 `#hex` / `rgba()`，于是「注释里写一个旧色值做对比」也会被记债 ——
+ * 1.40 的 C1 一次性被记了 7 个假债（见 BUDGET 上方说明），历史注释另有 15 个。
+ * 度量要盯的是「代码里还有多少处硬编码色」，所以先剥 `/* … *\/` 再数。
+ * 只剥块注释：CSS 里没有行注释，`//` 可能是 url(http://…) 的一部分，绝不能碰。
+ */
+function stripComments(css) {
+  return css.replace(/\/\*[\s\S]*?\*\//g, '');
+}
+
 function scanCss() {
   const perFile = {};
   let important = 0;
@@ -41,7 +59,7 @@ function scanCss() {
   for (const rel of SHEETS) {
     const css = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     const n = (css.match(/!important/g) || []).length;
-    const c = (stripTokenBlocks(css).match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) || []).length;
+    const c = (stripComments(stripTokenBlocks(css)).match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) || []).length;
     perFile[rel] = { important: n, colorLiterals: c };
     important += n;
     colorLiterals += c;

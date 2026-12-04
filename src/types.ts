@@ -143,6 +143,8 @@ export interface AppSettings {
   updateCheckIntervalHours?: number;
   passwordAutoHideDelay: number;
   autoLockDelay: number;
+  /** 自动锁定总开关（默认 true）；false = 永不自动锁定，autoLockDelay 保留旧合法值 */
+  autoLockEnabled?: boolean;
   defaultViewMode: 'card' | 'list' | 'system';
   defaultEnvFilter: string;
   theme: ThemeMode;
@@ -1156,6 +1158,14 @@ export interface ElTrialResult {
   /** true = 停在登录页；此时 `results` 通常为空，界面提示登录而不是「未命中」 */
   loginRequired?: boolean;
   message?: string;
+  /**
+   * 1.39.0（评审 R2 / N1）：登录态存档降级提示。
+   *
+   * 非空 = 「这次的登录态存档读/写失败了，本次结果可能没带上登录态」——
+   * ④ 复发时这就是第一现场，所以它必须出现在回包里（而不是只躺在子进程 stderr 里）。
+   * 只放错误**类别**（`state-restore-parse-failed` 这类短码），不含 cookie 内容。
+   */
+  stateDegraded?: string;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1288,9 +1298,18 @@ export interface ElAuthFacts {
    * 求值用的是**原始** facts（登录判据要看真实 URL），脱敏只发生在回包/日志这一层。
    */
   url: string;
-  hasPasswordInput: boolean | null;
+  /**
+   * 1.40 ADR-7：**可见**密码框（判据统一到 `VISIBLE_PREDICATE_SRC`）。
+   * 旧名 `hasPasswordInput` 只判「存在」，后台常驻一个 `display:none` 的密码框就恒判登录页。
+   */
+  hasVisiblePasswordInput: boolean | null;
   criterionHit: number | null;
   logoutCriterionHit: number | null;
+  /**
+   * 1.40 裁决 S1-5：内置登录特征（头像 / 退出入口 / 用户容器）是否命中。
+   * 用户默认没配 criterion，靠它才能拿到「已登录」结论。
+   */
+  signedInMarker: boolean | null;
   readyState: 'loading' | 'interactive' | 'complete' | '' | string;
   /** 导航失败归纳成的一句话 —— **已脱敏**（`?query` / `#fragment` 已抹掉） */
   navError: string | null;
@@ -1428,6 +1447,89 @@ export interface ElHitTestResult {
 /** `tdg:write-start` → `{ writerId, path }` */export interface TdgWriteStartResult {
   writerId: string;
   path: string;
+}
+
+/* ==================================================================
+ * 1.39.0 · ③「录制」（`el:codegen-*`，契约 §3）
+ * ================================================================== */
+
+/**
+ * `el:codegen-start` 入参（③-01 白名单：1.40 起**三项**）。
+ *
+ * 显式拒绝的字段（不报错、也不透传）：`profileDir` / `hash` / `origin` / `bucket` /
+ * `channel` / `headless` / `args` / `env` / `nodeExe` / `scriptPath` / `timeoutMs`。
+ * 理由：接受命令行或 profile 目录 = 把「拉起任意进程」的能力交给渲染层。
+ *
+ * `accountAlias` 自 1.40 起是**合法入参**，但**只用于算桶键**
+ * （`bucketHashOf(origin, accountAlias)`）—— 它不进 spawn 参数、不进日志、不进产物、
+ * 不进 vault、不进 IPC 回执。目的是让录制的锁键与试跑/体检**同源**（否则是两把锁，
+ * 两个 Chrome 会并行打开同一个 user-data-dir）。
+ */
+export interface ElCodegenStartInput {
+  /** 必填；`/^https?:\/\/\S+$/i` 且 ≤ 500，否则 `bad-url` */
+  url: string;
+  /** 可选：产物落 `<workDir>/.pm-codegen/`；无/非法 → 回退 `userData/codegen/`（不报错） */
+  workDir?: string;
+  /**
+   * 可选：账号别名（`aliasOf` 归一后 ≤ 40）。**只用于算桶键**，让录制与试跑/体检共用
+   * 同一个登录态桶与同一把锁。超长 → `busy`（8 码封闭集里没有 long-alias）。
+   */
+  accountAlias?: string;
+}
+
+/** `el:codegen-start` 出参（**只有一个成功位**：外层 `success`，③-01a） */
+export interface ElCodegenStartResult {
+  runId: string;
+  /** 主进程算出的绝对路径，唯一用途是回传给既有 `readTextFile`（③-02）；不许上界面/日志/vault */
+  outputPath: string;
+  /** ACL 收紧失败但产物已挪到 userData 私有目录：可用，界面弱提示；正常路径不出现 */
+  aclCode?: 'codegen-acl-private' | 'codegen-acl-blocked';
+  /** ACL 收紧彻底失败：产物不可读，`el:codegen-read` 会回 code='codegen-acl-blocked' */
+  aclBlocked?: boolean;
+}
+
+/**
+ * 录制会话状态（③-03 封闭五值，语义互斥）。
+ *
+ * - `running`：子进程在跑，浏览器窗口通常还开着；
+ * - `done`：正常结束且产物已落盘（**只有这一态允许回灌**）；
+ * - `cancelled`：被 `el:codegen-stop` 主动结束（产物可能为空，回灌前 MUST 自检）；
+ * - `timeout`：超 `CODEGEN_BUDGET.total` 被杀（产物若已生成必须保留）；
+ * - `failed`：起不来 / 异常退出。
+ */
+export type ElCodegenState = 'running' | 'done' | 'cancelled' | 'timeout' | 'failed';
+
+/** `el:codegen-status` 出参（③-01a：`data` 内没有第二个成功位） */
+export interface ElCodegenStatusResult {
+  state: ElCodegenState;
+  /**
+   * 会话句柄（1.39.0 / 评审 S-01 补）：无 `runId` 调 `status` 时（渲染层挂载恢复）
+   * 必须能把句柄拿回去，否则恢复出来的会话既读不了产物也没法精确 stop。
+   */
+  runId?: string;
+  /** 状态位：**会话建立后即有**（不是只在 done 才给，AC-CG-09） */
+  outputPath?: string;
+  /** 可选：`done` 时才给（本期不解析产物 → 省略，绝不编） */
+  steps?: number;
+  /** 可选：`failed` 时才给（一句话，不含明文与绝对路径） */
+  error?: string;
+  /** 与 `ElCodegenStartResult` 同口径：私有目录弱提示 / 彻底阻塞；正常路径不出现 */
+  aclCode?: 'codegen-acl-private' | 'codegen-acl-blocked';
+  aclBlocked?: boolean;
+}
+
+/**
+ * `el:codegen-read` 出参（1.39.0 · 评审 S-01）。
+ *
+ * 为什么单开一条通道而不是复用 `file:read-text`：后者按**扩展名白名单**（`TEXT_EXTS`）放行，
+ * 录制产物是 `.js` → 恒回「只支持文本文件」→ ③-16 在真机上必然失败。
+ * 给 `TEXT_EXTS` 加 `.js` 会把「任意 .js 可读」变成全仓共享读面，所以改成这条**只认 runId** 的通道。
+ */
+export interface ElCodegenReadResult {
+  /** 产物脚本文本（Playwright JS） */
+  text: string;
+  /** 字节数（渲染层判空用；不用于展示） */
+  bytes: number;
 }
 
 /** `tdg:write-append` → `{ rows, bytes }`（本批实际写入的行数与字节数） */
@@ -2108,11 +2210,13 @@ export interface ElectronAPI {
   elPickDir: () => Promise<{ success: boolean; data?: string | null; error?: string }>;
   /**
    * 清空登录态（= 退出登录）。
-   * - `scope:'all'`（缺省，与 1.36 同义）= 删 `<dir>/.pm-profile` 整目录（含 legacy、索引、所有桶）；
+   * - 缺省 / `scope:'pm'` = 只清试跑/体检那套 profile；
+   * - `scope:'hit'` = 只清点验那套 profile；
+   * - `scope:'all'` = 两套都清（设置页「清除登录态」显式传它）；
    * - `scope:'bucket'` = 只删一个 `p-<16hex>`（目录名与层级由主进程二次校验）。
    * 幂等：目录不存在也回 `cleared:true` + `removedBuckets:0`。
    */
-  elProfileClear: (input: { dir: string; scope?: 'all' | 'bucket'; bucket?: { origin?: string; accountAlias?: string; hash?: string }; target?: string })
+  elProfileClear: (input: { dir: string; scope?: 'all' | 'pm' | 'hit' | 'bucket'; bucket?: { origin?: string; accountAlias?: string; hash?: string }; target?: string })
     => Promise<{ success: boolean; data?: { cleared: boolean; scope: 'all' | 'bucket'; removedBuckets: number; path: string }; error?: string; code?: string }>;
   /**
    * 1.37 · 登录态分桶（契约 [E1] §3.6：**一条通道 2 个 op**，桶状态判断只有一处）。
@@ -2139,6 +2243,74 @@ export interface ElectronAPI {
    */
   elHitTest: (input: ElHitTestInput)
     => Promise<{ success: boolean; data?: ElHitTestResult; error?: string; code?: string }>;
+  /**
+   * 1.39.0 · ③「录制」三通道（契约 §3.1 七要素 / §3.3 八码封闭集 / §3.4 幂等与并发）。
+   *
+   * **立即返回 + 轮询**（D1）：`start` 只负责把 codegen 拉起来并回 `{ runId, outputPath }`，
+   * 结束由 `status` 的 `state` 表达（五值），中途停止走 `stop`。
+   *
+   * 为什么不是一条阻塞 invoke：codegen 是外部交互进程（用户手动关窗才结束），
+   * 阻塞式没有取消语义、也分不清「正在录制」与「handler 挂死」。
+   *
+   * 入参只有白名单两项（`url` / `workDir`）——命令行、profile 目录、env、channel、
+   * 超时全部由主进程算（③-01：接受它们等于把「起任意进程」的能力交给渲染层）。
+   */
+  elCodegenStart: (input: ElCodegenStartInput)
+    => Promise<{ success: boolean; data?: ElCodegenStartResult; error?: string; code?: string }>;
+  /** 只读幂等；`runId` 缺省 = 当前会话（渲染层刷新后靠它恢复，③-03b） */
+  elCodegenStatus: (input?: { runId?: string })
+    => Promise<{ success: boolean; data?: ElCodegenStatusResult; error?: string; code?: string }>;
+  /** 幂等；无会话 / 已结束 → `{ success:true, data:{} }`（③-10），不报错不弹窗 */
+  elCodegenStop: (input?: { runId?: string })
+    => Promise<{ success: boolean; data?: Record<string, never>; error?: string; code?: string }>;
+  /**
+   * 1.39.0 · 评审 S-01：读录制产物（**只认 runId**，不接受渲染层传路径）。
+   *
+   * 替代 `readTextFile(outputPath)` —— 那条按扩展名白名单放行，`.js` 读不出来。
+   * 失败码沿用 8 码封闭集：`unknown-run` / `no-result` / `busy`（还在录）/ `internal`。
+   */
+  elCodegenRead: (input: { runId: string })
+    => Promise<{ success: boolean; data?: ElCodegenReadResult; error?: string; code?: string }>;
+
+  /** 浏览器会话总入口（`stop` / `status` 幂等）；点验关闭按钮只认这里的 status，不再只看 el:hit-test 的 session.open */
+  elBrowserSession: (input: { op: 'stop' | 'status'; source?: 'hit' | 'trial' | 'auth' | 'codegen' | 'all' }) => Promise<{
+    success: boolean;
+    data?: {
+      stopped?: boolean;
+      killed?: boolean;
+      alreadyStopped?: boolean;
+      reason?: string;
+      session?: {
+        sessions: Array<{ source: string; open: boolean; pids: number[]; port: number }>;
+        hasResidual: boolean;
+        results?: Array<{
+          source: string;
+          success: boolean;
+          stopped?: boolean;
+          killed?: boolean;
+          alreadyStopped?: boolean;
+          reason?: string;
+          skipped?: unknown[];
+          error?: string;
+        }>;
+      };
+      /** 仅 `op:'status'` 回 */
+      sessions?: Array<{ source: string; open: boolean; pids: number[]; port: number }>;
+      /** 仅 `op:'status'` 回 */
+      hasResidual?: boolean;
+    };
+    error?: string;
+    /** locked / bad-op / bad-source / internal */
+    code?: string;
+  }>;
+  /** 把试跑/体检 profile 的登录态导入点验 profile（只走主进程算出的 dir + hash） */
+  elSessionImport: (input: { op: 'import'; source: { dir: string; hash: string }; target?: 'hit' }) => Promise<{
+    success: boolean;
+    data?: { imported: number; target: 'hit-profile'; skipped?: string[] };
+    error?: string;
+    /** locked / bad-args / state-missing / state-invalid / state-empty / no-session / attach-failed / import-failed */
+    code?: string;
+  }>;
 
   tdgWriteStart: (payload: { savePath?: string; format: 'csv' | 'json' | 'txt'; columns?: string[]; bom?: boolean })
     => Promise<{ success: boolean; data?: TdgWriteStartResult; error?: string; canceled?: boolean }>;

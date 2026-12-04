@@ -45,14 +45,41 @@
 | id | rule | selector | view | max | reason |
 |---|---|---|---|---|---|
 | W-07 | fixed-covers-text | div.modal-overlay | | 69 | 【模态设计】遮罩按设计盖住正文；`Modal` 组件既有行为（本批未改），界面门文档允许「设计上就要叠的层」豁免 |
-| W-08 | fixed-covers-text | table.tbl > thead | | 2 | 【模态设计】同一遮罩盖住元素表表头 |
-| W-09 | overlap-text | button.close-btn | | 1 | 【模态设计 + 真机取证】关闭按钮悬浮，与 `.modal-body` 的**块级矩形**必然相交；`scripts/ui-el-steps-panels.js` 第 ⑱ 步在真机按**文字行盒**实测＝正文 0 条被压（截图 `dist/ui-gate/paste-dialog.png`） |
-| W-10 | overlap-text | div.pnl-body | | 8 | 【模态设计】模态打开时底层页面元素与弹窗文字的块级矩形相交，与 W-07 同源，非本片 DOM |
-| W-11 | overlap-text | section.pnl | | 2 | 【模态设计】同 W-10 |
-| W-12 | overlap-text | span#_r_2_ | | 1 | 【模态设计】同 W-10（输入框旁辅助节点） |
+| W-10 | overlap-text | #pg-body-el-table | | 8 | 【模态设计】模态打开时底层页面元素与弹窗文字的块级矩形相交，与 W-07 同源，非本片 DOM。**1.39.0（t15）选择器由 `div.pnl-body` 改为 `#pg-body-el-table`**：改动原因是包裹层改名（详见 §1.4），`max` 与理由一字未改 |
+| W-11 | overlap-text | div.pnl-body.flush | | 2 | 【模态设计】同 W-10。**1.39.0（t15）选择器由 `section.pnl` 改为 `div.pnl-body.flush`**：`section.pnl` 在 1.39 的弹窗面已不再出现在这些红的 4 层前缀里（新的「页面列表」行前缀是 `div.pnl-body.flush > div.dev-list > ...`），改后仍命中 2 条同源红，`max` 与理由一字未改 |
+| W-12 | overlap-text | div.pnl-tools > button.btn | | 1 | 【模态设计】同 W-10。**1.39.0（t18，队长裁决选项①）选择器由 `span#_r_2_` 改为 `div.pnl-tools > button.btn`**：`span#_r_2_` 在 1.39 的 DOM 里已不存在（该槽位 0 命中），而现存同族红是弹窗标题「粘贴导入元素」压住面板头工具按钮（`section.pnl > header.pnl-head > div.pnl-tools > button.btn.btn-secondary`）。**`max` 仍为 1、理由不变**，属"修好失效槽位"，不是扩豁免 |
+| W-13 | overlap-text | div > div > div.tool-inline > button.btn.btn-ghost | | 2 | 【模态设计 / 入口导览】粘贴导入弹窗打开时，遮罩盖住底层**入口导览 4 组**的按钮（「点验面板 / 真跑定位器 / 体检登录态 / 录制产物 / 手工粘贴 / 生成文件 / 解析规则」）。与 W-07 同源（遮罩按设计盖住正文），**不是塌陷**。**1.40.0（t6）登记**：这 4 条红在 1.39 交付时就是 W-07 上限饱和后剩下的（见 §1.4「W-07 上限已饱和」），t6 的字体改动让文本节点数变化但**仍是同一处**（已用 `git stash` 对照验证：改前改后都是 4 条）。**t5 删除入口导览后这 2 条会自然消失**（方案 §3.2 决策 3 / I1），届时按移除条件删除本行 |
+| W-14 | overlap-text | div > div > div.text-sm > b | | 1 | 【模态设计 / 入口导览】同 W-13：遮罩盖住导览组的族名（「验证类 / 编辑类 / 数据类 / 规则说明」）。t5 删除导览后消失 |
+| W-15 | overlap-text | div > div > div.text-sm > span.text-muted | | 1 | 【模态设计 / 入口导览】同 W-13：遮罩盖住导览组的说明文字（「· 只读或真跑，不写元素库」等）。t5 删除导览后消失 |
+
+**1.39.0（t18）槽位清理（队长裁决：改 W-12 + 删两条失效槽位，零新增、零提上限）**
+
+- **W-08**（`table.tbl > thead`，fixed-covers-text，原 max 2）与 **W-09**（`button.close-btn`，overlap-text，原 max 1）
+  在 t17 修掉「首启弹窗同框」之后都是 **0 命中**，门每次打印「可能已经修好，删掉它（留着会让下一次的新红被误扣）」—— 已按提示删除。
+- **W-12** 由 `span#_r_2_` 重指到 `div.pnl-tools > button.btn`（max 仍 1），用来接住 paste-dialog 面唯一剩下的同族红。
+- 删除/重指后如果有新红冒出来，门会照常判红（槽位没了就没有额度乱扣）。
 
 **本片新增 DOM 的红：0。** t17 期间修掉的有：桶行 nowrap 裁切 / 10.5px 字号、体检面板 `pnl-meta` 窄屏裁字、
 三处 `tool-inline` 与「刚导入」横幅的窄屏换行、粘贴弹窗简介段右内边距（避免正文行盒落到悬浮关闭按钮下）。
+
+### 1.4 1.39.0（t15）选择器更新：包裹层改名 → 逐条「旧 → 新 → 为何仍是同一处」
+
+> 1.39 的元素库右栏把「元素表」包进了 `el-table` 组（新增 `#pg-body-el-table` / `.pnl-body.flush`），
+> 于是门拼出的 4 层选择器前缀从 `div.pnl-body` 变成了 `div#pg-body-el-table`（门的选择器是**从元素往上拼 4 层**，
+> 见 `lib/ui-probe-core.mjs:299-311`，前缀一变，`includes()` 子串匹配就断）。
+> **只改选择器，`max` 与 `reason` 一个字不动**；新增条目 0 条。
+
+| 旧选择器（1.37/1.38 有效） | 新选择器（1.39 现 DOM） | 为何仍是同一处（证据） |
+|---|---|---|
+| `div.pnl-body`（W-10，max 8） | `#pg-body-el-table`（max 8） | 旧前缀 `div.pnl-body` 就是「元素库面板正文」；1.39 给它加了 `id="pg-body-el-table"` 并改了 class（`.flush`）。现在命中的 7 条全是这个正文里的元素：5×`div.grid2 > div.field > span.field-label` + `div.tool-inline > span.dev-tag.is-unknown` + `div.tool-inline > button.btn.btn-ghost`，现象都还是「遮罩按设计盖住底层正文」（W-07 同源）。命中数 7 ≤ max 8，**未提上限** |
+| `span#_r_2_`（W-12，max 1） | **不变**（仍 1 命中） | React 的辅助 `id` 在该行未变；1.39 仍然只命中 1 条 |
+
+**W-07（`fixed-covers-text`，max 69）—— 这条不是选择器过期，是「上限已饱和」，本卡不提高上限：**
+
+- 现象：paste-dialog 面实际命中 **73 条**，`max 69` → 有 **4 条**扣除不了（都是同一个 `div.modal-overlay` 盖住正文）。
+- 原因：1.39 新增 `.el-grp` 组结构后，弹窗底下可被遮住的正文**文本节点多了 4 个**；`Modal` 组件与遮罩本身**未改**（本批 diff 里没有 `Modal.tsx`）。
+- 处置：**不提高 `max`**（提高上限就是拿豁免换绿）。这 4 条留红，进 `docs/门与基线-代码工具-1.39.md` 的「待队长裁决：重拍 W-07 基线」。
+
 
 ## 2. `ui-detect` 存量红（2 条，t19 / F2 正式豁免）
 
@@ -66,7 +93,12 @@
 | D-02 | undersized-ui-text | `4 个元素` | 同上行的 `.dev-list-count`（10.5px 计数文字） | `git diff -U0 -- src/components/codegen` 搜 `dev-list-count` = **0 命中**；字号来自全局样式表，本批未动 |
 
 > 判定不变：这两条是**存量红**，登记后以 🟡 呈现，**不写成「本批绿」**。
-> 谁要修它们，属于界面分片改 `src/styles` + `ElementTable`/页面列表行距，不在 1.37 范围。
+>
+> **D-03 已按移除条件删除**（2026-12-01 12:0x）：1.39 期间曾补登一条 `.el-grp > .pnl-body` 左右无内距的
+> `cramped-padding`（即 `<section> "pnl"`），t14 在 `redesign.css` 补上左右内距后门实测回到 🟡2 ——
+> 补登行与 `scripts/ui-gate-el-steps.js` 的 `DETECT_BASELINE` 第 3 条已同时删除（留着会让下一次的新红被误扣）。
+> 依据与流水：`docs/门与基线-代码工具-1.39.md` §4。
+> 谁要修 D-01/D-02，属于界面分片改 `src/styles` + `ElementTable`/页面列表行距，不在 1.37/1.39 范围。
 
 ## 3. 复核方式（三数由门打印，别手工算）
 

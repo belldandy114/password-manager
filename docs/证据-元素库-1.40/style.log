@@ -1,0 +1,138 @@
+采集器：C:/Users/Administrator/.workbuddy/plugins/marketplaces/my-experts/plugins/dev-delivery-team/scripts
+快照：dist\ui-el-steps-settled-1200x800.html  视口：1200x800
+
+=== [V1-V3] dark + teal + standard ===
+html 属性实测：theme=dark accent=teal density=standard  panelFound=true
+  字号（有直接文字的元素）实际集合：{11.5, 12.5, 13.33, 13.5, 15}
+    11.5px × 21  例：span.pnl-meta 「1/200」 ｜ span.dev-list-count 「4 个元素」
+    12.5px × 50  例：button.btn.btn-secondary.btn-sm 「新建页面」 ｜ button.dev-list-name 「登录页（探针）」
+    13.33px × 3  例：button.el-note-toggle 「口径说明」 ｜ button.el-note-toggle 「点验口径 · 登录请在试」
+    13.5px × 1  例：p.el-hit-verdict 「还没验过：点「▶ 校验」」
+    15px × 5  例：div.pnl-title 「页面」 ｜ span.pnl-title 「元素表」
+✗ V1a 面板子树字号集合 = {11.5, 12.5, 13.5, 15, 18}  → 多出 13.33px
+✓ V1b .pg-title = 18px  → 18px
+✓ V1c .pg-sub = 12.3px（登记例外，不算红）  → 12.3px
+  按钮 23 个（.btn-sm 23 / 非 sm 0），高度去重 = {34}
+    h=34 w=91.5  button.btn.btn-secondary.btn-sm  「新建页面」
+    h=34 w=33  button.btn.btn-ghost.btn-sm.dev-list-del  「」
+    h=34 w=89.5  button.btn.btn-ghost.btn-sm  「解析规则」
+    h=34 w=91.5  button.btn.btn-secondary.btn-sm  「保存页面」
+    h=34 w=98.5  button.btn.btn-primary.btn-sm  「生成 POM」
+    h=34 w=76.9  button.btn.btn-ghost.btn-sm  「加元素」
+    h=34 w=89.5  button.btn.btn-ghost.btn-sm  「粘贴导入」
+    h=34 w=64.3  button.btn.btn-ghost.btn-sm  「录制」
+    h=34 w=64.3  button.btn.btn-ghost.btn-sm  「试跑」
+    h=34 w=33  button.btn.btn-ghost.btn-sm  「」
+    h=34 w=33  button.btn.btn-ghost.btn-sm  「」
+    h=34 w=33  button.btn.btn-ghost.btn-sm  「」
+    h=34 w=33  button.btn.btn-ghost.btn-sm  「」
+    h=34 w=82.4  button.btn.btn-primary.btn-sm  「▶ 校验」
+    h=34 w=114.8  button.btn.btn-ghost.btn-sm  「依次校验全部」
+    h=34 w=102.1  button.btn.btn-ghost.btn-sm  「关闭浏览器」
+    h=34 w=127.4  button.btn.btn-ghost.btn-sm  「导入当前登录态」
+    h=34 w=143.6  button.btn.btn-primary.btn-sm  「校验刚导入的 3 条」
+    h=34 w=104.1  button.btn.btn-secondary.btn-sm  「再体检一次」
+    h=34 w=127.4  button.btn.btn-ghost.btn-sm  「刷新登录态目录」
+    h=34 w=179.9  button.btn.btn-primary.btn-sm  「去『试跑』打开页面登录」
+    h=34 w=64.3  button.btn.btn-ghost.btn-sm  「清理」
+    h=34 w=102.1  button.btn.btn-ghost.btn-sm  「清除登录态」
+✓ V2a standard：button.btn* 高度去重 = {34}  → 实测 {34}
+✓ V2b .btn-sm 不比 .btn 矮  → 页面上没有分两类（.btn-sm 23 / 非 sm 0），高度同一档 {34}
+  SVG 尺寸分布实测：11x11:0  13x13:31  14x14:2  16x16:17
+    ✗ 11x11 期望 3 实测 0
+    ✗ 13x13 期望 28 实测 31
+        svg.tabler-icon.tabler-icon-plus in button.btn.btn-secondary.btn-sm attr=13x13
+        svg.tabler-icon.tabler-icon-trash in button.btn.btn-ghost.btn-sm.dev-list-del attr=13x13
+        svg.tabler-icon.tabler-icon-file-text in button.btn.btn-ghost.btn-sm attr=13x13
+        svg.tabler-icon.tabler-icon-check in button.btn.btn-secondary.btn-sm attr=13x13
+✗ V3 SVG rect 分布 = {13x13:28, 14x14:2, 11x11:3, 16x16:17}  → 11x11 期望 3 实测 0；13x13 期望 28 实测 31
+
+=== [V4] .btn-primary 配色 ===
+  base：#356766 / 文字 #f2fbfa  「生成 POM」
+  规则 .btn-primary  { background: var(--accent); }
+  规则 .btn-primary:disabled  { opacity: 0.5; cursor: not-allowed; box-shadow: none; transform: none; }
+  规则 .btn-primary  { border: 1px solid color-mix(in srgb, var(--accent) 70%, #000); }
+  规则 .btn-primary:hover  { background: linear-gradient(180deg, var(--accent), var(--accent-hover)); }
+  规则 .btn-primary  { background: color-mix(in srgb, var(--accent) 62%, #0a1012); color: rgb(242, 251, 250); box-shadow: none; }
+  规则 .btn-primary:hover  { background: color-mix(in srgb, var(--accent) 66%, #0a1012); box-shadow: none; transform: none; }
+  规则 .btn-primary:active  { box-shadow: none; transform: none; }
+  规则 html[data-theme="dark"][data-accent="amber"] .btn-primary, html[data-theme="dark"][data-accent="orange"] .btn-primary  { background: color-mix(in srgb, var(--accent) 74%, #0a1012); color: rgb(26, 18, 6); }
+  规则 html[data-theme="dark"][data-accent="amber"] .btn-primary:hover, html[data-theme="dark"][data-accent="orange"] .btn-primary:hover  { background: color-mix(in srgb, var(--accent) 86%, #0a1012); }
+  规则 :root[data-accent="image"] .btn-primary  { background: color-mix(in srgb, var(--accent) 55%, #0a1012); color: rgb(255, 255, 255); }
+  规则 :root[data-accent="image"] .btn-primary:hover  { background: color-mix(in srgb, var(--accent) 62%, #0a1012); }
+  hover(.btn-primary:hover) → #000000 / 文字 #f2fbfa
+  hover(.btn-primary:hover) → #386d6b / 文字 #f2fbfa
+  hover(html[data-theme="dark"][data-accent="amber"] .btn-primary:hover, html[data-theme="dark"][data-accent="orange"] .btn-primary:hover) → #356766 / 文字 #f2fbfa
+  hover(:root[data-accent="image"] .btn-primary:hover) → #356766 / 文字 #f2fbfa
+
+=== [V2] 密度档按钮高度 ===
+✓ V2c-compact compact 密度下 button.btn* 高度去重 = {28}  → 实测 {28}（.btn - / .btn-sm 28）
+✓ V2c-cozy cozy 密度下 button.btn* 高度去重 = {40}  → 实测 {40}（.btn - / .btn-sm 40）
+
+=== [V4] dark + amber ===
+  base：#b8790d / 文字 #1a1206
+  规则 .btn-primary  { background: var(--accent); }
+  规则 .btn-primary:disabled  { opacity: 0.5; cursor: not-allowed; box-shadow: none; transform: none; }
+  规则 .btn-primary  { border: 1px solid color-mix(in srgb, var(--accent) 70%, #000); }
+  规则 .btn-primary:hover  { background: linear-gradient(180deg, var(--accent), var(--accent-hover)); }
+  规则 .btn-primary  { background: color-mix(in srgb, var(--accent) 62%, #0a1012); color: rgb(242, 251, 250); box-shadow: none; }
+  规则 .btn-primary:hover  { background: color-mix(in srgb, var(--accent) 66%, #0a1012); box-shadow: none; transform: none; }
+  规则 .btn-primary:active  { box-shadow: none; transform: none; }
+  规则 html[data-theme="dark"][data-accent="amber"] .btn-primary, html[data-theme="dark"][data-accent="orange"] .btn-primary  { background: color-mix(in srgb, var(--accent) 74%, #0a1012); color: rgb(26, 18, 6); }
+  规则 html[data-theme="dark"][data-accent="amber"] .btn-primary:hover, html[data-theme="dark"][data-accent="orange"] .btn-primary:hover  { background: color-mix(in srgb, var(--accent) 86%, #0a1012); }
+  规则 :root[data-accent="image"] .btn-primary  { background: color-mix(in srgb, var(--accent) 55%, #0a1012); color: rgb(255, 255, 255); }
+  规则 :root[data-accent="image"] .btn-primary:hover  { background: color-mix(in srgb, var(--accent) 62%, #0a1012); }
+  hover(.btn-primary:hover) → #b8790d / 文字 #1a1206
+  hover(.btn-primary:hover) → #b8790d / 文字 #1a1206
+  hover(html[data-theme="dark"][data-accent="amber"] .btn-primary:hover, html[data-theme="dark"][data-accent="orange"] .btn-primary:hover) → #d48a0c / 文字 #1a1206
+  hover(:root[data-accent="image"] .btn-primary:hover) → #b8790d / 文字 #1a1206
+✓ V4b dark+amber base #b8790d + 文字 #1a1206（74%/86% 保持）  → 底色 #b8790d / 文字 #1a1206 / 74%✓ 86%✓
+
+=== [V4] data-accent='image' ===
+  base：#305e5c / 文字 #ffffff
+  规则 .btn-primary  { background: var(--accent); }
+  规则 .btn-primary:disabled  { opacity: 0.5; cursor: not-allowed; box-shadow: none; transform: none; }
+  规则 .btn-primary  { border: 1px solid color-mix(in srgb, var(--accent) 70%, #000); }
+  规则 .btn-primary:hover  { background: linear-gradient(180deg, var(--accent), var(--accent-hover)); }
+  规则 .btn-primary  { background: color-mix(in srgb, var(--accent) 62%, #0a1012); color: rgb(242, 251, 250); box-shadow: none; }
+  规则 .btn-primary:hover  { background: color-mix(in srgb, var(--accent) 66%, #0a1012); box-shadow: none; transform: none; }
+  规则 .btn-primary:active  { box-shadow: none; transform: none; }
+  规则 html[data-theme="dark"][data-accent="amber"] .btn-primary, html[data-theme="dark"][data-accent="orange"] .btn-primary  { background: color-mix(in srgb, var(--accent) 74%, #0a1012); color: rgb(26, 18, 6); }
+  规则 html[data-theme="dark"][data-accent="amber"] .btn-primary:hover, html[data-theme="dark"][data-accent="orange"] .btn-primary:hover  { background: color-mix(in srgb, var(--accent) 86%, #0a1012); }
+  规则 :root[data-accent="image"] .btn-primary  { background: color-mix(in srgb, var(--accent) 55%, #0a1012); color: rgb(255, 255, 255); }
+  规则 :root[data-accent="image"] .btn-primary:hover  { background: color-mix(in srgb, var(--accent) 62%, #0a1012); }
+  hover(.btn-primary:hover) → #305e5c / 文字 #ffffff
+  hover(.btn-primary:hover) → #305e5c / 文字 #ffffff
+  hover(html[data-theme="dark"][data-accent="amber"] .btn-primary:hover, html[data-theme="dark"][data-accent="orange"] .btn-primary:hover) → #305e5c / 文字 #ffffff
+  hover(:root[data-accent="image"] .btn-primary:hover) → #356766 / 文字 #ffffff
+✓ V4c data-accent='image' 下 55% 混合 + 文字 #ffffff  → 55%✓；文字 #ffffff；底色 #305e5c（无采样图时 --accent 走默认值，底色仅供参照）
+✓ V4a dark+teal base #356766（62%）/ hover 走 66% 且与 base 有可见差  → base #356766 / hover #386d6b；62%✓ 66%✓
+
+=== [V5] #codetools-panel-pom :where(input,textarea,select) 副作用扫描 ===
+  面板内 input/textarea/select 共 23 个，字号分布：12.5px×23
+    12.5px  input  w=292.5  value=「登录页（探针）」
+    12.5px  input  w=292.5  value=「https://exam」
+    12.5px  input  w=292.5  value=「LoginPage」
+    12.5px  input  w=292.5  value=「UI 门探针页面」
+    12.5px  input  w=340.5
+    12.5px  select  w=174
+    12.5px  input  w=108  value=「老的提交」
+    12.5px  input  w=208  value=「#old」
+    12.5px  select  w=136  value=「css」
+    12.5px  input  w=108  value=「账号框」
+    12.5px  input  w=208  value=「#account」
+    12.5px  select  w=136  value=「css」
+    12.5px  input  w=108  value=「登录」
+    12.5px  input  w=208  value=「button」
+    12.5px  select  w=136  value=「css」
+    12.5px  input  w=108  value=「登录」
+    12.5px  input  w=108  value=「Password」
+    12.5px  input  w=208  value=「#password」
+    12.5px  select  w=136  value=「css」
+    12.5px  select.el-hit-pick  w=120  value=「el-old」
+    12.5px  input  w=281.5
+    12.5px  select  w=132  value=「css」
+    12.5px  input  w=600
+✓ V5 元素表输入框没有被 id 级规则一律拉到 12.5（mono/搜索类不被误伤）  → 未发现（明细见上）
+
+汇总：10 ✓ / 2 ✗

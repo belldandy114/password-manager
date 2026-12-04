@@ -46,6 +46,8 @@ export interface ElBudget {
   items: number;
   total: number;
   trialItem: number;
+  /** 1.39.0（④-03）：`loginRequired` 常驻等待的脚本内上限（= `total - LOGIN_RESERVE_MS`） */
+  waitLogin: number;
 }
 
 export interface ElDepsLamp {
@@ -127,7 +129,7 @@ export declare function isInsidePath(base: string, target: string): boolean;
 export declare function computeBudget(timeoutMs?: unknown): ElBudget;
 
 export declare function validateTrialArgs(input: unknown):
-  | { ok: true; url: string; dir: string; items: ElTrialItemPlan[]; withStyle: boolean; budget: ElBudget }
+  | { ok: true; url: string; dir: string; items: ElTrialItemPlan[]; withStyle: boolean; accountAlias: string; budget: ElBudget }
   | { ok: false; error: string };
 
 export declare function buildTrialScript(input: {
@@ -177,28 +179,39 @@ export type AuthReason =
   | 'env-missing';
 
 /**
- * 脚本经哨兵回报的**原始事实**（契约 §4.3-0 的 8 字段）。
+ * 脚本经哨兵回报的**原始事实**（契约 §4.3-0；1.40 起 9 字段）。
  *
  * `null` = 没量到 / 未配置，与 `0` = 量到了但没命中，是**两件事**。
  */
 export interface AuthFacts {
   /** 页面最终 URL（出参里另做脱敏，去 query/hash） */
   url: string;
-  hasPasswordInput: boolean | null;
+  /**
+   * 1.40 ADR-7：**可见**密码框（判据统一到 `VISIBLE_PREDICATE_SRC`）。
+   * 旧名 `hasPasswordInput` 只判「存在」，后台常驻一个 `display:none` 的密码框就恒判登录页。
+   */
+  hasVisiblePasswordInput: boolean | null;
   criterionHit: number | null;
   logoutCriterionHit: number | null;
+  /**
+   * 1.40 裁决 S1-5：内置登录特征（头像 / 退出入口 / 用户容器）是否命中。
+   * 用户默认没配 criterion，靠它才能拿到「已登录」结论（`loginSignalOf` 第 2.5 步）。
+   */
+  signedInMarker: boolean | null;
   readyState: string;
   navError: string | null;
   scriptError: string | null;
   ms: number | null;
 }
 
-/** 体检预算（调用方只能压小） */
+/** 体检预算（调用方只能压小；1.39.0（④-03）：`total` 由 15s 提到 180s 以覆盖人工登录） */
 export interface AuthBudget {
   launch: number;
   goto: number;
   detect: number;
   total: number;
+  /** 1.39.0（④-03 / AC-CK-07）：常驻等待上限（= `total - LOGIN_RESERVE_MS`） */
+  waitLogin: number;
 }
 
 /** 一条特征定位器（kind 与 `KINDS` 同一套；`pw` 被拒） */
@@ -233,6 +246,17 @@ export interface AuthVerdictResult {
 }
 
 export declare const AUTH_BUDGET: AuthBudget;
+/**
+ * 1.39.0（④-04 / ④-07）：桶内登录态存档文件名（Playwright `storageState` 原样格式）。
+ * 位置固定 `<工作目录>/.pm-profile/p-<16hex>/.pm-state.json`；随桶删除；不进日志/出参/vault。
+ */
+export declare const STATE_FILE_NAME: string;
+/** 1.39.0（④-03）：常驻等待的探测间隔（1s） */
+export declare const LOGIN_WAIT_INTERVAL_MS: number;
+/** 1.39.0（④-03）：常驻等待给主进程硬墙留的余量（`waitLogin = total - 3000`） */
+export declare const LOGIN_RESERVE_MS: number;
+/** 1.39.0（④-03 / AC-CK-07）：体检 `timeoutMs` 的下限 clamp（30s） */
+export declare const AUTH_CLAMP_MIN: number;
 /** 登录判据的正则**源文本**（不含定界符；三处同源性单测拿它比对） */
 export declare const AUTH_LOGIN_RE_SOURCE: string;
 /** 体检脚本的 stdout 哨兵（与试跑哨兵分开） */
@@ -264,12 +288,40 @@ export declare function normalizeAuthCriterion(criterion: unknown):
 /** `el:auth-check` 入参校验（顺序写死：dir → dirExists → url/origin → alias → criterion → timeoutMs） */
 export declare function validateAuthCheckArgs(input: unknown): AuthCheckArgsOk | { ok: false; code: string; error: string };
 
-/** 第 3 层登录信号判定（纯函数；「像不像登录页」在主进程算，脚本里不写字面量） */
-export declare function loginSignalOf(input: { hasPasswordInput?: boolean | null; url?: string; reSource?: string }): {
-  hasPasswordInput: boolean;
-  loginUrl: boolean;
-  login: boolean;
+/**
+ * 登录信号的**唯一判定处**（1.40 ADR-6：**七步求值**，先命中先返回）。
+ *
+ * 求值顺序（顺序本身是契约）：
+ *   1.   可见密码框 → `login-form`（一票否决，裁决 S1-3 保留）
+ *   2.   配了 criterion 且命中 → `criterion-hit`（`via='criterion'`）
+ *   2.5  没配 criterion + 内置特征命中 → `criterion-hit`（`via='builtin'`）← 裁决 S1-5
+ *   3.   配了 criterion 未命中 + 未登录特征命中 → `logout-criterion-hit`
+ *   4.   配了 criterion 未命中 → `login-feature-absent` / `both-feature-absent`
+ *   5.   没配 criterion + 登录 URL + 无内置特征 → `login-url`
+ *   6.   其余 → `no-criterion`（判断不了，不是「未登录」）
+ *
+ * `via` 是**主进程内部字段**：只在 `login===false && reason==='criterion-hit'` 时有值，
+ * 用于选 `AUTH_MSG` 文案。它**不进** `AuthFacts`、**不进** IPC 回执。
+ */
+export declare function loginSignalOf(input: {
+  url?: string;
+  hasVisiblePasswordInput?: boolean | null;
+  criterionHit?: number | null;
+  logoutCriterionHit?: number | null;
+  hasCriterion?: boolean;
+  signedInMarker?: boolean;
+  reSource?: string;
+}): {
+  login: boolean | null;
+  reason: string;
+  via?: 'criterion' | 'builtin';
 };
+
+/**
+ * 「这个地址看起来像登录页吗」——只作用于 `URL.pathname`（不含 query/hash）。
+ * 解析失败 / 空值 → `false`（绝不抛）。
+ */
+export declare function loginUrlOf(url: unknown, reSource?: string): boolean;
 
 /**
  * 四态求值（**唯一**结论来源，纯函数、无 IO、无时钟）。
@@ -305,6 +357,62 @@ export declare function buildAuthCheckScript(input: {
 
 /** 从体检子进程 stdout 取最后一条哨兵结果（半截 / 坏 JSON → null） */
 export declare function parseAuthOutput(stdout: string): Record<string, unknown> | null;
+
+/* ==================================================================
+ * 1.40 ADR-5 ③ / ADR-6 / ADR-7：录制快照 + 登录判据单一真源
+ * ================================================================== */
+
+/** 快照子进程的 stdout 哨兵（与试跑 / 体检的哨兵分开，三个解析器互不串） */
+export declare const SNAPSHOT_SENTINEL: string;
+/** 快照预算缺省值（15 s；实测 2.07 / 2.18 / 3.69 s，4 倍余量） */
+export declare const SNAPSHOT_BUDGET_MS: number;
+
+/**
+ * 「已登录特征」的内置选择器（1.40 ADR-6）。
+ *
+ * 与 `electron/hit-args.js` 的 `loggedInMarkers` **逐字相同**，两处都从这一份常量注入。
+ * 用途（裁决 S1-5）：用户默认没配 criterion，靠它才能判「已登录」。
+ */
+export declare const SIGNED_IN_MARKER_SELECTOR: string;
+
+/**
+ * `visible` 判据源码的**唯一生成器**（1.40 B-01）。
+ *
+ * 判据本体：`<name>.getClientRects().length > 0 && vis !== 'hidden'`。
+ * 变量名必须由调用方给：同一个判据要注入到变量名为 `pw`（可见密码框分支）与 `el`
+ * （内置特征循环 / 点验脚本）两种作用域里 —— 写死 `el` 会让 `pw` 分支在页面里
+ * `ReferenceError: el is not defined`（试跑恒 `no-result`、体检恒 `unknown`）。
+ *
+ * @param name 目标变量名；空/非法时回落 `'el'`
+ */
+export declare function visiblePredicateSrc(name?: string): string;
+
+/**
+ * `visible` 的判据源码（**单一真源**，1.40 ADR-7 从 `hit-args.js` 上移）。
+ *
+ * `el.getClientRects().length > 0 && vis !== 'hidden'` —— 与 Playwright `isVisible()` 对齐
+ * （`opacity:0` 仍算可见）。点验脚本与体检脚本的「可见密码框」判据都用它。
+ * 等价于 `visiblePredicateSrc('el')`（保留此常量是为了既有单测/点验脚本零改动）。
+ */
+export declare const VISIBLE_PREDICATE_SRC: string;
+
+/**
+ * 生成「从持久 profile 导出 storageState」的临时 `.mjs` 全文（1.40 ADR-5 ③）。
+ *
+ * 为什么必须有：会话 cookie（`expires:-1`）在优雅 `close()` 后从磁盘消失（实测 M-8），
+ * 只加 `--user-data-dir` 修不干净 R1。`--save-storage` 在本仓收尾路径下不写文件（M-11）。
+ *
+ * 主进程仍**不** `require('playwright')` —— 这里只生成文本。
+ * 入参缺失（`profileDir` 或 `stateFile` 为空）→ 返回**空串**（调用方据此跳过）。
+ */
+export declare function buildStateSnapshotScript(p: {
+  profileDir: string;
+  stateFile: string;
+  budgetMs?: number;
+}): string;
+
+/** 从快照子进程 stdout 取最后一条哨兵结果（半截 / 坏 JSON → null） */
+export declare function parseSnapshotOutput(stdout: string): Record<string, unknown> | null;
 
 /** 回执里给界面看的地址（只留 origin + pathname，丢掉 query 与 hash） */
 export declare function maskUrl(url: string): string;

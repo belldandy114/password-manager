@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { generatePageObject, type PageObjectInput, type PomElement } from '../codegen/pageobject';
+import { generatePageObject, pickKindByPriority, type PageObjectInput, type PomElement } from '../codegen/pageobject';
 
 /**
  * 1.2 Page Object 生成器的 golden 测试（契约 §3.4 / §3.7 / [C-92]–[C-93]、[C-100]–[C-105]）。
@@ -180,11 +180,103 @@ describe('generatePageObject：结构约定（[C-92]/[C-93]）', () => {
     expect(src).toContain('元素：确定按钮（text=确定）');
   });
 
-  it('open() 把 baseUrl 落到 navigate（baseUrl 不是死参数）', () => {
+  it('open() 把 baseUrl 落到 navigate（baseUrl 不是死参数）—— 1.39.0 起走 DEFAULT_BASE_URL 常量', () => {
     const r = generatePageObject(CASES[0].input);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.files[0].content).toContain('page.navigate("https://petstore.example.com/login");');
+    const src = r.files[0].content;
+    // ⑥-06a 的 +1 行：常量在类体开头、`private final Page page;` 之前
+    expect(src).toContain('    private static final String DEFAULT_BASE_URL = "https://petstore.example.com/login";');
+    expect(src.indexOf('DEFAULT_BASE_URL = ')).toBeLessThan(src.indexOf('private final Page page;'));
+    // ±0 行：open() 体内那行是**替换**（原来直接写字符串）
+    expect(src).toContain('        page.navigate(DEFAULT_BASE_URL);');
+    expect(src).not.toContain('page.navigate("https://petstore.example.com/login");');
+    // ⑥-06a 的 +2..+3 行：`open(String)` 重载，恰好三行
+    expect(src).toContain('    public void open(String url) {\n        page.navigate(url);\n    }');
+  });
+
+  it('⑥-06a 逐行形状：6 份 golden 都只有「常量 1 行 + 重载 3 行 + open() 内 1 行替换」', () => {
+    // 直接对生成物做结构断言（golden 文件本身由 UPDATE_GOLDEN 生成，这里锁形状而非文本）
+    for (const c of CASES) {
+      const r = generatePageObject(c.input);
+      expect(r.ok, c.name).toBe(true);
+      if (!r.ok) continue;
+      const src = r.files[0].content;
+      const marks = [
+        '    private static final String DEFAULT_BASE_URL = ',
+        '    public void open(String url) {',
+        '        page.navigate(url);',
+        '        page.navigate(DEFAULT_BASE_URL);',
+      ];
+      for (const m of marks) expect(src.split(m).length - 1, `${c.name}: ${m} 恰好 1 次`).toBe(1);
+      // ⑥-05：不许生成 Locator 字段缓存
+      expect(src, `${c.name}: 不许有 private Locator 字段`).not.toMatch(/private\s+Locator\s+\w+\s*;/);
+    }
+  });
+
+  it('⑥-06b / AC-GEN-11：baseUrl 为空 → 不生成常量、不生成重载，open() 里仍是空字符串', () => {
+    const r = generatePageObject({ ...CASES[0].input, baseUrl: '' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const src = r.files[0].content;
+    expect(src).not.toContain('DEFAULT_BASE_URL');
+    expect(src).not.toContain('open(String url)');
+    expect(src).toContain('page.navigate("");');
+    // 空 baseUrl 时连空行位置都与 1.38 一致（类体开头仍是一个空行）
+    expect(src).toContain('public class LoginPage {\n\n    private final Page page;');
+  });
+
+  it('S-05（评审安全）：javadoc 注释体不许被 */ 逃逸 —— pageName / 元素名 / 定位器都是外部输入', () => {
+    const r = generatePageObject({
+      className: 'EvilPage',
+      pageName: 'x */ public class Injected { } /*',
+      baseUrl: 'https://a.example.com/',
+      elements: [
+        { name: 'a */ public class Injected2 { } /*', locator: '*/) { } /*', kind: 'css' },
+      ],
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const src = r.files[0].content;
+    // 判据：注入的代码不许出现在**可执行位置**（剥掉注释后 0 命中）
+    const codeOnly = src.replace(/\/\*[\s\S]*?\*\//g, '');
+    // 注入的**声明**不许出现在可执行位置（方法名里的 Injected2 是 javaIdentifier 合法派生出来的
+    // 标识符 aPublicClassInjected2，不是逃逸 —— 所以这里按「声明形态」判，而不是按裸词判）
+    expect(codeOnly).not.toMatch(/class\s+Injected/);
+    expect(codeOnly).not.toContain('int x;');
+    // 也不许多出 class 声明（逃逸的典型后果）
+    expect((codeOnly.match(/public class /g) || []).length).toBe(1);
+    // 常量与 open() 仍在（逃逸若成功，这些会被顶进注释）
+    expect(src).toContain('public void open()');
+  });
+
+  it('⑥-06a baseUrl 归一：去尾斜杠、保留 path', () => {
+    const a = generatePageObject({ ...CASES[0].input, baseUrl: 'https://a.example.com/app/' });
+    const b = generatePageObject({ ...CASES[0].input, baseUrl: 'https://a.example.com/app' });
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+    expect(a.files[0].content).toBe(b.files[0].content);
+    expect(a.files[0].content).toContain('DEFAULT_BASE_URL = "https://a.example.com/app";');
+  });
+
+  it('⑥-01 定位器优先级：role > label > testid > … > css > xpath，pw 短路，全空回 css', () => {
+    const pick = (cands: any[]) => pickKindByPriority(cands);
+    expect(pick([{ kind: 'role', locator: 'button' }, { kind: 'css', locator: '#a' }])).toBe('role');
+    expect(pick([{ kind: 'label', locator: '用户名' }, { kind: 'css', locator: '#a' }])).toBe('label');
+    expect(pick([{ kind: 'testid', locator: 'submit' }, { kind: 'css', locator: '#a' }])).toBe('testid');
+    expect(pick([{ kind: 'placeholder', locator: '搜索' }, { kind: 'css', locator: '#a' }])).toBe('placeholder');
+    expect(pick([{ kind: 'alttext', locator: 'logo' }, { kind: 'css', locator: '#a' }])).toBe('alttext');
+    expect(pick([{ kind: 'text', locator: '登录' }, { kind: 'css', locator: '#a' }])).toBe('text');
+    expect(pick([{ kind: 'css', locator: '#a' }, { kind: 'xpath', locator: '//div' }])).toBe('css');
+    expect(pick([{ kind: 'xpath', locator: '//div' }])).toBe('xpath');
+    // locator 为空的不参与（与「非空才可用」一致）
+    expect(pick([{ kind: 'role', locator: '  ' }, { kind: 'css', locator: '#a' }])).toBe('css');
+    // 全空 / 空数组 / 脏数据 → css
+    expect(pick([])).toBe('css');
+    expect(pick([null, 42, { kind: 'nope', locator: 'x' }])).toBe('css');
+    // pw 短路：用户手写的链不参与降级
+    expect(pick([{ kind: 'pw', locator: 'page.locator("#a")' }, { kind: 'role', locator: 'button' }])).toBe('pw');
+    expect(pick([{ kind: 'pw', locator: '' }, { kind: 'role', locator: 'button' }])).toBe('role');
   });
 
   it('类名 / 包名归一：`loginPage` → LoginPage，包缺省 pages → path 落到 src/test/java/pages/', () => {

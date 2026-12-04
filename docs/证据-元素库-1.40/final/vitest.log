@@ -1,0 +1,731 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90mE:/测试数据/test_cases/01_项目源码/password-manager[39m
+
+ [32m✓[39m src/utils/__tests__/sqlSnippets.test.tsx [2m([22m[2m60 tests[22m[2m)[22m[33m 2769[2mms[22m[39m
+ [32m✓[39m src/components/codegen/__tests__/elementLibIA.test.tsx [2m([22m[2m22 tests[22m[2m)[22m[33m 5209[2mms[22m[39m
+   [32m✓[39m §3.4 位置 4：录制候选的 exact 行标「推定 · 子串匹配」并给提示条 [2m(3)[22m
+     [33m[2m✓[22m[39m exact 行的标签是「推定 · 子串匹配」，并带 data-el="record-exact-hint" 提示条（逐字）[33m 1100[2mms[22m[39m
+     [33m[2m✓[22m[39m 非 exact 行不带提示条（不制造噪音）[33m 1122[2mms[22m[39m
+     [33m[2m✓[22m[39m 写入元素库的行只带白名单字段（exact 不进模型，契约 ADR-10）[33m 1156[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/hitSession.test.ts [2m([22m[2m28 tests[22m[2m)[22m[33m 14902[2mms[22m[39m
+   [32m✓[39m hit-session · B-1 修复：生产接线必须给真 spawn / spawnSync [2m(2)[22m
+     [33m[2m✓[22m[39m 真实 spawnSync 冒烟：活 pid 判活、不存在的 pid 判死（走真的 tasklist）[33m 14762[2mms[22m[39m
+ [32m✓[39m electron/__tests__/s21Backend.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 2116[2mms[22m[39m
+   [32m✓[39m S2.1 · 异步 stop 的 pids 账本（D1） [2m(1)[22m
+     [33m[2m✓[22m[39m s.pid 已失效、账本第二 pid 有效：异步 stop 仍成功，且只 taskkill 受信任的账本 pid[33m 2100[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/entryDetail.test.tsx [2m([22m[2m25 tests[22m[2m)[22m[33m 1626[2mms[22m[39m
+ [32m✓[39m src/components/codegen/__tests__/recorderImport.test.tsx [2m([22m[2m17 tests[22m[2m)[22m[33m 3544[2mms[22m[39m
+   [32m✓[39m E3 ① 写序 pomPages → uiRecordings，落库形状正确，明文 0 命中 [2m(3)[22m
+     [33m[2m✓[22m[39m 导入 Recorder JSON → 两次写、顺序固定、elementId 全部可解析、index 连续[33m 372[2mms[22m[39m
+   [32m✓[39m E3 ③ 单条超 300 步 → 拒绝保存并给逐字文案 [2m(2)[22m
+     [33m[2m✓[22m[39m 301 步（101 navigation + 200 click）→ pomPages 照写，uiRecordings 一次都不写[33m 1219[2mms[22m[39m
+ [32m✓[39m src/components/__tests__/findingsPager.test.tsx [2m([22m[2m32 tests[22m[2m)[22m[33m 2981[2mms[22m[39m
+   [32m✓[39m FindingsTable 分页（结构门） [2m(8)[22m
+     [33m[2m✓[22m[39m 每页固定 200 行：2000 条只渲染 200 个 tbody tr[33m 454[2mms[22m[39m
+     [33m[2m✓[22m[39m 2000 条 → 分页文案 1 / 10，统计给全量[33m 419[2mms[22m[39m
+     [33m[2m✓[22m[39m 点「下一页」后页首行是第 201 条[33m 718[2mms[22m[39m
+     [33m[2m✓[22m[39m findings 引用变化 → 回到第 1 页（不是停在上次的第 10 页）[33m 676[2mms[22m[39m
+     [33m[2m✓[22m[39m 201 条 → 页码 1 / 2，第 1 页 200 行、第 2 页 1 行[33m 339[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/cdpContract.test.ts [2m([22m[2m17 tests[22m[2m)[22m[33m 1194[2mms[22m[39m
+   [32m✓[39m cdp · 方法白名单（[A2-7]：多一个即不通过） [2m(4)[22m
+     [33m[2m✓[22m[39m send() 在**发字节之前**就拒绝白名单外的方法（不是靠注释约束）[33m 516[2mms[22m[39m
+   [32m✓[39m cdp · C-04：白名单只能收缩不能扩张（opt.allow 不再是「整体替换」） [2m(2)[22m
+     [33m[2m✓[22m[39m 收缩到白名单子集是允许的（closeBrowser 的 Browser.close 就走这条）[33m 506[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/memberAccounts.test.tsx [2m([22m[2m32 tests[22m[2m)[22m[33m 1091[2mms[22m[39m
+ [32m✓[39m src/components/codegen/__tests__/elementTrial.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 956[2mms[22m[39m
+ [32m✓[39m src/components/codegen/__tests__/pasteImport.test.tsx [2m([22m[2m11 tests[22m[2m)[22m[33m 1073[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/search.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 282[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/elProfileBucket.test.ts [2m([22m[2m47 tests[22m[2m)[22m[33m 670[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/sqlFrontmatter.test.ts [2m([22m[2m28 tests[22m[2m)[22m[33m 1021[2mms[22m[39m
+   [32m✓[39m 目录模式：新增 / 编辑 / 删除 [2m(4)[22m
+     [33m[2m✓[22m[39m 新增：写 标题.sql.md = frontmatter（键顺序固定）+ 空行 + 正文；重名加 -2[33m 335[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/notesCopy.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 534[2mms[22m[39m
+ [32m✓[39m src/pages/__tests__/notesKindBadge.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 631[2mms[22m[39m
+ [32m✓[39m src/pages/__tests__/p2Ux.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[33m 438[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/attachmentsDirBar.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[33m 499[2mms[22m[39m
+ [32m✓[39m src/components/codegen/__tests__/codegenRecord.test.tsx [2m([22m[2m32 tests[22m[2m)[22m[33m 28252[2mms[22m[39m
+   [32m✓[39m ③-16（S2-05 改版）：录制 done → 直接生成逐条候选，不再复制脚本文本 [2m(1)[22m
+     [33m[2m✓[22m[39m done + Playwright 脚本 → 候清单出现、默认勾选，且不打开「粘贴导入」弹窗[33m 1130[2mms[22m[39m
+   [32m✓[39m ③-16 后半句：cancelled 且不可解析 → 给提示且**不**打开弹窗 [2m(2)[22m
+     [33m[2m✓[22m[39m cancelled + 非 Playwright 内容 → 出现「这批录制没有可解析的定位行」，无 .paste-import-input[33m 1092[2mms[22m[39m
+     [33m[2m✓[22m[39m cancelled + 内容仍可解析 → 照样生成候选（用户主动结束但产物完整）[33m 1116[2mms[22m[39m
+   [32m✓[39m ③-16 / Q4：放弃候选 = 不动库 [2m(1)[22m
+     [33m[2m✓[22m[39m 点「放弃候选」→ 清单关闭、wsSet 0 次；再手动「粘贴导入」仍是空框[33m 1160[2mms[22m[39m
+   [32m✓[39m AR-01（③-03b）：挂载时无参 status → 有会话进录制中态，无会话进普通态 [2m(2)[22m
+     [33m[2m✓[22m[39m 有会话（state=running）→ 进录制中态：按钮变「停止录制」且继续轮询[33m 1037[2mms[22m[39m
+   [32m✓[39m R10：轮询失败上限 + 终态只 settle 一次 [2m(2)[22m
+     [33m[2m✓[22m[39m 连续 5 次失败 → 停轮询并给可见错误（不许每秒重试到卸载）[33m 6468[2mms[22m[39m
+     [33m[2m✓[22m[39m 同一个终态重复到达 → settle 只跑一次（只读一次产物、只开一次弹窗/toast）[33m 3398[2mms[22m[39m
+   [32m✓[39m S-01：产物读取优先走 el:codegen-read（后端契约），通道缺失时回退 [2m(2)[22m
+     [33m[2m✓[22m[39m 有 elCodegenRead 时用它读（只传 runId，不传路径）[33m 1130[2mms[22m[39m
+     [33m[2m✓[22m[39m no-result / unknown-run 的文案按契约分开给（不与「没有可解析的定位行」混用）[33m 1180[2mms[22m[39m
+   [32m✓[39m AR2-03：产物只有一条读面（el:codegen-read），回退已删 [2m(2)[22m
+     [33m[2m✓[22m[39m 通道缺失（老版本）→ 固定文案「读取通道未就绪」，且不碰 readTextFile[33m 1119[2mms[22m[39m
+     [33m[2m✓[22m[39m 主进程 no-result → 走 8 码里的专属文案，不与「没有可解析的定位行」混用[33m 1122[2mms[22m[39m
+   [32m✓[39m N6：busy 三句按场景区分（起录制 / 停录制 / 读产物） [2m(1)[22m
+     [33m[2m✓[22m[39m 读产物遇到 busy → 提示「先点停止录制，等它结束再读」，不是「先把它停掉再试」[33m 1127[2mms[22m[39m
+   [32m✓[39m AR2-01 / AR2-03：恢复会话拿到 runId → 能用它读产物；没有 runId → 固定文案 [2m(2)[22m
+     [33m[2m✓[22m[39m 挂载时 status 回 running 且带 runId → 终态后 elCodegenRead 收到同一个 runId[33m 1048[2mms[22m[39m
+     [33m[2m✓[22m[39m 恢复会话拿不到 runId → 终态后给固定文案，且不调 elCodegenRead[33m 1049[2mms[22m[39m
+   [32m✓[39m S2-05：粘贴导入弹窗里的「可能包含键入值」提示 [2m(2)[22m
+     [33m[2m✓[22m[39m 录制 done 后自动打开的弹窗 → 提示在场（data-paste="recorded-hint"）[33m 1147[2mms[22m[39m
+   [32m✓[39m 录制产物 ACL 两档告警 [2m(2)[22m
+     [33m[2m✓[22m[39m el:codegen-read 回 codegen-acl-blocked → 强告警，不生成候选[33m 1124[2mms[22m[39m
+     [33m[2m✓[22m[39m start 回 aclCode=codegen-acl-private → 弱提示，候选照常生成[33m 1123[2mms[22m[39m
+ [32m✓[39m src/components/__tests__/codeBlock.test.tsx [2m([22m[2m11 tests[22m[2m)[22m[33m 458[2mms[22m[39m
+ [32m✓[39m src/components/__tests__/UpdateDialog.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[33m 382[2mms[22m[39m
+ [32m✓[39m src/components/__tests__/NoticeCenter.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 282[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/pomCollectionRollback.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 258[2mms[22m[39m
+ [32m✓[39m src/pages/__tests__/pages.smoke.test.tsx [2m([22m[2m16 tests[22m[2m)[22m[33m 360[2mms[22m[39m
+ [32m✓[39m src/components/codegen/__tests__/pasteImportError.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 245[2mms[22m[39m
+ [32m✓[39m src/components/codegen/__tests__/hitPanelRoleName.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 207[2mms[22m[39m
+ [32m✓[39m electron/__tests__/reviewRound2.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 40[2mms[22m[39m
+ [32m✓[39m src/components/codegen/__tests__/elGroup.test.tsx [2m([22m[2m19 tests[22m[2m)[22m[32m 138[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/elAuthCheck.test.ts [2m([22m[2m140 tests[22m[2m)[22m[32m 118[2mms[22m[39m
+ [32m✓[39m src/components/__tests__/PageSkeleton.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 42[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/codegenPageObject.test.ts [2m([22m[2m21 tests[22m[2m)[22m[32m 46[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/clipHistory.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 92[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/envProbe.test.ts [2m([22m[2m21 tests[22m[2m)[22m[32m 97[2mms[22m[39m
+[90mstdout[2m | src/utils/codegen/__tests__/elementPastePerf.test.ts[2m > [22m[2m[C-10] scanLine 是线性扫描：340KB / 20000 段链 500ms 内返回[2m > [22m[2m`'page' + ".getByText('x')".repeat(20000)` → 500ms 内返回（贴实测耗时）
+[22m[39m[C-10] 20000 段链（300004 字节）扫描 + 解析耗时：86.3ms
+
+ [32m✓[39m src/utils/codegen/__tests__/elementPastePerf.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 115[2mms[22m[39m
+ [32m✓[39m src/components/settings/__tests__/autoUnlockAvailability.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 124[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/pomElementTable.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 96[2mms[22m[39m
+ [32m✓[39m src/components/__tests__/ErrorBoundary.test.tsx [2m([22m[2m2 tests[22m[2m)[22m[32m 108[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/bugHeatmap.test.ts [2m([22m[2m19 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+ [32m✓[39m src/components/__tests__/Modal.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 82[2mms[22m[39m
+ [32m✓[39m src/components/__tests__/AttImage.test.tsx [2m([22m[2m3 tests[22m[2m)[22m[32m 75[2mms[22m[39m
+[90mstdout[2m | electron/__tests__/profileClearScope.test.ts[2m > [22m[2mS2.4 · el:profile-clear scope:all 覆盖两套 profile[2m > [22m[2mscope:"all"：PM 工作目录桶与 hit profile 同时被清，回执 scope=all / hitRemoved=true
+[22m[39m[el-audit] {"t":"2026-12-04T09:38:39.490Z","action":"clear","hash":"","entries":1}
+
+[90mstdout[2m | electron/__tests__/profileClearScope.test.ts[2m > [22m[2mS2.4 · el:profile-clear scope:all 覆盖两套 profile[2m > [22m[2m缺省 scope 只清 PM：hit profile 必须保留（老行为不回归）
+[22m[39m[el-audit] {"t":"2026-12-04T09:38:39.516Z","action":"clear","hash":"","entries":1}
+
+ [32m✓[39m electron/__tests__/profileClearScope.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 57[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/autoLockGate.test.ts [2m([22m[2m39 tests[22m[2m)[22m[32m 105[2mms[22m[39m
+ [32m✓[39m src/utils/codegen/__tests__/elementPasteLangs.test.ts [2m([22m[2m71 tests[22m[2m)[22m[32m 35[2mms[22m[39m
+ [32m✓[39m src/utils/codegen/__tests__/recorderSteps.test.ts [2m([22m[2m35 tests[22m[2m)[22m[32m 46[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/codegenRestAssured.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 57[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/elementArgs.test.ts [2m([22m[2m87 tests[22m[2m)[22m[32m 32[2mms[22m[39m
+ [32m✓[39m src/components/__tests__/ui.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[32m 62[2mms[22m[39m
+ [32m✓[39m src/utils/codegen/__tests__/pageobjectKinds.test.ts [2m([22m[2m34 tests[22m[2m)[22m[32m 59[2mms[22m[39m
+ [32m✓[39m src/utils/codegen/__tests__/elementPaste.test.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 23[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/hitArgs.test.ts [2m([22m[2m80 tests[22m[2m)[22m[32m 53[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/attachImage.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 38[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/vaultSchema.test.ts [2m([22m[2m35 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/utils/codegen/__tests__/pageobjectPw.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/bugSummary.test.ts [2m([22m[2m68 tests[22m[2m)[22m[32m 34[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/jmeterArgs.test.ts [2m([22m[2m43 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/ipcTools.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/autologin.test.ts [2m([22m[2m27 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/tdgBatch.test.ts [2m([22m[2m24 tests[22m[2m)[22m[32m 29[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/scanRules.test.ts [2m([22m[2m83 tests[22m[2m)[22m[32m 30[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/codegenPojo.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 27[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/cron.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 26[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/assertions.test.ts [2m([22m[2m24 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/timeParse.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 35[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/tdg.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/utils/codegen/__tests__/elementPasteRegex.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：先走 rundll32，成功就不碰 openExternal
+[22m[39m[url-open] 开始 https://example.com/ (win32)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：先走 rundll32，成功就不碰 openExternal
+[22m[39m[url-open] 命中 via=rundll32 (2ms)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：rundll32 起不来时，先试直接拉浏览器 exe
+[22m[39m[url-open] 开始 https://example.com/ (win32)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：rundll32 起不来时，先试直接拉浏览器 exe
+[22m[39m[url-open]   rundll32 起不来：ENOENT
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：rundll32 起不来时，先试直接拉浏览器 exe
+[22m[39m[url-open] 命中 via=chrome (0ms)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：rundll32 与浏览器 exe 都起不来时，退回 openExternal
+[22m[39m[url-open] 开始 https://example.com/ (win32)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：rundll32 与浏览器 exe 都起不来时，退回 openExternal
+[22m[39m[url-open]   rundll32 起不来：ENOENT
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：rundll32 与浏览器 exe 都起不来时，退回 openExternal
+[22m[39m[url-open]   chrome 起不来：ENOENT
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：rundll32 与浏览器 exe 都起不来时，退回 openExternal
+[22m[39m[url-open] 命中 via=shell (1ms)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：openExternal 也失败时，最后才试 explorer 代理
+[22m[39m[url-open] 开始 https://example.com/ (win32)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：openExternal 也失败时，最后才试 explorer 代理
+[22m[39m[url-open]   rundll32 起不来：ENOENT
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：openExternal 也失败时，最后才试 explorer 代理
+[22m[39m[url-open]   openExternal 失败：blocked
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：openExternal 也失败时，最后才试 explorer 代理
+[22m[39m[url-open] 命中 via=explorer (1ms)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：全都起不来时，报错并带回原因
+[22m[39m[url-open] 开始 https://example.com/ (win32)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：全都起不来时，报错并带回原因
+[22m[39m[url-open]   rundll32 起不来：ENOENT
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：全都起不来时，报错并带回原因
+[22m[39m[url-open] 命中 via=shell (0ms)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：兜底与 openExternal 全失败时报错，并带回原因
+[22m[39m[url-open] 开始 https://example.com/ (win32)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：兜底与 openExternal 全失败时报错，并带回原因
+[22m[39m[url-open]   rundll32 起不来：ENOENT
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：兜底与 openExternal 全失败时报错，并带回原因
+[22m[39m[url-open]   openExternal 失败：blocked
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：兜底与 openExternal 全失败时报错，并带回原因
+[22m[39m[url-open]   explorer 起不来：ENOENT
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mWindows：兜底与 openExternal 全失败时报错，并带回原因
+[22m[39m[url-open] 全部失败：blocked (0ms)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mspawn 同步抛错也不吞掉，继续走后面的兜底
+[22m[39m[url-open] 开始 https://example.com/ (win32)
+[url-open]   rundll32 抛错：blocked by policy
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2mspawn 同步抛错也不吞掉，继续走后面的兜底
+[22m[39m[url-open] 命中 via=shell (1ms)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2m非 Windows：仍然 openExternal 优先，不发系统命令
+[22m[39m[url-open] 开始 https://example.com/ (darwin)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2m非 Windows：仍然 openExternal 优先，不发系统命令
+[22m[39m[url-open] 命中 via=shell (0ms)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2m非 Windows 且没有 openExternal 时失败
+[22m[39m[url-open] 开始 https://example.com/ (linux)
+
+[90mstdout[2m | src/utils/__tests__/urlOpen.test.ts[2m > [22m[2mopenHttpUrl[2m > [22m[2m非 Windows 且没有 openExternal 时失败
+[22m[39m[url-open] 全部失败：打开失败 (0ms)
+
+ [32m✓[39m src/utils/__tests__/urlOpen.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/wsFrame.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m src/components/codegen/pomModel.test.ts [2m([22m[2m28 tests[22m[2m)[22m[32m 26[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/openapi.test.ts [2m([22m[2m33 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/elProfileLock.test.ts [2m([22m[2m23 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/components/codegen/__tests__/authPanelModel.test.ts [2m([22m[2m34 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/settingsTab.test.ts [2m([22m[2m39 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m electron/__tests__/injectedScriptScope.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/scanCollect.test.ts [2m([22m[2m25 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/jmxScript.test.ts [2m([22m[2m35 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/tableRedact.test.ts [2m([22m[2m24 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m src/utils/codegen/__tests__/parseRecorderFull.test.ts [2m([22m[2m30 tests[22m[2m)[22m[32m 30[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/uninstall.test.ts [2m([22m[2m28 tests[22m[2m)[22m[32m 26[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/jsonDiff.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/collectionImport.test.ts [2m([22m[2m31 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/pasteIntent.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/security.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/components/codegen/__tests__/panelState.test.ts [2m([22m[2m23 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/sign.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/textDiff.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/ttlCache.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/curl.test.ts [2m([22m[2m36 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m src/utils/codegen/__tests__/roleEntryConsistency.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/components/codegen/__tests__/pomModel.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/jsonRepair.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/idGen.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/apiSchema.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/collectionTrim.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 26[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/tdgWrite.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/codeHighlight.test.ts [2m([22m[2m27 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/redact.test.ts [2m([22m[2m19 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/jwt.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/navGuard.test.ts [2m([22m[2m34 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/csv.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/curlMultipart.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/sqlVars.test.ts [2m([22m[2m37 tests[22m[2m)[22m[32m 27[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/yaml.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/noteKind.test.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/vaultAudit.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/components/codegen/__tests__/hitPanelModel.test.ts [2m([22m[2m26 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/apiAssert.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 29[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/logAnalysis.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/updateCheck.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/apiRunner.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/regression.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m electron/zentao-product-cache.test.js [2m([22m[2m5 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/zentaoProbe.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/apiHistory.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/systemGroups.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/codegenEscape.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/utils/codegen/__tests__/elementUsage.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/pomJsonIO.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/zentaoParse.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/zentaoFilter.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/jsonPaths.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/query.test.ts [2m([22m[2m21 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/attachRefs.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/accessLog.test.ts [2m([22m[2m21 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/urlInput.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/legacyMigrate.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/apiVars.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/sumHistory.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/codelabArgs.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/envSchedule.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/casesPaths.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/keybindings.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/jmeterHistory.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/weeklyRange.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/pomTrialWriteback.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/textEncoding.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/accountsImport.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/vaultFile.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/scanConstants.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/codegen/__tests__/pageobjectSubstring.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/ipc.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/curlCmdJson.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/clipboard.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/zentaoPager.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/apiResponse.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/accent.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/weeklyDraft.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/multipart.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/notesMerge.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/hotkey.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/idCard.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/store/__tests__/newEntrySignal.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/bugText.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/tagColors.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m153 passed[39m[22m[90m (153)[39m
+[2m      Tests [22m [1m[32m2851 passed[39m[22m[90m (2851)[39m
+[2m   Start at [22m 17:37:40
+[2m   Duration [22m 72.40s[2m (tests 47%, environment 29%, import 15%, transform 7%, worker 2%)[22m
+
+[2m    Isolate [22m [33m153 workers spawned[39m[2m · ~821ms startup each (spawn + environment, per file)[22m
+[2m            [22m [2mat least ~30.59s faster with [22m[33misolate: false[39m[2m — reuses workers across files instead of one per file[22m
+
+
+--- stderr ---
+[90mstderr[2m | src/utils/__tests__/elProfileBucket.test.ts[2m > [22m[2mA-09（review-arch）· 索引损坏时绝不用空索引覆盖掉其它桶的元数据[2m > [22m[2m造损坏索引 + 两个正常桶 → ensure 后另两桶的 key/origin/alias 仍在（且留了 corrupt 备份）
+[22m[39m[el-profile] 索引损坏：已另存 __buckets.corrupt-2026-12-04T09-38-26-642Z.json，打捞回 2 条条目（未删除任何桶目录）
+
+[90mstderr[2m | src/components/__tests__/NoticeCenter.test.tsx[2m > [22m[2mNoticeCenter 一键清除[2m > [22m[2m清除后消息中心为空，且重开仍为空
+[22m[39mAn update to NoticeCenter inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/components/__tests__/NoticeCenter.test.tsx[2m > [22m[2mNoticeCenter 一键清除[2m > [22m[2m新事项照常显示，已清除的老事项不复活
+[22m[39mAn update to NoticeCenter inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/components/__tests__/NoticeCenter.test.tsx[2m > [22m[2mNoticeCenter 一键清除[2m > [22m[2m「恢复已清除的提醒」把事项请回来
+[22m[39mAn update to NoticeCenter inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/components/__tests__/NoticeCenter.test.tsx[2m > [22m[2mNoticeCenter 一键清除[2m > [22m[2m「恢复已清除的提醒」把事项请回来
+[22m[39mAn update to NoticeCenter inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/components/__tests__/NoticeCenter.test.tsx[2m > [22m[2mNoticeCenter 一键清除[2m > [22m[2m环境不可达事项同样可被清除
+[22m[39mAn update to NoticeCenter inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/components/__tests__/NoticeCenter.test.tsx[2m > [22m[2mNoticeCenter 一键清除[2m > [22m[2m已读集合有上限，不会无限增长
+[22m[39mAn update to NoticeCenter inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 ApiClient[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to ApiClient inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ApiClient inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ApiClient inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ApiClient inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to ApiClient inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 Attachments[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to AttachmentsBody inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to AttachmentsBody inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to AttachmentsBody inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to AttachmentsBody inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 Dashboard[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to OrphanAccounts inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 DataGenerator[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to DataGenerator inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 Environments[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to Environments inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 Home[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to Home inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Home inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Home inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Home inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Home inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Home inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 Notes[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to NotesBody inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 PasswordManagerPage[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to OrphanAccounts inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 PerfTest[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to JmxLibrary inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to PerfTest inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 PerfTest[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to PerfTest inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to PerfTest inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 Settings[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to AutoUnlockCard inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Settings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Settings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Settings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Settings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+An update to Settings inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 TrashPage[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to TrashPage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+[90mstderr[2m | src/pages/__tests__/pages.smoke.test.tsx[2m > [22m[2m页面烟雾测试 ZentaoPage[2m > [22m[2m空数据下挂载不抛错，且渲染出内容
+[22m[39mAn update to ZentaoPage inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+

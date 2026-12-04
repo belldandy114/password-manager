@@ -16,7 +16,7 @@
 import type { ElementPasteCandidate } from './types';
 import type { ParsedSegment } from './mapChain';
 import { dedupeCandidates, mapChain } from './mapChain';
-import { scanLine, splitArgs, unquoteLiteral } from './scan';
+import { scanLine, splitArgs, unquoteLiteral, regexLiteralOf } from './scan';
 
 /** 从一段原文里取第一个字符串字面量并解引号（`new X.YOptions().setName("登录")` → `登录`） */
 function firstStringLiteral(raw: string): string | null {
@@ -29,6 +29,39 @@ function setterValue(raw: string, setter: string): string | null {
   const re = new RegExp(`\\.${setter}\\(\\s*("[^"]*"|'[^']*')\\s*\\)`);
   const m = re.exec(String(raw ?? ''));
   return m ? (unquoteLiteral(m[1]) ?? null) : null;
+}
+
+/**
+ * `.setHasText(<任意实参>)` 的**原文**（不解引号、不限定形态）。
+ *
+ * 1.40（契约 §1.4 ADR-4）新增：`setterValue` 只认引号字面量，正则 / `Pattern.compile(...)`
+ * 会被判成「没有实参」→ 整行丢弃。这里把实参原样取出来，由调用方决定走 `locatorArg`
+ * 还是 `regexArg`，还是两者都空（→ 认不出）。
+ *
+ * 括号配对用深度计数（`Pattern.compile("a(b)")` 里的括号不能提前收尾）。
+ */
+function setterRaw(raw: string, setter: string): string | null {
+  const src = String(raw ?? '');
+  const at = new RegExp(`\\.${setter}\\(`).exec(src);
+  if (!at) return null;
+  const start = at.index + at[0].length;
+  let depth = 1;
+  let quote = '';
+  for (let i = start; i < src.length; i += 1) {
+    const ch = src[i];
+    if (quote) {
+      if (ch === '\\') { i += 1; continue; }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '(') depth += 1;
+    if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return src.slice(start, i).trim();
+    }
+  }
+  return null;
 }
 
 /**
@@ -65,8 +98,21 @@ export function javaSegmentsOfLine(line: string): ParsedSegment[] | null {
       const extra = /\.set(?!(?:Exact|Name)\b)[A-Za-z0-9_]+\(/.test(call.argsRaw);
       if (extra) seg.extraOptions = true;
     } else if (call.camel === 'filter') {
-      const hasText = setterValue(call.argsRaw, 'setHasText');
-      seg.locatorArg = hasText ?? undefined;
+      /*
+       * 1.40（契约 §1.4 ADR-4）：与 JS / Python 同一把尺 —— 先引号字面量，再正则字面量。
+       *
+       * ⚠️ Java 侧 `setHasText` 的实参是 `Pattern.compile("…")`，首字符不是 `/` →
+       * `regexLiteralOf` 返回 `null` → 仍按「认不出」计数（行为不变）。
+       */
+      const raw = setterRaw(call.argsRaw, 'setHasText');
+      if (raw !== null) {
+        const quoted = unquoteLiteral(raw);
+        if (quoted !== null) seg.locatorArg = quoted;
+        else {
+          const regex = regexLiteralOf(raw);
+          if (regex !== null) seg.regexArg = regex;
+        }
+      }
     } else if (call.camel === 'nth') {
       seg.locatorArg = args.length ? args[0].trim() : undefined;
     } else if (call.camel === 'first' || call.camel === 'last') {

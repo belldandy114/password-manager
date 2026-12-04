@@ -57,6 +57,15 @@ const CDP_METHODS = Object.freeze([
 ]);
 
 /**
+ * 1.39 显式登录态桥接（el:session-import）的**单一**额外方法。
+ *
+ * 它故意**不进** `CDP_METHODS`：点验通道的默认面仍是上面那 13 个方法；只有 attach 时
+ * 显式传 `cookieImport:true` 的连接才能发这一条，且请求的方法仍是白名单子集。
+ * 这样既不破坏「点验不碰 Cookie」的既有契约，又给导入一条可审计的唯一通道。
+ */
+const COOKIE_IMPORT_METHODS = Object.freeze(['Network.setCookie']);
+
+/**
  * 挑 page target 的规则（**顺序即优先级**，逐项与 `scripts/lib/cdp.js:80` 的 pick 相等）：
  *   ① `type === 'page'`
  *   ② `url` 不以 `devtools://` 开头
@@ -205,7 +214,7 @@ async function discoverPageTarget(port, opts) {
  * 多个等待者会串号。本项目只用一次（等 `Page.loadEventFired`），但语义写死在这里。
  *
  * @param {string} wsUrl 形如 ws://127.0.0.1:PORT/devtools/page/XXXX
- * @param {{timeout?: number, WebSocketImpl?: Function, onClose?: (reason:string)=>void, allow?: string[]}} [options]
+ * @param {{timeout?: number, WebSocketImpl?: Function, onClose?: (reason:string)=>void, allow?: string[], cookieImport?: boolean}} [options]
  * @returns {Promise<object>} client：`{ url, send, waitFor, close, closed, closeReason, pendingCount }`
  */
 function attach(wsUrl, options) {
@@ -221,11 +230,14 @@ function attach(wsUrl, options) {
    * 把收口从这条路径上摘掉了 —— 「白名单在这一层收口」于是有了第二条绕过路径。
    * 现在：请求的每个方法都必须是 `CDP_METHODS` 的子集，**有一个越界就整体拒绝**（不是静默丢弃，
    * 静默丢弃会让调用方以为自己有权限，出错时报的是「通道关闭」而不是「方法被禁」）。
+   * 唯一例外是 `cookieImport:true`：该连接的基线**整体换成** `COOKIE_IMPORT_METHODS`，
+   * 也只能发 `Network.setCookie` 一条，绝不是追加任意方法。
    */
-  let allow = CDP_METHODS;
+  const baseline = opt.cookieImport === true ? COOKIE_IMPORT_METHODS : CDP_METHODS;
+  let allow = baseline;
   if (Array.isArray(opt.allow) && opt.allow.length) {
     const requested = opt.allow.map((m) => String(m));
-    const outside = requested.filter((m) => CDP_METHODS.indexOf(m) < 0);
+    const outside = requested.filter((m) => baseline.indexOf(m) < 0);
     if (outside.length) {
       return Promise.reject(
         cdpError('CDP allow 只能收缩不能扩张（这些不白名单内）：' + outside.join(', '), 'CDP_FORBIDDEN')
@@ -454,8 +466,17 @@ async function closeBrowser(port, browserWsPath, opts) {
     return { ok: true };
   } catch (e) {
     const msg = String((e && e.message) || e);
+    const code = e && e.code;
+    // 连接被拒 = 那个调试端点已经不在了（浏览器已关），这是**成功**路径的变体。
+    if (code === 'CDP_CONNECT' && /ECONNREFUSED|连 CDP 失败|WebSocket 出错/i.test(msg)) {
+      return { ok: true, maybe: true, error: msg, code: 'connect-refused' };
+    }
+    // 连不上是「超时」/「端点路径非法」就是真失败：不能跟「已关」混为一谈。
+    if (code === 'CDP_CONNECT' || code === 'CDP_FORBIDDEN' || /404|Invalid|not found/i.test(msg)) {
+      return { ok: false, error: msg, code: code === 'CDP_CONNECT' ? 'connect-timeout' : 'invalid-browser-path' };
+    }
     // 浏览器关自己时通常不回包：按「可能已关闭」交给进程校验
-    return { ok: true, maybe: true, error: msg };
+    return { ok: true, maybe: true, error: msg, code: 'closed-after-send' };
   } finally {
     if (client) {
       try {
@@ -470,6 +491,7 @@ async function closeBrowser(port, browserWsPath, opts) {
 module.exports = {
   DEFAULT_TIMEOUT_MS,
   CDP_METHODS,
+  COOKIE_IMPORT_METHODS,
   PAGE_TARGET_RULES,
   isAllowedMethod,
   isClosedError,

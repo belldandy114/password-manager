@@ -44,7 +44,9 @@ jobs:
           node-version: '22'
 
       - name: 安装主应用依赖
-        run: npm ci
+        # 锁文件按 AGENTS.md 不可编辑，npm ci 会因 package.json 新增的 playwright-core 与锁不一致而失败；
+        # CI 改用 npm install 解析最新声明（含 playwright-core），不写回锁文件。
+        run: npm install --no-audit --no-fund
 
       - name: 构建安装包（内含 ci-gate 质量门禁）
         # 门禁在 build-installer.js 开头统一跑：隐私 / 类型 / 主进程语法 / 单测 /

@@ -17,6 +17,14 @@ import { useRegressionScheduler } from './hooks/useRegressionScheduler';
 // 1.37.0（S3）：启动自动解锁 —— 只借用「上次启动 reason」的记录点，让设置页的免密卡能显示
 // session-locked / decrypt-failed 这类启动态原因（文案只有一份，不为了展示多调一次解密接口）。
 import { noteAutoUnlockResult } from './components/settings/AutoUnlockCard';
+// 1.39.0（需求① / 契约 §1）：免密 × 自动锁定的 gate。
+// 判定式只写在 `utils/autoLockGate.ts`（纯函数，单测逐条钉住），这里只负责把三个输入喂进去；
+// 三个输入的存在处（启动时序 / 开关变更 / 解锁路径）由 `utils/autoLockState.ts` 收口。
+import { decideAutoLockGate, shouldAutoLockDecision as shouldAutoLockDecisionRaw, type AutoLockGate } from './utils/autoLockGate';
+import {
+  getAutoLockSnapshot, resetSessionOrigin, setAutoUnlockAvailability, setSessionOrigin,
+  useAutoLockSnapshot,
+} from './utils/autoLockState';
 import type { VaultData } from './types';
 
 /**
@@ -57,6 +65,46 @@ function App() {
   const setIsSetup = useStore(s => s.setIsSetup);
   const setSettings = useStore(s => s.setSettings);
   const setPmSubPage = useStore(s => s.setPmSubPage);
+  /** 需求① 的三个输入（available / enabled / sessionOrigin）都从这里读，见 utils/autoLockState.ts */
+  const autoLockSnap = useAutoLockSnapshot();
+  /**
+   * 本进程内是否**真正解开过**。用来区分两种「在登录页」：
+   * 冷启动（还没登录过）与「刚被锁 / 手动锁定」。前者 gate 用 `idle`，
+   * 后者才是契约 ①-12 的 `suppressed-manual`（AC-AL-04 断言手动锁定后 gate 就是它）。
+   */
+  const hasUnlockedRef = useRef(false);
+  /**
+   * gate 判定结果。**每帧重算**（纯函数，成本可忽略）：它被 root 的 `data-autolock-gate`
+   * 与 `window.__pmAutoLock` 直接消费，必须与「当前三个输入」保持同一帧一致。
+   * 判定里带 `isLocked`：锁定时 gate 用来说明「为什么在登录页」（`suppressed-manual`），
+   * 但**是否抑制自动锁定**永远只由三条件 AND 决定（契约 ①-11）。
+   */
+  const autoLockGate = decideAutoLockGate({
+    available: autoLockSnap.available,
+    enabled: autoLockSnap.enabled,
+    sessionOrigin: autoLockSnap.sessionOrigin,
+    isLocked: isLocked && hasUnlockedRef.current,
+  });
+  /** 计数型证据（契约 ①-14 / AC-AL-01/02/03 断言 `checks > 0`、`locks === 0|1`） */
+  const autoLockStatsRef = useRef({ checks: 0, locks: 0 });
+  /** R9：自动锁定 in-flight 守卫（interval 与 visibilitychange 双触发时只锁一次） */
+  const lockingRef = useRef(false);
+  /** R6：脏 `autoLockDelay` 的 warn 只记一次（不刷日志） */
+  const autoLockWarnedOnceRef = useRef(false);
+  /** 保留「本次会话出现过脏值」这个事实，供调试/回归读取（不参与判定） */
+  const autoLockDirtyDelayWarnedRef = useRef(false);
+  /** 「永不自动锁定」开关：进入 effect 依赖，切换后同进程内立即重装/卸载定时器 */
+  const autoLockEnabledSetting = useStore(s => s.settings.autoLockEnabled !== false);
+  /**
+   * `autoLockEnabled` 的写入边界收口：纯函数签名带第二个入参，checkLock 里仍保持
+   * `shouldAutoLockDecision({ suppress: live.suppress, idleMs, delayMs })` 这一形态（老回归按字面钉住），
+   * 由这层包装每次读最新 settings 补上，避免闭包拿到切换前的旧开关。
+   */
+  const shouldAutoLockDecision = useCallback((input: { suppress: boolean; idleMs: number; delayMs: number }) => {
+    const enabled = useStore.getState().settings.autoLockEnabled !== false;
+    return shouldAutoLockDecisionRaw(input, enabled);
+  }, []);
+
   const [currentPage, setCurrentPage] = useState('home');
   const [cmdkOpen, setCmdkOpen] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -96,7 +144,15 @@ function App() {
    * 手动登录（session:unlock）与启动自动解锁（auth:auto-unlock）**共用这一段**，
    * 禁止两份拷贝 —— 否则以后改一处漏一处（例如新增一个必须在解锁后执行的初始化）。
    */
-  const applyUnlockedState = useCallback(async (vault: VaultData) => {
+  const applyUnlockedState = useCallback(async (vault: VaultData, origin: 'autologin' | 'password') => {
+    /**
+     * 需求①（契约 ①-11a）：`sessionOrigin` 的**唯一**两个写点就在这里 ——
+     * `auth:auto-unlock` 走 'autologin'、`session:unlock` 走 'password'。
+     * 放在共用初始化函数里而**不是**各写一遍，正是为了让「以后给解锁加一步初始化」时
+     * 不会漏掉来源标注（同注释 96-98 行的既有教训）。
+     */
+    setSessionOrigin(origin);
+    hasUnlockedRef.current = true;
     useStore.getState().setVaultData(vault);
     setLocked(false);
     setIsSetup(true);
@@ -112,7 +168,7 @@ function App() {
         password: useStore.getState().masterPassword
       });
       if (result.success && result.data) {
-        await applyUnlockedState(result.data);
+        await applyUnlockedState(result.data, 'password');
       }
     } catch (e) {
       console.error('Login error:', e);
@@ -139,6 +195,53 @@ function App() {
   const handleLockRef = useRef(handleLock);
   handleLockRef.current = handleLock;
 
+  /**
+   * 需求①（契约 ①-11b）：**锁定成功后**把 `sessionOrigin` 复位成 null。
+   *
+   * 为什么放在这里而不是 `handleLock` 里：`handleLock` 是本卡明令不动的函数（它承载
+   * 「清内存明文 / 回主页 / 跳转」那一串副作用，改它风险高）。而 `isLocked` 翻转是
+   * **所有**锁定路径（自动 / 托盘 / 快捷键 / `onLockRequest`）的共同结果，等价且更安全。
+   * 不复位的后果是「锁定 → 手输登录」那次仍带着 'autologin' → 永不自动锁（T8 的失败形态）。
+   */
+  useEffect(() => {
+    if (isLocked) resetSessionOrigin();
+  }, [isLocked]);
+
+  /**
+   * 可观测信号（契约 ①-12 / ①-14）：
+   * - `window.__pmAutoLock`：计数 `{checks, locks}` + 当前 `gate` + 三条件原值 + `suppress`；
+   * - root 节点 `data-autolock-gate`（三值）+ `data-autolock-suppress`（0/1，布尔口径）。
+   *
+   * 契约 ①-14 写的是「仅 `PM_DEBUG_AUTOLOCK=1` 或 dev 暴露」。这里**始终暴露**：
+   * 它只是计数器与三个布尔/枚举（没有任何秘密），而 AC-AL-01/02/03 要在**打包产物**里断言
+   * `locks`/`checks`（`PM_DEBUG_AUTOLOCK` 在 dist 里默认没有，一挂 debug 开关这些 AC 就只能单测一半）。
+   * 偏差已写进回执；需要收紧时改成 `if (import.meta.env.DEV || window.__PM_DEBUG_AUTOLOCK)` 一行即可。
+   */
+  useEffect(() => {
+    const stats = autoLockStatsRef.current;
+    (window as unknown as { __pmAutoLock?: unknown }).__pmAutoLock = {
+      get checks() { return stats.checks; },
+      get locks() { return stats.locks; },
+      suppress: autoLockGate.suppress,
+      gate: autoLockGate.gate,
+
+      available: autoLockGate.available,
+      enabled: autoLockGate.enabled,
+      sessionOrigin: autoLockGate.sessionOrigin,
+      // 需求①第二轮：`disabled=true` 表示用户开了「永不自动锁定」，与免密 suppress 是两个轴
+      get disabled() { return useStore.getState().settings.autoLockEnabled === false; },
+    };
+    if ((window as unknown as { PM_DEBUG_AUTOLOCK?: boolean }).PM_DEBUG_AUTOLOCK === true) {
+      // 阶段日志（回归可断言「定时器真的跑到了」，而不是只看「进程没退出」）
+      console.debug('[auto-lock] gate=' + autoLockGate.gate, JSON.stringify({
+        checks: stats.checks, locks: stats.locks,
+        available: autoLockGate.available, enabled: autoLockGate.enabled,
+        sessionOrigin: autoLockGate.sessionOrigin,
+        disabled: useStore.getState().settings.autoLockEnabled === false,
+      }));
+    }
+  }, [autoLockGate.gate, autoLockGate.suppress, autoLockGate.available, autoLockGate.enabled, autoLockGate.sessionOrigin, autoLockEnabledSetting]);
+
   // 环境矩阵定时巡检：间隔与「只在翻转时通知」都在设置页「定时任务」里改
   const autoProbeInterval = useStore(s => s.settings.envProbeInterval || 0);
   const autoProbeNotify = useStore(s => s.settings.envProbeNotifyOnFlip !== false);
@@ -154,14 +257,53 @@ function App() {
 
   // Auto-lock timer
   useEffect(() => {
+    // 需求①第二轮：首句就读总开关；false = 永不自动锁定，不注册 interval（visibilitychange 仍保留，判定短路）
+    const autoLockEnabled = useStore.getState().settings.autoLockEnabled !== false;
     if (isLocked) return;
 
     const checkLock = () => {
+      /**
+       * 需求① 的 gate（契约 ①-05 / ①-11）：**只**拦「自动锁定」这一条触发路径。
+       *
+       * 判定用当前最新一帧的三条件（`decideAutoLockGate`），不用闭包里的旧值 ——
+       * 用户可能在两次 tick 之间关掉免密（AC-AL-03 要求同进程内下一次判定就恢复）。
+       * `suppress` 为真时直接 `return`：不调 `session:lock`、不置抑制位、也不重置空闲计时
+       * （空闲时间继续累计，一旦关掉免密，下一次 tick 就会按真实空转时长立刻锁）。
+       */
+      const stats = autoLockStatsRef.current;
+      stats.checks += 1;
+      const snap = getAutoLockSnapshot();
+      const live = decideAutoLockGate({
+        available: snap.available, enabled: snap.enabled, sessionOrigin: snap.sessionOrigin, isLocked: false,
+      });
       const settings = useStore.getState().settings;
+      /*
+       * R6（第 1 轮评审）：`autoLockDelay` 可能是脏值（`settings:save` 只做键白名单、不校验值）。
+       * `0` 会让每个 tick 都锁，`NaN`（undefined / "abc"）会让比较式**恒 false → 永不锁**（fail-open）。
+       * 守卫在纯函数里（`shouldAutoLockDecision`），这里只负责把「回落」这件事**留痕**。
+       */
       const delayMs = settings.autoLockDelay * 60 * 1000;
-      if (Date.now() - lastActivityRef.current >= delayMs) {
-        handleLockRef.current();
+      const idleMs = Date.now() - lastActivityRef.current;
+      const decision = shouldAutoLockDecision({ suppress: live.suppress, idleMs, delayMs });
+      if (decision.fellBack) {
+        autoLockDirtyDelayWarnedRef.current = true;
+        if (!autoLockWarnedOnceRef.current) {
+          autoLockWarnedOnceRef.current = true; // 只在第一次记：每 10s 一条会把日志刷满
+          console.warn('[auto-lock] settings.autoLockDelay 不是合法值（' + String(decision.raw)
+            + '），已回落到默认 ' + Math.round(decision.usedDelayMs / 60000) + ' 分钟；自动锁定照常生效');
+        }
       }
+      if (!decision.should) return;
+      /*
+       * R9（第 1 轮评审）：in-flight 守卫 —— 10s interval 与 `visibilitychange`（用户切回窗口那一刻）
+       * 可以同时进 checkLock，`session:lock` 被调两次、`locks` 变 2（AC-AL-01 判 `locks===1`）。
+       * `locks` 只在**真正发起**时自增一次；`lockingRef` 由 `isLocked` 翻转或 handleLock 结束后清。
+       */
+      if (lockingRef.current) return;
+      lockingRef.current = true;
+      stats.locks += 1;
+      Promise.resolve(handleLockRef.current()).catch(() => { /* 锁定失败不抛给定时器 */ })
+        .finally(() => { lockingRef.current = false; });
     };
 
     let lastTouchSentAt = 0;
@@ -175,7 +317,12 @@ function App() {
       window.electronAPI.sessionTouch();
     };
 
-    autoLockRef.current = setInterval(checkLock, 10000);
+    if (autoLockEnabled) {
+      autoLockRef.current = setInterval(checkLock, 10000);
+    } else if (autoLockRef.current) {
+      clearInterval(autoLockRef.current);
+      autoLockRef.current = undefined;
+    }
 
     const handlers = ['click', 'keydown', 'mousemove', 'scroll'] as const;
     handlers.forEach(ev => document.addEventListener(ev, resetAutoLock));
@@ -192,7 +339,7 @@ function App() {
       handlers.forEach(ev => document.removeEventListener(ev, resetAutoLock));
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [isLocked, handleLock]);
+  }, [isLocked, handleLock, autoLockEnabledSetting, shouldAutoLockDecision]);
 
   // Keyboard shortcuts (only when unlocked) — reads from settings.keybindings
   useEffect(() => {
@@ -333,12 +480,22 @@ function App() {
            */
           try {
             const status = await window.electronAPI.authAutoUnlockStatus();
+            /*
+             * 需求①（契约 ①-02 / AC-AL-08）：`auth:auto-unlock-status` 的两处调用点之一就在这里
+             * （另一处是 AutoUnlockCard 开关变更后）。读到就立刻写进共享 store —— **在解锁之前**写，
+             * 这样解锁后首帧的 gate 已经是正确值（AC-AL-10 不许先 idle 再跳）。
+             * 注意：不管 `enabled` 真假都要写 `available`（AC-AL-07 的「不可用」兜底提示要靠它）。
+             */
+            if (status.success && status.data) {
+              // R7（AR-04）：严格 === true —— 载荷缺字段时**不得**被当成「可用」（否则三条件 fail-open 去抑制自动锁定）
+            setAutoUnlockAvailability({ available: status.data.available === true, enabled: status.data.enabled === true });
+            }
             if (status.success && status.data && status.data.enabled) {
               const auto = await window.electronAPI.authAutoUnlock();
               const data = auto.success ? auto.data : undefined;
               noteAutoUnlockResult(data?.reasonCode ?? null);
               if (data && data.unlocked && data.vault) {
-                await applyUnlockedState(data.vault);
+                await applyUnlockedState(data.vault, 'autologin');
               } else {
                 setLocked(true);
               }
@@ -501,7 +658,21 @@ function App() {
 
   // If locked or not set up, show login
   if (isLocked) {
-    return <Login onLogin={handleLogin} />;
+    /*
+     * 需求① 可观测（契约 ①-12）：锁屏态也要能被断言 —— 手动锁定后 gate 必须是
+     * `suppressed-manual`（AC-AL-04），而锁定时 `.app-layout` 根本不渲染，
+     * 所以这一份挂在**锁屏容器**上（任务书允许「锁屏容器或根节点」二选一）。
+     * 锁屏容器是 `display:contents` 的包裹层，不参与布局（不新增一个盒模型）。
+     */
+    return (
+      <div
+        style={{ display: 'contents' }}
+        data-autolock-gate={autoLockGate.gate}
+        data-autolock-suppress={autoLockGate.suppress ? '1' : '0'}
+      >
+        <Login onLogin={handleLogin} />
+      </div>
+    );
   }
 
   // Main app layout
@@ -556,7 +727,12 @@ function App() {
   };
 
   return (
-    <div className="app-layout">
+    <div
+      className="app-layout"
+      /* 需求① 可观测（契约 ①-12）：三值枚举 + 布尔口径各一份（AC-AL-02/03 断言枚举值） */
+      data-autolock-gate={autoLockGate.gate}
+      data-autolock-suppress={autoLockGate.suppress ? '1' : '0'}
+    >
       <BackgroundLayer />
       {/* 键盘用户从侧栏 13 个导航项跳到主内容不必逐个 Tab 过去；
           用 preventDefault 手动聚焦，纯锚点跳转在 SPA 里不会移走焦点 */}

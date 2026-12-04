@@ -4,6 +4,7 @@ import {
   HIT_NOTE_IFRAME,
   HIT_NOTE_TRIAL,
   HIT_UI_STATES,
+  hitSummaryOf,
   hitViewOf,
   runLabelOf,
 } from '../hitPanelModel';
@@ -198,6 +199,83 @@ describe('主按钮文案按状态变', () => {
   it('有结论的状态都是「重新校验」', () => {
     for (const s of ['ok', 'multi', 'not-found', 'not-visible', 'iframe-only', 'unsupported'] as const) {
       expect(runLabelOf(s)).toBe('重新校验');
+    }
+  });
+});
+
+/* ================================================================
+   1.40 · 组头摘要（`el-hit` 三态）
+   ----------------------------------------------------------------
+   方案 §3.2 决策 1 的表格逐字要求 `el-hit` 摘要是**动态**三态：
+     未点验 → `验证类 · 未点验`；有结果 → `验证类 · 命中 1`；全未命中 → `验证类 · 未命中`。
+   （本文件只锁「族前缀之后那一截」，族前缀 `验证类 · ` 由 `groupMeta` 拼、另有测试锁。）
+
+   为什么这段必须存在：摘要在**收起态**是唯一可见的结论（组体 `hidden`），
+   它一旦写错，用户看到的是一份「静止的假象」—— 点验跑了 3 条也还写着「不写库」。
+   ================================================================ */
+describe('组头摘要（1.40 / 方案 §3.2 决策 1）：el-hit 三态逐字', () => {
+  it('未点验 → 「未点验」（不是「不写库」，也不是空串）', () => {
+    expect(hitSummaryOf(hitViewOf({}))).toBe('未点验');
+  });
+
+  it('命中 1 → 「命中 1」', () => {
+    expect(hitSummaryOf(hitViewOf({ result: result(facts({ reason: 'ok', total: 1 })) }))).toBe('命中 1');
+  });
+
+  it('未命中 → 「未命中」', () => {
+    expect(hitSummaryOf(hitViewOf({ result: result(facts({ reason: 'not-found', total: 0, found: false })) })))
+      .toBe('未命中');
+  });
+
+  it('多命中用**实际**条数（不是恒定的 1）', () => {
+    // 3 与 7 两档：写死成「命中 1」的实现在这里必红
+    for (const n of [3, 7]) {
+      expect(hitSummaryOf(hitViewOf({ result: result(facts({ reason: 'ok', total: n })) }))).toBe(`命中 ${n}`);
+    }
+  });
+
+  /* ---- 以下 4 条锁「不许说错话」，都是 [A2-4] 的同一条纪律 ---- */
+
+  it('请求在飞 → 说「点验中」，**不许**说成「未命中」或「未点验」', () => {
+    const s = hitSummaryOf(hitViewOf({ busy: true }));
+    expect(s).toBe('点验中…');
+    expect(s).not.toContain('未命中');
+    expect(s).toBe('点验中…');
+  });
+
+  it('失败态 → 只给「失败」，**不许**带任何命中数字（[A2-4]：失败没有事实）', () => {
+    const s = hitSummaryOf(hitViewOf({ fail: { error: '浏览器没起来', code: 'spawn-fail' } }));
+    expect(s).toBe('失败');
+    expect(s).not.toMatch(/\d/); // 不许出现任何数字（命中 0 / 命中 1 都不行）
+  });
+
+  it('命中但不可见 → 既不是「命中 N」也不是「未命中」，要带出不可见这件事', () => {
+    const s = hitSummaryOf(hitViewOf({ result: result(facts({ reason: 'not-visible', total: 2, visible: false })) }));
+    expect(s).toBe('命中 2 · 不可见');
+    expect(s).not.toBe('命中 2');
+    expect(s).not.toContain('未命中');
+  });
+
+  it('会话已结束 → 「会话已结束」（不是「未点验」：用户刚验过，说没验过是假话）', () => {
+    const s = hitSummaryOf(hitViewOf({ session: session({ open: false, sessionId: 'sid-1' }) }));
+    expect(s).toBe('会话已结束');
+  });
+
+  it('12 个状态一个都不许落到空串/undefined（新增状态必须同步这里）', () => {
+    const views = [
+      hitViewOf({}),
+      hitViewOf({ busy: true }),
+      hitViewOf({ fail: { error: 'x', code: 'c' } }),
+      hitViewOf({ session: session({ open: false, sessionId: 'sid-1' }) }),
+      ...ALL_REASONS.map((reason) => hitViewOf({ result: result(facts({ reason, total: reason === 'ok' ? 1 : 0 })) })),
+      hitViewOf({ result: result(facts({ reason: 'ok', total: 5 })) }),
+    ];
+    expect(new Set(views.map((v) => v.state)).size).toBe(HIT_UI_STATES.length);
+    for (const v of views) {
+      const s = hitSummaryOf(v);
+      expect(s.length, v.state).toBeGreaterThan(0);
+      expect(s, v.state).not.toContain('undefined');
+      expect(s, v.state).not.toContain('NaN');
     }
   });
 });

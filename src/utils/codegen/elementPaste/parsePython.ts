@@ -11,7 +11,7 @@
 import type { ElementPasteCandidate } from './types';
 import type { ParsedSegment } from './mapChain';
 import { dedupeCandidates, mapChain } from './mapChain';
-import { scanLine, splitArgs, normKey, unquoteLiteral } from './scan';
+import { scanLine, splitArgs, normKey, unquoteLiteral, regexLiteralOf } from './scan';
 
 /** 顶层关键字实参（`name="登录"`）：返回 `{ kw, pos }` */
 function readArgs(argsRaw: string): { kw: Record<string, string>; pos: string[] } {
@@ -43,8 +43,22 @@ export function pythonSegmentsOfLine(line: string): ParsedSegment[] | null {
     const seg: ParsedSegment = { method: call.camel };
     const first = pos.length ? unquoteLiteral(pos[0]) : null;
     if (call.camel === 'filter') {
-      const hasText = kw.hastext === undefined ? null : unquoteLiteral(kw.hastext);
-      seg.locatorArg = hasText ?? undefined;
+      /*
+       * 1.40（契约 §1.4 ADR-4）：与 JS 同一把尺 —— 先试引号字面量，再试正则字面量。
+       *
+       * ⚠️ Python **没有正则字面量语法**：`has_text=re.compile("^x$")` 首字符不是 `/`，
+       * `regexLiteralOf` 必然返回 `null` → 仍按「认不出」计数（行为不变）。
+       * 这里保留同一段结构是为了三语法**判定顺序一致**，不是为了给 Python 开后门。
+       */
+      const raw = kw.hastext;
+      if (raw !== undefined) {
+        const quoted = unquoteLiteral(raw);
+        if (quoted !== null) seg.locatorArg = quoted;
+        else {
+          const regex = regexLiteralOf(raw);
+          if (regex !== null) seg.regexArg = regex;
+        }
+      }
     } else if (call.camel === 'nth') {
       seg.locatorArg = pos.length ? String(unquoteLiteral(pos[0]) ?? pos[0]).trim() : undefined;
     } else if (call.camel === 'first' || call.camel === 'last') {

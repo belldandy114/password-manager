@@ -67,3 +67,31 @@
 - `.tabs` / `.tab2` 自 1.34.0 起透明化为下划线式，**不再作为玻璃锚点**；锚点迁移与不变量见
   `docs/agents/glass-scan-tab-plan.md` §11。
 
+
+### 代码工具折叠组（1.39.0 · ②⑤）：类名与 token 真源登记
+
+> 1.39 把「元素库-POM」与「OpenAPI 骨架」两页的密集区拆成可折叠组（契约 §2、§5），
+> 组件是 `src/components/codegen/elGroup.tsx` 的 `ElGroup` / `PanelNote`，
+> 折叠状态真源是 `src/components/codegen/panelState.ts`。**按本表取 token，不要改类名**
+> （回归与几何/玻璃门都按 `.el-grp`、`data-pg-*`、`data-el*`、`data-auth*` 定位）。
+
+| 类名 | 用途 | token 落点（`redesign.css` 末尾 1.39.0 段） | 玻璃登记 / 实底判定 |
+|---|---|---|---|
+| `.el-grp` | 折叠组容器（与 `.pnl` 同元素，只做**作用域修饰**，不替换类名体系） | `border:0; border-radius:0; background:transparent; margin-top:var(--sp-4)` | 不进：全程透明，无底可换 |
+| `.el-grp > .el-grp-head` | 组头行：折叠按钮 + 业务工具槽（兄弟节点，不嵌套） | `display:flex; gap:var(--sp-2)` | 不进（无背景） |
+| `.el-grp > .el-grp-head > .pnl-head` | 折叠头（原生 `<button>`，只重置 UA 外观） | `padding: var(--sp-2) 0`、`color: var(--text-1)`、`border-bottom: 1px solid var(--line-subtle)`（仅展开态） | 不进（无背景） |
+| `.el-grp .pnl-meta` | 组头摘要（`data-pg-summary`，收起后仍可见的一行事实） | `--fs-sm` + `--text-2` + `tabular-nums` + `max-width:60%` 单行省略；**背景改 transparent**（原 `.pnl-meta` 是 `--bg-input` 实底胶囊） | 不进；**这一改同时少一处实底**（背景图模式下不用登记） |
+| `.el-grp > .pnl-body[hidden]` | 折叠只做视觉隐藏（常挂，契约 ②-08） | `display:none` | 不进 |
+| `.el-grp .el-hit` | 点验面板进组后去掉「独立块」外边距 | `margin/padding/border-top: 0` | 不进 |
+| `.el-grp .dev-scroll.is-short` | 组内元素表矮档：`300px → 240px`（密度收益，作用域限本组） | `max-height: 240px` | 不进（无背景） |
+| `.el-hit-note-box` | 点验的两条常驻说明合成一个文字块（原为两条 `.dev-banner`） | `--fs-sm` + `--text-2` + `--line-subtle` 上分隔线 + `--lh-normal` | 不进（无背景） |
+| `.el-note` / `.el-note-toggle` / `.el-note-body` | 「口径说明」小字：一行入口（`aria-expanded`）+ 展开后的原文 | `--fs-sm` + `--text-3`（入口）/ `--text-2`（正文）+ `--sp-1/2/3` + `--line-subtle` 左边线 | 不进：两个状态都透明 |
+| `.auth-bare` | 体检面板 bare 模式（标题行交给 `ElGroup`，不出现双层标题） | 仅首行 `margin-bottom: var(--sp-2)` | 不进 |
+
+两条判定口径（与上一节一致，别争）：
+
+1. **`.el-grp` 是作用域修饰类，不是新类名体系**：`.pnl` / `.pnl-head.is-clickable` / `.pnl-caret.is-open` /
+   `.pnl.is-collapsed` 全部照旧复用（契约 ②-11），本段每条规则都以 `.el-grp` 开头，不改 `pages.css` 里被
+   20+ 页面共用的声明。
+2. **本段 0 处字面色值、0 处 `z-index`/`backdrop-filter`/`filter`/`contain`**；改动的唯一「实底」是
+   `.el-grp .pnl-meta` 把 `--bg-input` 胶囊改成透明 —— 方向永远是「实底 → 透明」，不需要登记新白名单。
