@@ -35,6 +35,8 @@ const {
   VISIBLE_PREDICATE_SRC,
   // 1.41.0（F1）：testid 归一与生成器/试跑同一份实现（单一真源在 element-args）
   normalizeTestId,
+  // 1.41.2（K-04）：testid 剥失败且形似的判别与文案（试跑 / 体检 / 点验同源，不各写一份）
+  testIdLookalikeWarning,
   MAX_LOCATOR_LEN: ERR_MAX_LOCATOR_LEN,
   MAX_ROLE_NAME_LEN: ERR_MAX_ROLE_NAME_LEN,
 } = require('./element-args');
@@ -598,7 +600,7 @@ function isHttpUrl(value) {
  * 未解锁时读不到库，若先判「找不到」就会把「没验成」说成「元素不存在」——
  * 这与 [A2-4]「没连上不许写成没命中」是同一类假结论。契约里两条并列，本函数按此定序。
  *
- * @returns {{ok:true, op:string, plan:object|null} | {ok:false, error:string, code:string}}
+ * @returns {{ok:true, op:string, plan:object|null, warnings?:string[]} | {ok:false, error:string, code:string}}
  */
 function validateHitTestArgs(input, ctx) {
   const raw = input && typeof input === 'object' ? input : {};
@@ -667,6 +669,8 @@ function validateHitTestArgs(input, ctx) {
   // 5) 定位值
   plan.kind = normalizeKind(plan.kind); // 6) 脏 kind → css（不报错）
   plan.locator = String(plan.locator === undefined || plan.locator === null ? '' : plan.locator);
+  /** 归一前的原串（K-04 的告警要提示用户实际填的那个值） */
+  const rawLocator = plan.locator;
   /*
    * 1.41.1（评审 K-02）：**归一再判空**，顺序不能反。
    *
@@ -677,6 +681,12 @@ function validateHitTestArgs(input, ctx) {
    * 这是假绿：用户会拿这个结论去判断元素对不对。试跑侧同一输入是 0 命中，两通道结论相反。
    */
   if (plan.kind === 'testid') plan.locator = normalizeTestId(plan.locator);
+  /*
+   * 1.41.2（评审 K-04）：testid 剥失败且形似 → 压一条 warning 进**返回体**（`warnings` 通道，
+   * 与生成侧 `locatorExpr` 的 warnings、试跑侧 `validateTrialArgs().warnings` 同一文案）。
+   * 取的是**归一之前**的原串：剥失败时归一结果与原串相等，但语义上要提示的是用户填的那个。
+   */
+  const lookalike = plan.kind === 'testid' ? testIdLookalikeWarning(rawLocator) : '';
   if (!plan.locator.trim()) return { ok: false, error: ERR_HIT.emptyLocator, code: 'empty-locator' };
   if (plan.locator.length > MAX_LOCATOR_LEN) {
     return { ok: false, error: ERR_HIT.longLocator, code: 'long-locator' };
@@ -693,7 +703,8 @@ function validateHitTestArgs(input, ctx) {
   plan.url = url;
   plan.timeoutMs = Number(raw.timeoutMs);
   plan.budget = computeHitBudget(plan.timeoutMs);
-  return { ok: true, op, plan };
+  // 1.41.2（K-04）：只增一个字段；成功分支的 plan 结构与既有文案零变化
+  return { ok: true, op, plan, warnings: lookalike ? [lookalike] : [] };
 }
 
 /**
@@ -1126,9 +1137,20 @@ const HIT_SCRIPT = `function (argsJson) {
 /** 交给 `Runtime.callFunctionOn` 的参数（JSON 字符串：定位值只走 arguments，不进脚本文本） */
 function buildHitScriptArgs(plan, wantElement) {
   const p = plan || {};
+  const kind = normalizeKind(p.kind);
+  const locator = String(p.locator === undefined || p.locator === null ? '' : p.locator);
   const args = {
-    kind: normalizeKind(p.kind),
-    locator: String(p.locator === undefined || p.locator === null ? '' : p.locator),
+    kind,
+    /*
+     * 1.41.2（评审 A-10 / 台账 B1-19）：testid 在这里**再兜一层归一**，与试跑侧
+     * `buildTrialScript` 的 `itemsNorm`（element-args.js 的 payload 边界）位置对称。
+     *
+     * 为什么非补不可：试跑在 payload 边界替所有调用方兜了一层，点验只信任上游 plan
+     * （`validateHitTestArgs` 自己会归一）。新调用点若直接构造 plan 喂进来，
+     * 同一个值在试跑命中、在点验 0 命中 —— 两通道结论相反的假红会从这条路复发。
+     * 幂等：已归一的值再归一不变（`normalizeTestId('captcha') === 'captcha'`）。
+     */
+    locator: kind === 'testid' ? normalizeTestId(locator) : locator,
     roleName: String(p.roleName || ''),
   };
   if (wantElement === true) args.wantElement = true;

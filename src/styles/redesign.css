@@ -10102,6 +10102,13 @@ html[data-theme='dark'][data-accent='orange'] .btn-primary:hover {
      不改 `--d-row-py` 的原声明 —— 那会让 check-css-dup 多出一条「声明冲突」。
    作用域只到 #codetools-panel-pom（CodeTools 的元素库页签），openapi / audit 两个页签与
    全站另外 20+ 个 `.pnl` 面板一律不受影响。
+
+   ⚠️ 1.41.2（F2 / 台账 17 = SEC-09）：**本块不设 z-index**。
+   这是前提，不是遗漏：元素库的面板（`.pnl`）带 `overflow: hidden`，任何 `position` 弹层
+   留在它的子树里都会被裁掉。所以本文件**不给本块任何元素加 z-index / position: relative**，
+   需要浮在表格之上的东西（例如行内「方法名」弹层）必须用 portal 挂到 `body`，
+   即**留在 `.split` 之外**。若将来有人给本块加了 `position` 或 `z-index`，
+   这条约束就失效，弹层会被裁 —— 所以写在这里当下一次改动的门。
    ================================================================ */
 
 #codetools-panel-pom .el-grp-head {
@@ -10114,6 +10121,10 @@ html[data-theme='dark'][data-accent='orange'] .btn-primary:hover {
   padding: 4px var(--d-panel-px);
   min-height: calc(var(--d-control-h) + 8px);
   font-size: var(--fs-sm);
+  /* 1.41.2（F2 / 台账 15 = A-12）：U2b 那条独立规则合并进来（原来是同一个选择器的第二个规则体，
+     多出一个「声明冲突组」却与注释「避免新增冲突」相悖）。
+     线的语义：两种渲染分支（可折叠 / 不可折叠）都画在 `.el-grp-head` 这一层，必然同高。 */
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 /* 可折叠组：头是 `.el-grp-head` 里的 button */
@@ -10140,8 +10151,11 @@ html[data-theme='dark'][data-accent='orange'] .btn-primary:hover {
    差的那 1px 是 `border-bottom` 画在内层 button 上、而元素表画在 head 自己身上 ——
    同一页两种组头差 1px，肉眼在切换折叠时会看到基线轻微跳动。
    修法：把线统一画在 `.el-grp-head` 这一层，内层 button 不画。两条渲染分支（可折叠 / 不可折叠）
-   命中同一个选择器，因此必然同高。 */
-#codetools-panel-pom .el-grp-head { border-bottom: 1px solid var(--line-subtle); }
+   命中同一个选择器，因此必然同高。
+
+   1.41.2（F2 / 台账 15 = A-12）：上面那条 `border-bottom` 已**合并进** `.el-grp-head` 的
+   主规则体（同一选择器写两个规则体会多算一个「声明冲突组」，而本段的初衷正是「避免新增冲突」）。
+   这里只保留「内层 button 不画线」这一条 —— 它作用在**另一个**选择器上，必须独立存在。 */
 #codetools-panel-pom .el-grp-head > .pnl-head { border-bottom: 0; }
 
 /* ---- 1.41 · L-2：左栏「页面列表」吸顶 ----
@@ -10153,7 +10167,13 @@ html[data-theme='dark'][data-accent='orange'] .btn-primary:hover {
   position: sticky;
   top: 8px;
   max-height: calc(100vh - 140px);
-  overflow-y: auto;
+  /* 1.41.2（F2 / 台账 16 = K-12）：显式写 `auto hidden`。
+     原来只写 `overflow-y: auto`，按 CSS 规范 `overflow-x` 的计算值会跟着变成 auto ——
+     于是左栏多出一条「内容宽了 1px 就出现」的横向滚动条，而且它与 `.dev-list` 的双层滚动叠加，
+     鼠标滚轮落在哪一层取决于指针位置，体验上像「滚不动」。
+     显式给 `hidden` 才能让「只纵向滚」这件事写在代码里，而不是靠规范默认值推出来。
+     （`hidden` 不会裁掉纵向内容：两轴独立。） */
+  overflow: auto hidden;
 }
 
 /* ---- 1.41 · U3：页面列表的名称按钮塌到 16px ----
@@ -10178,4 +10198,77 @@ html[data-theme='dark'][data-accent='orange'] .btn-primary:hover {
    改原声明 = 全站行距一起变。 */
 #codetools-panel-pom #pg-body-el-table {
   --d-row-py: 6px;
+}
+
+/* ================================================================
+   元素库 1.41.2 · F2：行内「方法名」按钮（台账 12 = A-03 界面半边）
+   ----------------------------------------------------------------
+   为什么加在这里（redesign.css 末尾）而不是 global/pages：
+   三份样式表按 global → pages → redesign 顺序加载，同名选择器重复很多（详见 AGENTS.md）。
+   新样式一律追加在最后加载的这份末尾，靠**特异的页面作用域**+**类名前缀**避免与既有规则打架。
+
+   为什么必须 ≥ 24×24（WCAG 2.5.8 点击目标下限）：
+   名称格里已经有一个 input，按钮只能挤在右侧；行内小按钮（`btn-sm`）默认高 22~26px，
+   若再被 flex 压缩就会掉到 20px 以下，鼠标/触屏都难点。这里显式写死 24×24 与
+   `flex: none`（不许被 input 抢空间），并保持 4px 圆角（与 `btn-sm` 体系一致）。
+
+   ⚠️ 与上一条约束的关系：本类是**按钮**不是弹层，不设 z-index / position
+   （弹层走 portal 到 body，见 ElementTable.tsx 的 MethodNameDialog）。
+   ================================================================ */
+#codetools-panel-pom .el-mn-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--text-dim);
+}
+
+/* 已显式命名的行：按钮带一点存在感，让「这条被显式命名过」一眼可辨（不新增色值，复用 --accent）。 */
+#codetools-panel-pom .el-mn-btn[data-named='1'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+#codetools-panel-pom .el-mn-btn:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+#codetools-panel-pom .el-mn-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* 390px（窄屏）：名称格里的按钮不抢输入框的宽度，输入框允许收缩到 0 以下（`min-width: 0`
+   已内联写在 input 上），按钮恒 24px 不动 —— 保证窄屏点击目标不缩水。 */
+@media (max-width: 480px) {
+  #codetools-panel-pom .el-mn-btn {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+}
+
+/* ---- 1.41.2 · F2：「来源」列 nowrap + ellipsis（台账 13 = K-11 的几何半边）----
+   为什么需要这一条（与上面 t22 的 `white-space: normal` 不矛盾）：
+   t22 把 `td[data-col]` 改回换行，是因为**「上次校验」**列要显示
+   「未校验（pw 链需在 Playwright 中验证）」这种必须完整可见的句子 —— 那里 nowrap 才是病根。
+   「来源」列不同：它的内容已在 JS 侧截成 ≤6 码元 + `…`（`shortSourceLabel`），
+   完整清单走 `title`。所以这里给来源列单独恢复 `nowrap + ellipsis`：
+   即便将来有人在 JS 侧放宽截断长度，列宽 96px 也只会省略而**不会折行破行高**（46 → ~60）。
+
+   ⚠️ 特异性：既有规则 `.dev-scroll > .tbl tbody tr:has(select) > td[data-col]`
+   是 (0,3,1)+`:has` 实参，比裸 `td[data-col="source"]` 高。所以这里复用**同一条前缀**
+   并把末段换成 `td[data-col="source"]`（多一个属性选择器）→ 必然压过它，不靠加载顺序。 */
+.dev-scroll > .tbl tbody tr:has(select) > td[data-col='source'] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

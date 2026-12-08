@@ -1,0 +1,83 @@
+# 元素库页排版测量（真机）
+视口 1384×761｜页面高 761px｜水平溢出 0px
+
+## 0. 左右分栏
+.split display=grid cols=248px 822px gap=16px
+容器 x=260 y=-563.97 w=1086
+左栏 x=260 y=8 w=248 h=177
+右栏 x=524 y=-563.97 w=822 h=1288.81
+表格行高: [47,47,47,47,47,47]
+
+## 1. 字号分布（元素库页可见文本）
+| px | 出现次数 | 样例 |
+|---|---|---|
+| 12.5 | 61 | 新建页面 / 登录页 |
+| 11.5 | 27 | 3/200 / 8 |
+| 15 | 4 | 页面 / 元素表 |
+| 13.5 | 1 | 还没验过：点「▶ 校验」会在你的浏览器里打开 |
+
+## 2. 按钮高度分布
+- 34px × 28
+- 24px × 6
+
+### 2b. 非 34px 按钮明细（高度档位不一致的元凶）
+- h=24 w=123.14 fs=12.5 pad=0px minH=24px :: 「登录页」
+- h=24 w=123.14 fs=12.5 pad=0px minH=24px :: 「用户管理列表页（后台）」
+- h=24 w=123.14 fs=12.5 pad=0px minH=24px :: 「空页面」
+- h=24 w=88.5 fs=12.5 pad=0px 8px minH=24px :: 「口径说明」
+- h=24 w=242.94 fs=12.5 pad=0px 8px minH=24px :: 「点验口径 · 登录请在试跑/体检」
+- h=24 w=88.5 fs=12.5 pad=0px 8px minH=24px :: 「口径说明」
+
+## 3. 元素表
+行数 8｜scrollW 996 clientW 996 → 溢出 0px
+| 列 | 宽 |
+|---|---|
+| 名称 | 176 |
+| 定位器 | 248 |
+| 类型 | 160 |
+| 可访问名 | 140 |
+| 来源 | 96 |
+| 上次校验 | 132 |
+|  | 44 |
+
+## 4. 表格内输入控件实际宽度
+- input w=144 fs=12.5 value=账号输入框
+- input w=216 fs=12.5 value=#account
+- select w=128 fs=12.5 value=css
+- input w=144 fs=12.5 value=密码输入框
+- input w=216 fs=12.5 value=#password
+- select w=128 fs=12.5 value=css
+- input w=144 fs=12.5 value=登录按钮
+- input w=216 fs=12.5 value=button
+- select w=128 fs=12.5 value=role
+- input w=108 fs=12.5 value=登录
+- input w=144 fs=12.5 value=记住我
+- input w=216 fs=12.5 value=记住登录状态（三十天内免登录）
+- select w=128 fs=12.5 value=text
+- input w=144 fs=12.5 value=邮箱占位
+
+## 5. 被裁切/溢出的文本
+- [123 < 138] dev-list-name :: 用户管理列表页（后台） (ov=ellipsis, ws=nowrap)
+
+## 6. 折叠组头
+- 43px｜btn 3｜元素表编辑类 · 8/200 个元素 · 子串匹配 4 条 解析规则
+- 23.25px｜btn 0｜元素表
+- 43px｜btn 1｜点验验证类 · 未点验
+- 34px｜btn 0｜点验验证类 · 未点验
+- 43px｜btn 1｜登录态体检验证类 · 未体检
+- 34px｜btn 0｜登录态体检验证类 · 未体检
+
+## 7. 区块纵向位置与高度
+- top -563.97 h 661.25｜pnl el-grp
+- top -558.97 h 34｜tool-inline
+- top -325.72 h 34｜tool-inline mt-16
+- top -283.72 h 34｜tool-inline mt-8
+- top 58.28 h 24｜el-note
+- top 97.28 h 210.94｜pnl el-grp
+- top 269.22 h 24｜el-note
+- top 308.22 h 347.25｜pnl el-grp
+- top 366.22 h 34｜tool-inline
+- top 408.22 h 24｜el-note
+- top 440.22 h 54.75｜dev-banner is-warn mt-8
+- top 504.97 h 34｜tool-inline mt-8
+- top 663.47 h 61.38｜tool-inline mt-8

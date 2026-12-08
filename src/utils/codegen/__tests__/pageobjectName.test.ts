@@ -9,8 +9,10 @@
  *   `methodName` → 元素名（ASCII 或中文词表）→ 按 kind 从定位器 / 可访问名取 → `element`
  */
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 
-import { generatePageObject, type PomElement } from '../pageobject';
+import { generatePageObject, effectiveAccessibleName, type PomElement } from '../pageobject';
 
 /** 生成物里所有 `public Locator xxx()` 的方法名，按出现顺序 */
 function methodNames(elements: PomElement[], over: Record<string, unknown> = {}): string[] {
@@ -23,6 +25,25 @@ function methodNames(elements: PomElement[], over: Record<string, unknown> = {})
   });
   if (!r.ok) throw new Error(r.error);
   return [...r.files[0].content.matchAll(/public Locator (\w+)\(\)/g)].map((m) => m[1]);
+}
+
+/** 生成物 + 告警（既有 `methodNames` 只取名字，本批断言大量依赖 warnings） */
+function genOf(elements: PomElement[], over: Record<string, unknown> = {}): {
+  names: string[]; warnings: string[]; content: string;
+} {
+  const r = generatePageObject({
+    className: 'ProbePage',
+    baseUrl: 'https://x.example.com',
+    pageName: '探针页',
+    elements,
+    ...over,
+  });
+  if (!r.ok) throw new Error(r.error);
+  return {
+    names: [...r.files[0].content.matchAll(/public Locator (\w+)\(\)/g)].map((m) => m[1]),
+    warnings: r.warnings,
+    content: r.files[0].content,
+  };
 }
 
 function one(el: PomElement): string {
@@ -180,3 +201,383 @@ describe('重名与回归', () => {
     expect(one({ name: 'page', locator: '#a', kind: 'css' })).toBe('page2');
   });
 });
+
+/* ================================================================
+   1.41.2（F1）· 本批 11 条命名链路条目
+   ================================================================ */
+
+describe('A-02：空元素名不再被字面量 element 劫持，落到 kind 名', () => {
+  it("空名 + kind:'text' 且文本 locator 取不到词 → text（不是 element / element2）", () => {
+    // locator 是纯符号：asciiTokens 取不到任何 token → 必须落 kind 名
+    const { names, warnings, content } = genOf([
+      { name: '', locator: '—', kind: 'text' },
+    ]);
+    expect(names).toEqual(['text']);
+    // 注释里的展示名用占位，不再写空串
+    expect(content).toContain('元素：(未命名)');
+    // 退化是真退化，必须告警
+    expect(warnings.join('\n')).toContain('推断不出语义');
+  });
+
+  it("空名 + kind:'text' 但文本本身有语义 → 走 kindTokens（证明不是「空名一律 kind 名」）", () => {
+    expect(methodNames([{ name: '', locator: '确定', kind: 'text' }])).toEqual(['ok']);
+    expect(methodNames([{ name: '', locator: 'div > div', kind: 'text' }])).toEqual(['divDiv']);
+  });
+
+  it("空名 + kind:'css' 且无 #id/.class/[attr=v] → css", () => {
+    expect(methodNames([{ name: '', locator: 'div > div', kind: 'css' }])).toEqual(['css']);
+  });
+
+  it("空名但 css 有 #id → 走 kindTokens 得 x（证明不是「空名一律 kind 名」）", () => {
+    expect(methodNames([{ name: '', locator: '#x', kind: 'css' }])).toEqual(['x']);
+  });
+
+  it('两条空名同类元素：kind 名 + 序号，且不谎报唯一（真连号就写连号）', () => {
+    const { names, warnings } = genOf([
+      { id: 'a', name: '', locator: '—', kind: 'text' },
+      { id: 'b', name: '', locator: '–', kind: 'text' },
+    ]);
+    // 真连号：text / text2 —— 判据要求「输出与注释口径一致」，不是强行不连号；
+    // 序号按 id 升序（a < b），输出仍按数组原序
+    expect(names).toEqual(['text', 'text2']);
+    expect(warnings.join('\n')).toContain('元素名重复');
+  });
+});
+
+describe('A-04 / K-07：显式名先预占，后缀不跟表内位置走', () => {
+  it('三条 [按钮, 按钮, 显式 button2] → button / button3 / button2（不出现 button22）', () => {
+    const { names, warnings } = genOf([
+      { name: '按钮', locator: '#a', kind: 'css' },
+      { name: '按钮', locator: '#b', kind: 'css' },
+      { name: '按钮', locator: '#c', kind: 'css', methodName: 'button2' },
+    ]);
+    expect(names).toEqual(['button', 'button3', 'button2']);
+    expect(names).not.toContain('button22');
+    // 只有被挤开的那一条产生重复告警
+    expect(warnings.filter((w) => w.includes('元素名重复'))).toHaveLength(1);
+  });
+
+  it('反序 [显式 button2, 按钮, 按钮] → button2 / button / button3', () => {
+    expect(methodNames([
+      { name: '按钮', locator: '#a', kind: 'css', methodName: 'button2' },
+      { name: '按钮', locator: '#b', kind: 'css' },
+      { name: '按钮', locator: '#c', kind: 'css' },
+    ])).toEqual(['button2', 'button', 'button3']);
+  });
+
+  it('显式与推断撞名时显式赢', () => {
+    expect(methodNames([
+      { name: '按钮', locator: '#a', kind: 'css' },
+      { name: 'x', locator: '#b', kind: 'css', methodName: 'button' },
+    ])).toEqual(['button2', 'button']);
+  });
+
+  it('排列不变性：同一组元素任意排列，逐元素方法名完全相同（按 id 索引）', () => {
+    const els: PomElement[] = [
+      { id: 'e1', name: '按钮', locator: '#a', kind: 'css' },
+      { id: 'e2', name: '按钮', locator: '#b', kind: 'css' },
+      { id: 'e3', name: '按钮', locator: '#c', kind: 'css' },
+    ];
+    const idOf = (order: PomElement[]) => {
+      const { names } = genOf(order);
+      // names 按输出顺序（= 数组原序），映射回 id
+      return order.map((el, i) => [el.id, names[i]] as const).sort();
+    };
+    const a = idOf(els);
+    const b = idOf([els[2], els[0], els[1]]);
+    const c = idOf([els[1], els[2], els[0]]);
+    expect(b).toEqual(a);
+    expect(c).toEqual(a);
+  });
+
+  it('在数组中间插入一条 key 更大的重名元素 → 已有的逐字不变', () => {
+    const base: PomElement[] = [
+      { id: 'a', name: '按钮', locator: '#a', kind: 'css' },
+      { id: 'b', name: '按钮', locator: '#b', kind: 'css' },
+    ];
+    expect(methodNames(base)).toEqual(['button', 'button2']);
+    // 插到中间，id 'z' 码元最大 → 排在同组最后
+    const after = methodNames([base[0], { id: 'z', name: '按钮', locator: '#z', kind: 'css' }, base[1]]);
+    expect(after[0]).toBe('button');
+    expect(after[1]).toBe('button3');
+    expect(after[2]).toBe('button2');
+  });
+
+  it('插入 key 最小的同名元素 → 该组整体 +1（已知行为，锁住防顺手优化）', () => {
+    const names = methodNames([
+      { id: 'a', name: '按钮', locator: '#a', kind: 'css' },
+      { id: '0', name: '按钮', locator: '#0', kind: 'css' },
+      { id: 'b', name: '按钮', locator: '#b', kind: 'css' },
+    ]);
+    // '0' < 'a' < 'b' → 0 拿 button，a 拿 button2，b 拿 button3
+    expect(names).toEqual(['button2', 'button', 'button3']);
+  });
+
+  it('缺 id 时按 name|locator 派生 key（同名同定位器用下标兜底，结果确定）', () => {
+    const els: PomElement[] = [
+      { name: '按钮', locator: '#a', kind: 'css' },
+      { name: '按钮', locator: '#a', kind: 'css' },
+    ];
+    const forward = methodNames(els);
+    const reversed = methodNames([els[1], els[0]]);
+    expect(forward).toEqual(['button', 'button2']);
+    expect(new Set(reversed)).toEqual(new Set(['button', 'button2']));
+    expect(reversed).toEqual(['button', 'button2']);
+  });
+
+  it('显式 methodName 重复：第二个起加序号 + 一条显式重复告警', () => {
+    const { names, warnings } = genOf([
+      { id: 'a', name: '甲', locator: '#a', kind: 'css', methodName: 'dup' },
+      { id: 'b', name: '乙', locator: '#b', kind: 'css', methodName: 'dup' },
+    ]);
+    // 按 id 升序：a 先占 dup、b 得 dup2；输出仍按数组原序
+    expect(names).toEqual(['dup', 'dup2']);
+    expect(warnings.join('\n')).toContain('显式方法名重复');
+  });
+
+  it('显式写保留名 open → open2 + 告警，生成物仍只有一个 public void open()', () => {
+    const { names, warnings, content } = genOf([
+      { name: 'x', locator: '#a', kind: 'css', methodName: 'open' },
+    ]);
+    expect(names).toEqual(['open2']);
+    expect(warnings.join('\n')).toContain('显式方法名重复');
+    expect((content.match(/public void open\(\)/g) || [])).toHaveLength(1);
+  });
+
+  it('输出方法体顺序 = 数组原序（只有名字受 key 影响）', () => {
+    const { content } = genOf([
+      { id: 'zz', name: '甲', locator: '#a', kind: 'css' },
+      { id: 'aa', name: '乙', locator: '#b', kind: 'css' },
+    ]);
+    expect(content.indexOf('元素：甲')).toBeLessThan(content.indexOf('元素：乙'));
+  });
+});
+
+describe('A-05：url 不再被当冲突名预占', () => {
+  it("元素名 'url' → 方法名 url，warnings 里没有「元素名重复」", () => {
+    const { names, warnings } = genOf([{ name: 'url', locator: '#u', kind: 'css' }]);
+    expect(names).toEqual(['url']);
+    expect(warnings.join('\n')).not.toContain('元素名重复');
+    expect(warnings).toHaveLength(0);
+  });
+
+  it("同页另有元素名 'open' → open2 + 1 条告警（保留名仍生效）", () => {
+    const { names, warnings } = genOf([
+      { name: 'url', locator: '#u', kind: 'css' },
+      { name: 'open', locator: '#o', kind: 'css' },
+    ]);
+    expect(names).toEqual(['url', 'open2']);
+    expect(warnings.filter((w) => w.includes('元素名重复'))).toHaveLength(1);
+  });
+});
+
+describe('A-07 / K-09：单字词「行」「列」命中后原串仍有残余就丢弃该词', () => {
+  it('「行为日志」不再得到 row* 系列', () => {
+    const name = one({ name: '行为日志', locator: 'div.log', kind: 'css' });
+    expect(name).not.toMatch(/^row/);
+    expect(name).not.toBe('row');
+  });
+
+  it('「执行记录」「银行账号」同样不吃 row / col', () => {
+    for (const n of ['执行记录', '银行账号']) {
+      expect(one({ name: n, locator: 'div.x', kind: 'css' })).not.toMatch(/^(row|col)/);
+    }
+  });
+
+  it('「表格行」仍得到 tableRow 系（正文命中不误伤）', () => {
+    expect(one({ name: '表格行', locator: 'div.tr', kind: 'css' })).toBe('tableRow');
+  });
+
+  it('「行」单独出现仍得到 row（整串就是那个词）', () => {
+    expect(one({ name: '行', locator: 'div.tr', kind: 'css' })).toBe('row');
+  });
+
+  it('「列」单独 / 「列」在末尾（首行首列）仍可用', () => {
+    expect(one({ name: '列', locator: 'div.td', kind: 'css' })).toBe('col');
+    expect(one({ name: '首列', locator: 'div.td', kind: 'css' })).toContain('col');
+  });
+});
+
+describe('K-06：同类兜底元素的输出与注释口径一致（不谎报唯一）', () => {
+  it('两条无词可推的 text 元素 → text / text2，注释如实说退化而非唯一', () => {
+    const { names, warnings, content } = genOf([
+      { id: 'a', name: '𠮷', locator: '𠮷', kind: 'text' },
+      { id: 'b', name: '𠮷𠮷', locator: '𠮷𠮷', kind: 'text' },
+    ]);
+    expect(names).toEqual(['text', 'text2']);
+    const deg = warnings.find((w) => w.includes('推断不出语义'));
+    expect(deg).toBeDefined();
+    // 判据：注释与本文件的告警都不出现「唯一 / 不会连号」这类谎报
+    expect(deg as string).not.toContain('唯一');
+    expect(content).not.toContain('不会连号');
+    expect(content).not.toContain('天然唯一');
+  });
+
+  it('源码注释里不再声称「三者在同一份文件里天然唯一，不会连号」', () => {
+    const src = fs.readFileSync(
+      path.join(process.cwd(), 'src', 'utils', 'codegen', 'pageobject.ts'), 'utf8',
+    );
+    expect(src).not.toContain('天然唯一，不会连号');
+  });
+});
+
+describe('K-08：超长名截断压 warning，4 字节字符不多吃预算', () => {
+  it('>200 码元的名字截断时压一条 warning（不静默）', () => {
+    const long = 'a'.repeat(240);
+    const { warnings } = genOf([{ name: long, locator: '#a', kind: 'css' }]);
+    expect(warnings.some((w) => w.includes('截断') || w.includes('过长'))).toBe(true);
+  });
+
+  it('恰好 200 码元不告警（边界不过敏）', () => {
+    const { warnings } = genOf([{ name: 'a'.repeat(200), locator: '#b', kind: 'css' }]);
+    expect(warnings.some((w) => w.includes('截断') || w.includes('过长'))).toBe(false);
+  });
+
+  it('4 字节字符（𠮷）按码元计数，不吃额外预算', () => {
+    // 𠮷 是 1 个码元（surrogate pair 算 2 个 UTF-16 单元），这里用「嵌在 ASCII 词表串里」的形态
+    const name = '登录' + '\u{20BB7}'.repeat(50) + '按钮';
+    const { warnings } = genOf([{ name, locator: '#c', kind: 'css' }]);
+    // 102 码元 < 200：不截断、不告警
+    expect(warnings.some((w) => w.includes('截断') || w.includes('过长'))).toBe(false);
+  });
+
+  it('超长名的生成物仍合法（能拿到方法名）', () => {
+    const { names } = genOf([{ name: 'a'.repeat(240), locator: '#a', kind: 'css' }]);
+    expect(names).toHaveLength(1);
+    expect(names[0]).toMatch(/^[A-Za-z_$][A-Za-z0-9_$]*$/);
+    // 不许生成 240 字符的巨型方法名
+    expect(names[0].length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe('A-11：有效可访问名三处同源（roleName || displayName）', () => {
+  it('effectiveAccessibleName：roleName 优先，trim 后为空退 displayName', () => {
+    expect(effectiveAccessibleName({ name: '登录按钮', locator: 'button', kind: 'role', roleName: '登录' })).toBe('登录');
+    expect(effectiveAccessibleName({ name: '登录按钮', locator: 'button', kind: 'role', roleName: '' })).toBe('登录按钮');
+    expect(effectiveAccessibleName({ name: '登录按钮', locator: 'button', kind: 'role', roleName: '   ' })).toBe('登录按钮');
+    expect(effectiveAccessibleName({ name: '登录按钮', locator: 'button', kind: 'role' })).toBe('登录按钮');
+  });
+
+  it('role 且 roleName 为空 → 取名按 displayName（loginButton，不是 role/button）', () => {
+    expect(one({ name: '登录按钮', locator: 'button', kind: 'role', roleName: '' })).toBe('loginButton');
+  });
+
+  it('三处同源：setName / 注释 name= / 方法名来自同一个有效可访问名', () => {
+    const { names, content } = genOf([
+      { name: '登录按钮', locator: 'button', kind: 'role', roleName: '' },
+    ]);
+    expect(names).toEqual(['loginButton']);
+    expect(content).toContain('setName("登录按钮")');
+    expect(content).toContain('name=登录按钮');
+  });
+
+  it('roleName 非空时三处都取 roleName（不被 displayName 抢）', () => {
+    const { names, content } = genOf([
+      { name: '登录按钮', locator: 'button', kind: 'role', roleName: '登录' },
+    ]);
+    expect(names).toEqual(['loginButton']);
+    expect(content).toContain('setName("登录")');
+    expect(content).toContain('name=登录');
+  });
+});
+
+describe('A-13：xpath 带谓词也能抽末段语义', () => {
+  it('//div[@id="login"] → login', () => {
+    expect(one({ name: '控件', locator: '//div[@id="login"]', kind: 'xpath' })).toBe('login');
+  });
+
+  it("//section[@class='panel'] → panel", () => {
+    expect(one({ name: '控件', locator: "//section[@class='panel']", kind: 'xpath' })).toBe('panel');
+  });
+
+  it('//button[.//span] 这类无末段名 → 退回 kind 名 xpath', () => {
+    expect(one({ name: '𠮷', locator: '//button[.//span]', kind: 'xpath' })).toBe('xpath');
+  });
+
+  it('既有形态不变：//table/tbody/tr → tr', () => {
+    expect(one({ name: '控件', locator: '//table/tbody/tr', kind: 'xpath' })).toBe('tr');
+  });
+});
+
+describe('K-10：pw 链取名（纯数字 / 转义引号 / 正则字面量）', () => {
+  it("hasText: '共 20 条' 不产出纯数字方法名", () => {
+    const name = one({
+      name: '控件',
+      locator: "page.getByRole('listitem').filter({ hasText: '共 20 条' })",
+      kind: 'pw',
+    });
+    expect(name).not.toMatch(/^_?\d+$/);
+    expect(name).toMatch(/[A-Za-z]/);
+  });
+
+  it("name: \"O'Reilly\" 能得到 oreilly", () => {
+    expect(one({
+      name: '控件',
+      locator: "page.getByRole('heading', { name: \"O'Reilly\" })",
+      kind: 'pw',
+    })).toBe('oreilly');
+  });
+
+  it('hasText: /^全部$/ 参与取名（正则字面量也能取到值）', () => {
+    expect(one({
+      name: '控件',
+      locator: 'page.getByRole(\'row\').filter({ hasText: /^全部$/ })',
+      kind: 'pw',
+    })).toBe('all');
+  });
+
+  it('链尾 last-match 优先（多个 hasText 时取最后一个）', () => {
+    expect(one({
+      name: '控件',
+      locator: "page.getByRole('row').filter({ hasText: '甲' }).filter({ hasText: '保存' })",
+      kind: 'pw',
+    })).toBe('save');
+  });
+});
+
+describe('SEC-03：敏感片段压 warning 且不改写生成物原串', () => {
+  /*
+   * ⚠️ 夹具取值一律用 **RFC 5737 文档保留段**（192.0.2.0/24 / 198.51.100.0/24 / 203.0.113.0/24），
+   * 不用 RFC 1918 的私有网段（10/8、172.16/12、192.168/16）：
+   * ① 它们是合成夹具，不该长得和真实内网地址一样（`scripts/check-privacy.js` 的门分不出两者）；
+   * ② AGENTS.md 要求示例一律用保留地址。
+   * SEC-03 的判据是「**任意 IPv4 形状**就压告警」（`IPV4_RE` 不区分网段），所以换段不影响用例意图。
+   */
+  it('元素名含 IPv4 → 压一条 warning，方法名/注释仍是原串派生', () => {
+    const { names, warnings, content } = genOf([
+      { name: '192.0.2.44 入口', locator: '#a', kind: 'css' },
+    ]);
+    expect(warnings.join('\n')).toContain('敏感');
+    // 不改写：注释里仍是用户原串
+    expect(content).toContain('元素：192.0.2.44 入口');
+    expect(names).toHaveLength(1);
+  });
+
+  it('定位器含 token= → 压 warning，定位器原样进生成物', () => {
+    const { warnings, content } = genOf([
+      { name: '接口', locator: 'a[href="/x?token=abc123"]', kind: 'css' },
+    ]);
+    expect(warnings.join('\n')).toContain('敏感');
+    expect(content).toContain('a[href="/x?token=abc123"]');
+  });
+
+  it('长十六进制片段 → 压 warning', () => {
+    const { warnings } = genOf([
+      { name: '卡片', locator: '#c', kind: 'css' },
+      { name: 'a3f5c9d1b7e24680', locator: '#d', kind: 'css' },
+    ]);
+    expect(warnings.join('\n')).toContain('敏感');
+  });
+
+  it('正常元素名不误报', () => {
+    const { warnings } = genOf([{ name: '登录按钮', locator: '#login', kind: 'css' }]);
+    expect(warnings.join('\n')).not.toContain('敏感');
+  });
+
+  it('SEC-03 只提示、不改写：定位器字面量逐字保留', () => {
+    const loc = 'https://198.51.100.5/api?token=deadbeef';
+    const { content } = genOf([{ name: '接口', locator: loc, kind: 'css' }]);
+    expect(content).toContain(`page.locator("${loc}")`);
+  });
+});
+

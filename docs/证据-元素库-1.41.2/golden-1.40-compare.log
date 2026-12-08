@@ -1,0 +1,164 @@
+# golden 1.40 对照 · 原始输出（Q2 / 台账条目 28）
+# 生成时间：2026-12-08（取证时点）
+# 快照来源：63eed6b（feat(1.40)），落盘目录 docs/证据-元素库-1.41.2/golden-1.40/
+# 对照对象：src/utils/__tests__/__golden__/pom/（当前工作区）
+
+### A. 默认（全部脱敏）
+$ node docs/证据-元素库-1.41.2/compare-golden-140.mjs 
+✓ pom-admin-table: 脱敏后 0 差异（50 行）
+✓ pom-escape-backslash: 脱敏后 0 差异（44 行）
+✓ pom-label: 脱敏后 0 差异（39 行）
+✓ pom-login-page: 脱敏后 0 差异（55 行）
+✓ pom-role-name: 脱敏后 0 差异（40 行）
+✓ pom-testid: 脱敏后 0 差异（39 行）
+
+脱敏规则：m1a + m1b + m2 + m3
+汇总：6 份 / 差异 0 行 / 异常 0 份
+判定：通过（除方法名与 role 注释 name= 外无漂移）
+exit=0
+
+### B. 反证：去掉 m1b（javadoc 用法行脱敏）
+$ node docs/证据-元素库-1.41.2/compare-golden-140.mjs --no-mask=m1b
+✓ pom-admin-table: 脱敏后 0 差异（50 行）
+✗ pom-escape-backslash: 脱敏后 1 行差异
+    第 15 行
+      1.40 原行：" * page.pathHint().click();"
+      1.40 脱敏：" * page.pathHint().click();"
+      当前原行：" * page.pathHint2().click();"
+      当前脱敏：" * page.pathHint2().click();"
+✓ pom-label: 脱敏后 0 差异（39 行）
+✓ pom-login-page: 脱敏后 0 差异（55 行）
+✓ pom-role-name: 脱敏后 0 差异（40 行）
+✓ pom-testid: 脱敏后 0 差异（39 行）
+
+脱敏规则：m1a + m2 + m3　关闭：m1b
+汇总：6 份 / 差异 1 行 / 异常 1 份
+判定：不通过（见上方逐行差异）
+exit=1
+
+### C. 反证：去掉 m1a+m1b（方法名行全部不脱敏）
+$ node docs/证据-元素库-1.41.2/compare-golden-140.mjs --no-mask=m1a,m1b
+✓ pom-admin-table: 脱敏后 0 差异（50 行）
+✗ pom-escape-backslash: 脱敏后 3 行差异
+    第 15 行
+      1.40 原行：" * page.pathHint().click();"
+      1.40 脱敏：" * page.pathHint().click();"
+      当前原行：" * page.pathHint2().click();"
+      当前脱敏：" * page.pathHint2().click();"
+    第 35 行
+      1.40 原行："    public Locator pathHint() {"
+      1.40 脱敏："    public Locator pathHint() {"
+      当前原行："    public Locator pathHint2() {"
+      当前脱敏："    public Locator pathHint2() {"
+    第 40 行
+      1.40 原行："    public Locator pathHint2() {"
+      1.40 脱敏："    public Locator pathHint2() {"
+      当前原行："    public Locator pathHint() {"
+      当前脱敏："    public Locator pathHint() {"
+✓ pom-label: 脱敏后 0 差异（39 行）
+✓ pom-login-page: 脱敏后 0 差异（55 行）
+✓ pom-role-name: 脱敏后 0 差异（40 行）
+✓ pom-testid: 脱敏后 0 差异（39 行）
+
+脱敏规则：m2 + m3　关闭：m1a,m1b
+汇总：6 份 / 差异 3 行 / 异常 1 份
+判定：不通过（见上方逐行差异）
+exit=1
+
+### D. 反证：去掉 m2（role 注释 name= 段）
+$ node docs/证据-元素库-1.41.2/compare-golden-140.mjs --no-mask=m2
+✗ pom-admin-table: 脱敏后 1 行差异
+    第 45 行
+      1.40 原行："    /** 元素：详情链接（role=link） */"
+      1.40 脱敏："    /** 元素：详情链接（role=link） */"
+      当前原行："    /** 元素：详情链接（role=link name=查看详情） */"
+      当前脱敏："    /** 元素：详情链接（role=link name=查看详情） */"
+✓ pom-escape-backslash: 脱敏后 0 差异（44 行）
+✓ pom-label: 脱敏后 0 差异（39 行）
+✗ pom-login-page: 脱敏后 1 行差异
+    第 45 行
+      1.40 原行："    /** 元素：登录按钮（role=button） */"
+      1.40 脱敏："    /** 元素：登录按钮（role=button） */"
+      当前原行："    /** 元素：登录按钮（role=button name=登录） */"
+      当前脱敏："    /** 元素：登录按钮（role=button name=登录） */"
+✗ pom-role-name: 脱敏后 1 行差异
+    第 35 行
+      1.40 原行："    /** 元素：登录按钮（role=button） */"
+      1.40 脱敏："    /** 元素：登录按钮（role=button） */"
+      当前原行："    /** 元素：登录按钮（role=button name=登录） */"
+      当前脱敏："    /** 元素：登录按钮（role=button name=登录） */"
+✓ pom-testid: 脱敏后 0 差异（39 行）
+
+脱敏规则：m1a + m1b + m3　关闭：m2
+汇总：6 份 / 差异 3 行 / 异常 3 份
+判定：不通过（见上方逐行差异）
+exit=1
+
+### E. 反证：去掉 m3（注释反斜杠还原）
+$ node docs/证据-元素库-1.41.2/compare-golden-140.mjs --no-mask=m3
+✓ pom-admin-table: 脱敏后 0 差异（50 行）
+✗ pom-escape-backslash: 脱敏后 1 行差异
+    第 34 行
+      1.40 原行："    /** 元素：PathHint（text=C:\\temp\\logs \"raw\"） */"
+      1.40 脱敏："    /** 元素：PathHint（text=C:\\temp\\logs \"raw\"） */"
+      当前原行："    /** 元素：PathHint（text=C:\\\\temp\\\\logs \"raw\"） */"
+      当前脱敏："    /** 元素：PathHint（text=C:\\\\temp\\\\logs \"raw\"） */"
+✓ pom-label: 脱敏后 0 差异（39 行）
+✓ pom-login-page: 脱敏后 0 差异（55 行）
+✓ pom-role-name: 脱敏后 0 差异（40 行）
+✓ pom-testid: 脱敏后 0 差异（39 行）
+
+脱敏规则：m1a + m1b + m2　关闭：m3
+汇总：6 份 / 差异 1 行 / 异常 1 份
+判定：不通过（见上方逐行差异）
+exit=1
+
+### F. 反证：全部关闭
+$ node docs/证据-元素库-1.41.2/compare-golden-140.mjs --no-mask=m1a,m1b,m2,m3
+✗ pom-admin-table: 脱敏后 1 行差异
+    第 45 行
+      1.40 原行："    /** 元素：详情链接（role=link） */"
+      1.40 脱敏："    /** 元素：详情链接（role=link） */"
+      当前原行："    /** 元素：详情链接（role=link name=查看详情） */"
+      当前脱敏："    /** 元素：详情链接（role=link name=查看详情） */"
+✗ pom-escape-backslash: 脱敏后 4 行差异
+    第 15 行
+      1.40 原行：" * page.pathHint().click();"
+      1.40 脱敏：" * page.pathHint().click();"
+      当前原行：" * page.pathHint2().click();"
+      当前脱敏：" * page.pathHint2().click();"
+    第 34 行
+      1.40 原行："    /** 元素：PathHint（text=C:\\temp\\logs \"raw\"） */"
+      1.40 脱敏："    /** 元素：PathHint（text=C:\\temp\\logs \"raw\"） */"
+      当前原行："    /** 元素：PathHint（text=C:\\\\temp\\\\logs \"raw\"） */"
+      当前脱敏："    /** 元素：PathHint（text=C:\\\\temp\\\\logs \"raw\"） */"
+    第 35 行
+      1.40 原行："    public Locator pathHint() {"
+      1.40 脱敏："    public Locator pathHint() {"
+      当前原行："    public Locator pathHint2() {"
+      当前脱敏："    public Locator pathHint2() {"
+    第 40 行
+      1.40 原行："    public Locator pathHint2() {"
+      1.40 脱敏："    public Locator pathHint2() {"
+      当前原行："    public Locator pathHint() {"
+      当前脱敏："    public Locator pathHint() {"
+✓ pom-label: 脱敏后 0 差异（39 行）
+✗ pom-login-page: 脱敏后 1 行差异
+    第 45 行
+      1.40 原行："    /** 元素：登录按钮（role=button） */"
+      1.40 脱敏："    /** 元素：登录按钮（role=button） */"
+      当前原行："    /** 元素：登录按钮（role=button name=登录） */"
+      当前脱敏："    /** 元素：登录按钮（role=button name=登录） */"
+✗ pom-role-name: 脱敏后 1 行差异
+    第 35 行
+      1.40 原行："    /** 元素：登录按钮（role=button） */"
+      1.40 脱敏："    /** 元素：登录按钮（role=button） */"
+      当前原行："    /** 元素：登录按钮（role=button name=登录） */"
+      当前脱敏："    /** 元素：登录按钮（role=button name=登录） */"
+✓ pom-testid: 脱敏后 0 差异（39 行）
+
+脱敏规则：(全关)　关闭：m1a,m1b,m2,m3
+汇总：6 份 / 差异 7 行 / 异常 4 份
+判定：不通过（见上方逐行差异）
+exit=1
+

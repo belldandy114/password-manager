@@ -13,23 +13,23 @@
  *     node scripts/verify-141-hit-auth.js
  *   （PM_PW_DIR 必须显式给：仓库公开，脚本里不留本机绝对路径）
  *
+ * 1.41.2（评审 Q1 / 契约 D4-* / SEC-06）：启动、端口、归属、杀进程、清临时目录走
+ * `scripts/lib/probe-app.js`；`PM_PW_DIR` 守卫**前置到起应用之前**（原来要到 ⑥⑦⑧ 才因空 dir 假红）。
+ *
  * 退出码：0 = 全绿；1 = 任一断言失败。
  */
 'use strict';
 
-const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
-const os = require('os');
 const path = require('path');
 
-const ROOT = path.resolve(__dirname, '..');
-const EXE = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
-const PORT = Number(process.env.PM_UI_PORT || 9852);
-const PW = 'Probe#2026';
-const PW_DIR = (process.env.PM_PW_DIR || '').trim();
+const probe = require('./lib/probe-app');
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ROOT = probe.ROOT;
+/** 含 node_modules/playwright 的工作目录（仓库公开，不放默认值） */
+const PW_DIR = String(process.env.PM_PW_DIR || '').trim();
+
 let pass = 0;
 let fail = 0;
 const check = (name, ok, extra = '') => {
@@ -63,88 +63,48 @@ function startStub() {
   });
 }
 
-async function attach(wsUrl) {
-  const ws = new WebSocket(wsUrl);
-  let seq = 0;
-  const pending = new Map();
-  const send = (method, params = {}) => new Promise((res) => {
-    const id = ++seq;
-    pending.set(id, res);
-    ws.send(JSON.stringify({ id, method, params }));
-  });
-  ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
-    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg.result); pending.delete(msg.id); }
-  };
-  await new Promise((r) => { ws.onopen = r; });
-  await send('Runtime.enable');
-  const ev = async (expr) => {
-    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
-    if (r && r.exceptionDetails) console.log('EX', String(r.exceptionDetails.exception?.description || '').slice(0, 400));
-    return r && r.result ? r.result.value : undefined;
-  };
-  const waitFor = async (expr, ms = 12000) => {
-    const t0 = Date.now();
-    while (Date.now() - t0 < ms) { if (await ev(expr)) return true; await sleep(200); }
-    return false;
-  };
-  return { ev, waitFor, close: () => ws.close() };
-}
-
-const setNativeValue = `(el, v) => {
-  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el.constructor.prototype;
-  const d = Object.getOwnPropertyDescriptor(proto, 'value');
-  d.set.call(el, v);
-  el.dispatchEvent(new Event('input', { bubbles: true }));
-  el.dispatchEvent(new Event('change', { bubbles: true }));
-}`;
-
 (async () => {
-  if (!fs.existsSync(EXE)) { console.log('✗ 找不到 electron'); process.exit(1); }
+  /*
+   * SEC-06：`PM_PW_DIR` 守卫必须**前置于 `startStub()` 与起应用**（与 verify-141-testid.js 一致）。
+   * 原来没有这道闸：空 dir 一路跑到第 ⑥⑦⑧ 条才因体检起不了浏览器假红 ——
+   * 用户看到的是「体检判据不对」，真实原因是环境没给，属误导性结论。
+   */
+  if (!fs.existsSync(probe.EXE)) { console.log('✗ 找不到 electron'); process.exit(1); }
   if (!fs.existsSync(path.join(ROOT, 'dist', 'index.html'))) { console.log('✗ 没有 dist，先 npm run build:renderer'); process.exit(1); }
+  if (!PW_DIR) {
+    console.log('✗ 需要设置 PM_PW_DIR=<含 node_modules/playwright 的工作目录>（仓库里不留本机路径）');
+    process.exit(1);
+  }
+  if (!fs.existsSync(path.join(PW_DIR, 'node_modules', 'playwright', 'cli.js'))) {
+    console.log('✗ <PM_PW_DIR> 下没有 node_modules/playwright/cli.js —— 体检找不到 Playwright，本脚本无法取证');
+    process.exit(1);
+  }
   if (!process.env.PLAYWRIGHT_BROWSERS_PATH) console.log('⚠ 没设 PLAYWRIGHT_BROWSERS_PATH（体检起浏览器可能失败）');
 
   const stub = await startStub();
   const TARGET = `http://127.0.0.1:${stub.port}`;
   console.log(`桩站点：${TARGET}/plain（无特征） · ${TARGET}/signed（有 data-user）\n`);
+  console.log(`Playwright 工作目录：${probe.shortPath(PW_DIR)}\n`);
 
-  const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-141-hitauth-'));
-  // 1.41.1（评审 SEC-02）：**数据目录必须显式隔离**。
-  // 只设 --user-data-dir 是 Chromium 开关，lectron/main.js 的 resolveDataDir() 明写它管不到
-  // app.getPath('userData') —— 不设 PM_DATA_DIR 就会读写用户真实密码库（既有脚本 scripts/lib/app.js 一律设）。
-  const dataDir = path.join(ud, 'pm-data');
-  fs.mkdirSync(dataDir, { recursive: true });
-  const env = { ...process.env, PM_DATA_DIR: dataDir };
-  delete env.ELECTRON_RUN_AS_NODE;
-  env.PM_USE_DIST = '1';
-  const app = spawn(EXE, ['.', '--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${ud}`], { env, cwd: ROOT, windowsHide: true });
-  const kill = () => { try { app.kill(); } catch { /* ignore */ } };
-
-  let target = null;
-  for (let i = 0; i < 90; i += 1) {
-    try {
-      const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
-      target = list.find((t) => t.type === 'page' && !String(t.url || '').startsWith('devtools://'));
-      if (target) break;
-    } catch { /* not ready */ }
-    await sleep(400);
-  }
-  if (!target) { console.log('✗ 应用没起来'); kill(); stub.server.close(); process.exit(1); }
-
-  const M = await attach(target.webSocketDebuggerUrl);
+  let handle = null;
+  let client = null;
   try {
-    await sleep(1500);
-    if (await M.waitFor(`[...document.querySelectorAll('button')].some(b => /设置主密码并开始使用/.test(b.textContent))`, 15000)) {
-      await M.ev(`(() => { const set=${setNativeValue}; document.querySelectorAll('input[type=password]').forEach(i=>set(i,${JSON.stringify(PW)})); const h=document.querySelector('input[placeholder*="提示"]'); if(h) set(h,'probe'); [...document.querySelectorAll('button')].find(b=>/设置主密码并开始使用/.test(b.textContent)).click(); })()`);
-      await sleep(3000);
-    }
-    check('① 解锁进入主界面', await M.waitFor(`!!document.querySelector('.nav-item')`, 15000));
+    handle = await probe.launch({ prefix: 'pm-141-hitauth-' });
+    client = await probe.attach(handle.wsUrl);
+
+    // D4-6：归属断言在一切功能断言之前
+    const own = await probe.assertOwnership(client, handle.dataDir);
+    check('⓪ 页面归属：dataInfo().dataDir 与临时根相等，且 isCustom', own.ok === true, own.summary);
+
+    await probe.sleep(1200);
+    const { unlocked } = await probe.unlock(client);
+    check('① 解锁进入主界面', unlocked === true);
     // 1.41.1（评审 SEC-02）：数据目录隔离的文件系统事实（详见 verify-141-testid.js 同条注释）
-    check('①b 数据目录已隔离（vault 落在临时目录，未触碰真实库）', fs.existsSync(path.join(dataDir, 'vault.enc')));
+    check('①b 数据目录已隔离（vault 落在临时根，未触碰真实库）', probe.vaultInTempRoot(handle.ud));
 
     /* ================= 点验（el:hit-test，CDP 通道） ================= */
     const hit = async (locator, label) => {
-      const r = await M.ev(`(async () => await window.electronAPI.elHitTest({
+      const r = await client.ev(`(async () => await window.electronAPI.elHitTest({
         op: 'verify',
         kind: 'testid',
         locator: ${JSON.stringify(locator)},
@@ -189,12 +149,12 @@ const setNativeValue = `(el, v) => {
       h4.hit ? `found=${h4.hit.found} total=${h4.hit.total} reason=${h4.hit.reason}` : h4.raw);
 
     // 收掉点验会话（不然后面体检会被浏览器进程干扰）
-    const stopped = await M.ev(`(async () => await window.electronAPI.elHitTest({ op: 'stop' }))()`);
+    const stopped = await client.ev(`(async () => await window.electronAPI.elHitTest({ op: 'stop' }))()`);
     check('⑤ 点验会话已关闭', !!(stopped && stopped.success), JSON.stringify(stopped).slice(0, 120));
-    await sleep(1500);
+    await probe.sleep(1500);
 
     /* ================= 体检（el:auth-check） ================= */
-    const auth = await M.ev(`(async () => await window.electronAPI.elAuthCheck({
+    const auth = await client.ev(`(async () => await window.electronAPI.elAuthCheck({
       dir: ${JSON.stringify(PW_DIR)},
       url: ${JSON.stringify(TARGET + '/signed')},
       accountAlias: '',
@@ -210,7 +170,7 @@ const setNativeValue = `(el, v) => {
       !!(av && av.reason === 'criterion-hit'),
       av ? `reason=${av.reason}` : '(无回执)');
 
-    const auth2 = await M.ev(`(async () => await window.electronAPI.elAuthCheck({
+    const auth2 = await client.ev(`(async () => await window.electronAPI.elAuthCheck({
       dir: ${JSON.stringify(PW_DIR)},
       url: ${JSON.stringify(TARGET + '/plain')},
       accountAlias: '',
@@ -227,11 +187,16 @@ const setNativeValue = `(el, v) => {
     check('⑧ 体检：无任何登录特征且 URL 不像登录页 → unknown/no-criterion（判不了，不假红）',
       !!(auth2 && auth2.success && av2 && av2.verdict === 'unknown' && av2.reason === 'no-criterion'),
       av2 ? `verdict=${av2.verdict} reason=${av2.reason}` : JSON.stringify(auth2).slice(0, 220));
+  } catch (e) {
+    fail += 1;
+    console.log(`✗ ${(e && e.message) || e}`);
   } finally {
-    M.close();
-    kill();
-    stub.server.close();
-    await sleep(300);
+    const done = await probe.cleanup({ client, child: handle && handle.child, server: stub.server, ud: handle && handle.ud });
+    if (!done.ok) { fail += 1; console.log(`✗ 收尾未干净：${done.error}`); }
+    else console.log('✓ 收尾：进程树已退出、临时目录已删除');
+
+    const residue = probe.residueOf(['pm-141-testid-', 'pm-141-hitauth-', 'pm-pom-', 'pm-modal-', 'pm-probe-']);
+    console.log(`临时目录残留自检：${residue.map((r) => `${r.prefix}${r.count}`).join(' · ')}`);
   }
 
   console.log(`\n结果：${pass} 通过 / ${fail} 失败`);

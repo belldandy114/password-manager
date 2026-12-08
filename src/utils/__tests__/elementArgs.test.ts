@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   AUTH_LOGIN_RE_SOURCE,
   BUDGET,
@@ -11,6 +13,7 @@ import {
   RESULT_SENTINEL,
   SIGNED_IN_MARKER_SELECTOR,
   STATE_FILE_NAME,
+  TEST_ID_LOOKALIKE_MSG,
   VISIBLE_PREDICATE_SRC,
   buildAuthCheckScript,
   buildDeps,
@@ -22,13 +25,18 @@ import {
   loginSignalOf,
   loginUrlOf,
   maskPath,
+  normalizeAuthCriterion,
   parseTrialOutput,
   profileDirOf,
   pwChainPlan,
   summarizeChildError,
+  testIdLookalikeWarning,
+  validateAuthCheckArgs,
   validateTrialArgs,
 } from '../../../electron/element-args.js';
-import { POM_LOCATOR_KINDS } from '../codegen/pageobject';
+import { POM_LOCATOR_KINDS, generatePageObject, normalizeLocatorKind } from '../codegen/pageobject';
+// 1.41.2（K-16）：kind 大小写「四处同口径」的另外两处（点验 / 渲染层）只 import 断言，不改它们
+import { normalizeKind } from '../../../electron/hit-args.js';
 
 /**
  * 元素库 · 定位/试跑的纯函数层（1.36.0 / B8，契约 §12.6 / §12.7，裁定 Q4 / Q5）。
@@ -783,5 +791,361 @@ describe('1.40 ADR-4 · pwUnsupported 文案指向手验（AC-11）', () => {
   it('文案含「正则」与「请在 Playwright 里手验」，不再只说「含动态部分」', () => {
     expect(ERR.pwUnsupported).toContain('请在 Playwright 里手验');
     expect(ERR.pwUnsupported).toContain('正则');
+  });
+});
+
+/* ================================================================
+ * 1.41.2 评审补修 · 台账 B1（条目 18–21）
+ *   K-16 kind 大小写三处同口径 / K-17 先归一后判空与计长
+ *   K-04 剥失败压 warning / A-10 点验侧兜底归一（后者在 hitArgs.test.ts）
+ * ================================================================ */
+
+/** 跑一次 testid 试跑校验，成功回 { items, warnings }（失败直接让断言红，省掉每条的 if 缩进） */
+const trialTestId = (locator: unknown, kind: string = 'testid') => {
+  const r = validateTrialArgs(okArgs({ items: [{ kind, locator }] }));
+  if (!r.ok) throw new Error(`本应通过，实际被拒：${r.error}`);
+  // `warnings` 是 1.41.2 只增字段（声明文件不在本片 inScope，这里按结构取，不影响断言强度）
+  return { items: r.items, warnings: ((r as { warnings?: string[] }).warnings || []) as string[] };
+};
+
+/** K-04 的逐字文案（在测试里再写一遍 = 真正的锁；实现改一个字这里就红） */
+const LOOKALIKE_MSG = (loc: string) =>
+  `testid 形似选择器但无法解析，已按属性值处理：${loc}（请只填属性值，如 captcha；这种写法可能 0 命中）`;
+
+describe('1.41.2 K-16：kind 大小写归一（试跑 / 点验 / 渲染层三处同口径）', () => {
+  const CASE_VARIANTS = ['TESTID', 'TestId', ' testid ', 'testid\t'];
+
+  it('试跑：大小写不一致也当 testid（原来直接回 badKind，与点验结论相反）', () => {
+    for (const k of CASE_VARIANTS) {
+      const r = trialTestId('captcha', k);
+      expect(r.items[0].kind).toBe('testid');
+      expect(r.items[0].locator).toBe('captcha');
+    }
+  });
+
+  it('三处同口径：试跑 / 点验 normalizeKind / 渲染层 normalizeLocatorKind', () => {
+    for (const k of CASE_VARIANTS) {
+      expect(normalizeKind(k)).toBe('testid'); // 点验（hit-args）
+      expect(normalizeLocatorKind(k)).toBe('testid'); // 渲染层（pageobject，真源）
+      expect(trialTestId('captcha', k).items[0].kind).toBe(normalizeKind(k)); // 试跑 ≡ 点验
+      expect(trialTestId('captcha', k).items[0].kind).toBe(normalizeLocatorKind(k)); // 试跑 ≡ 渲染层
+      // 第四处：体检的归一函数（normalizeAuthCriterion）也必须同口径
+      const c = normalizeAuthCriterion({ kind: k, locator: 'captcha' });
+      expect(c.ok).toBe(true);
+      if (c.ok && c.value) expect(c.value.kind).toBe('testid');
+    }
+  });
+
+  it('未知值的策略**保持分流**（不许顺手统一）：试跑拒绝、点验当 css', () => {
+    const up = validateTrialArgs(okArgs({ items: [{ kind: 'FOO', locator: '#a' }] }));
+    expect(up.ok).toBe(false);
+    if (!up.ok) expect(up.error).toContain('未知的定位方式：');
+    // 逐字文案对已知写法不变（D3-8：三条错误文案一字不改）
+    expect(validateTrialArgs(okArgs({ items: [{ kind: 'foo', locator: '#a' }] }))).toEqual({
+      ok: false,
+      error: '未知的定位方式：foo',
+    });
+    expect(normalizeKind('foo')).toBe('css');
+    expect(normalizeLocatorKind('foo')).toBe('css');
+  });
+});
+
+describe('1.41.2 K-17：先归一 → 再判空 + 计长度（上限 500 计在归一后的串上）', () => {
+  it('495 字符合法 testid 值写成 [data-testid="…"]（511 字符）不再被误拒', () => {
+    const value = 'a'.repeat(495);
+    const wrapped = `[data-testid="${value}"]`;
+    // 前提：原串真的超了 500（`[data-testid="` 15 + 值 495 + `"]` 2 = 511；
+    // 契约 D3-2 写「+18 → 513」是笔误，实数 +16，不影响结论：原串一定被 500 上限误拒）
+    expect(wrapped.length).toBe(511);
+    const r = trialTestId(wrapped);
+    expect(r.items[0].locator).toBe(value); // 送进 Playwright 的是值
+    expect(r.items[0].locator.length).toBe(495);
+    expect(r.warnings).toEqual([]); // 剥成功 → 不许压 warning
+  });
+
+  it('边界三点：500 通过 / 501 拒绝；选择器形态同理（计归一后的长度）', () => {
+    expect(trialTestId('a'.repeat(500)).items[0].locator.length).toBe(500);
+    expect(validateTrialArgs(okArgs({ items: [{ kind: 'testid', locator: 'a'.repeat(501) }] }))).toEqual({
+      ok: false,
+      error: ERR.longLocator,
+    });
+    expect(
+      validateTrialArgs(okArgs({ items: [{ kind: 'testid', locator: `[data-testid="${'a'.repeat(501)}"]` }] }))
+    ).toEqual({ ok: false, error: ERR.longLocator });
+  });
+
+  it('归一后为空（[data-testid=" "]）→ emptyLocator（既不是 0 命中，也不是 longLocator）', () => {
+    expect(validateTrialArgs(okArgs({ items: [{ kind: 'testid', locator: '[data-testid=" "]' }] }))).toEqual({
+      ok: false,
+      error: ERR.emptyLocator,
+    });
+    // 非 testid 的 kind 行为零变化：不归一 → 长度与判空仍按原串
+    expect(validateTrialArgs(okArgs({ items: [{ kind: 'css', locator: '[data-testid=" "]' }] })).ok).toBe(true);
+  });
+
+  it('体检通道（normalizeAuthCriterion）同一条五步顺序', () => {
+    expect(normalizeAuthCriterion({ kind: 'TESTID', locator: '[data-testid=" "]' })).toEqual({
+      ok: false,
+      code: 'bad-args',
+      error: ERR.emptyLocator,
+    });
+    const r495 = normalizeAuthCriterion({ kind: 'testid', locator: `[data-testid="${'a'.repeat(495)}"]` });
+    expect(r495.ok).toBe(true);
+    if (r495.ok && r495.value) expect(r495.value.locator.length).toBe(495);
+    // 未知值仍拒绝（与点验的「脏值当 css」有意不同），文案逐字
+    expect(normalizeAuthCriterion({ kind: 'foo', locator: '#a' })).toEqual({
+      ok: false,
+      code: 'bad-args',
+      error: '未知的定位方式：foo',
+    });
+  });
+
+  /**
+   * 体检通道的两个**使用点**（`criterion` / `logoutCriterion` 各一条）：
+   * 只测 `normalizeAuthCriterion` 不够 —— 顺序错的危害恰恰在 `validateAuthCheckArgs` 这条装配线上，
+   * 两个字段必须都被同一条五步顺序覆盖（`electron/element-args.js` 的 :1252 / :1254）。
+   */
+  it('criterion 一条：先归一后判空/计长（[data-testid=" "] → emptyLocator，495 选择器形态 → 通过）', () => {
+    const AUTH = { dir: 'C:/work/pw', url: 'https://example.com/a' };
+    expect(validateAuthCheckArgs({ ...AUTH, criterion: { kind: 'TESTID', locator: '[data-testid=" "]' } })).toMatchObject({
+      ok: false,
+      error: ERR.emptyLocator,
+    });
+    const value = 'a'.repeat(495);
+    const ok495 = validateAuthCheckArgs({ ...AUTH, criterion: { kind: 'testid', locator: `[data-testid="${value}"]` } });
+    expect(ok495.ok).toBe(true);
+    if (ok495.ok) expect(ok495.criterion && ok495.criterion.locator).toBe(value);
+  });
+
+  it('logoutCriterion 一条：同一条五步顺序（不许只修 criterion 漏掉它）', () => {
+    const AUTH = { dir: 'C:/work/pw', url: 'https://example.com/a' };
+    expect(
+      validateAuthCheckArgs({ ...AUTH, logoutCriterion: { kind: 'TESTID', locator: '[data-testid=" "]' } })
+    ).toMatchObject({ ok: false, error: ERR.emptyLocator });
+    const value = 'a'.repeat(495);
+    const ok495 = validateAuthCheckArgs({
+      ...AUTH,
+      logoutCriterion: { kind: 'testid', locator: `[data-testid="${value}"]` },
+    });
+    expect(ok495.ok).toBe(true);
+    if (ok495.ok) expect(ok495.logoutCriterion && ok495.logoutCriterion.locator).toBe(value);
+  });
+});
+
+describe('1.41.2 K-04：testid 形似选择器但剥不掉 → 压一条 warning（返回值不变）', () => {
+  /*
+   * 1.41.2（B1-b，队长裁定「收窄主进程、不放宽渲染层」）：触发面 = **剥失败** 且 **形似 `data-test-?id`**。
+   * 原来主进程用 `/[[\]=]/`（含 `[`/`]`/`=` 就告警），会把合法 css 选择器 `[data-role="x"]` 也压上
+   * 「testid 形似选择器但无法解析」—— 假告警 + 事实错误，见 `electron/element-args.js` 判据注释。
+   */
+  const LOOKALIKE: Array<[string, string]> = [
+    ['多属性', '[data-testid="x"][data-role="y"]'],
+    ['值含 ]', '[data-testid="a]b"]'],
+    ['转义引号', '[data-testid="a\\"b"]'],
+    ['无值', '[data-testid]'],
+    ['前导组合', 'div[data-testid="x"]'],
+    ['别名 data-test-id', '[data-test-id="user-row"]'],
+  ];
+
+  it.each(LOOKALIKE)('试跑：%s（%s）→ 一条 warning，locator 保持原串', (_label, loc) => {
+    const r = trialTestId(loc);
+    expect(r.items[0].locator).toBe(loc); // 返回值保持原串不变
+    expect(r.warnings).toEqual([`第 1 条：${LOOKALIKE_MSG(loc)}`]); // 文案逐字（含原值）
+  });
+
+  it('文案唯一：试跑与体检两通道逐字同一句（改一个字这里就红）', () => {
+    const loc = 'div[data-testid="x"]';
+    expect(trialTestId(loc).warnings).toEqual([`第 1 条：${LOOKALIKE_MSG(loc)}`]);
+    expect(normalizeAuthCriterion({ kind: 'testid', locator: loc })).toEqual({
+      ok: true,
+      value: { kind: 'testid', locator: loc },
+      warnings: [LOOKALIKE_MSG(loc)],
+    });
+  });
+
+  /*
+   * 假告警反证（B1-b 的核心）：`[data-role="captcha"]` 是**合法 css 选择器**。
+   * 它不含 `data-testid`，没有任何理由被指责「testid 形似选择器」—— 收窄前这条会红。
+   */
+  it('`[data-role="captcha"]` 不告警（合法 css 选择器，不是 testid 写法）', () => {
+    expect(trialTestId('[data-role="captcha"]').warnings).toEqual([]);
+    expect(trialTestId('[data-role="captcha"]').items[0].locator).toBe('[data-role="captcha"]');
+    expect(normalizeAuthCriterion({ kind: 'testid', locator: '[data-role="captcha"]' })).toEqual({
+      ok: true,
+      value: { kind: 'testid', locator: '[data-role="captcha"]' },
+    });
+    // 其它「只有选择器记号、没在说 testid」的写法同样不告警
+    for (const loc of ['[data-role="x"]', '[aria-label="captcha"]', '#id', '.cls', 'input[name=q]']) {
+      expect(trialTestId(loc).warnings, `样本 ${loc} 不该告警`).toEqual([]);
+    }
+  });
+
+  it('不误报：单纯属性值 / 能剥掉的选择器都不压 warning', () => {
+    expect(trialTestId('captcha').warnings).toEqual([]);
+    expect(trialTestId('login-btn').warnings).toEqual([]);
+    expect(trialTestId('#id').warnings).toEqual([]);
+    expect(trialTestId('.cls').warnings).toEqual([]);
+    const wrapped = trialTestId('[data-testid="captcha"]');
+    expect(wrapped.items[0].locator).toBe('captcha'); // 照旧归一
+    expect(wrapped.warnings).toEqual([]); // 剥成功 → 无提示
+    // 非 testid 的 kind 一条都不压（css 里方括号是正常语法）
+    expect(validateTrialArgs(okArgs({ items: [{ kind: 'css', locator: 'div[data-testid="x"]' }] })).ok).toBe(true);
+    const css = validateTrialArgs(okArgs({ items: [{ kind: 'css', locator: 'div[data-testid="x"]' }] }));
+    if (css.ok) expect((css as { warnings?: string[] }).warnings).toEqual([]);
+  });
+});
+
+/* ================================================================
+ * 1.41.2 B1-b：主进程 ↔ 渲染层 **触发面 parity**（不是只锁文案）
+ * ================================================================ */
+
+/**
+ * 渲染层的告警是否触发。
+ *
+ * 渲染层的 `testIdLookalikeWarning` 没有 export（`src/utils/codegen/**` 不在本片 inScope，
+ * 不能去加导出），所以这里走它的**唯一调用点** —— `generatePageObject()` 的 warnings 通道：
+ * 该通道里含「testid 形似选择器」的条目只可能来自那个函数，等价于直接调它。
+ */
+const rendererWarned = (locator: string): boolean => {
+  const r = generatePageObject({
+    className: 'TestIdWarnPage',
+    baseUrl: 'https://x.example.com',
+    pageName: 'testid 告警页',
+    elements: [{ name: '验证码', locator, kind: 'testid', methodName: 'captcha' }],
+  });
+  if (!r.ok) throw new Error(r.error);
+  return r.warnings.some((w) => w.includes('testid 形似选择器'));
+};
+
+/**
+ * 主进程的告警是否触发 —— **直接调 `testIdLookalikeWarning`**。
+ *
+ * 1.41.2（B1-c）之前这条只能走调用点（`validateTrialArgs` 压出来的 warnings），
+ * 因为 `electron/element-args.d.ts` 漏了这两个导出、TS 侧 import 不到；
+ * 现在声明补齐了，这里改回直调，顺带把「声明真的可用」也钉住（下面还有一条全量对齐断言）。
+ */
+const mainWarned = (locator: string): boolean => testIdLookalikeWarning(locator) !== '';
+
+describe('1.41.2 B1-b：两侧触发面 parity（8 组样本，空串/非空串一一对应）', () => {
+  /*
+   * 为什么必须锁「触发面」而不只锁文案：t3 实测发现两边**文案相同但触发面不同** ——
+   * 主进程 `/[[\]=]/` 对 `[data-role="captcha"]` 告警、渲染层 `/data-test-?id/i` 不告警。
+   * 只锁文案的话这种分裂会一直绿（A-09 那条债的同型）。
+   */
+  const SAMPLES: Array<[string, string, boolean]> = [
+    ['多属性（形似）', '[data-testid="x"][data-role="y"]', true],
+    ['值含 ]（形似）', '[data-testid="a]b"]', true],
+    ['转义引号（形似）', '[data-testid=\'a"b\']', true],
+    ['无值（形似）', '[data-testid]', true],
+    ['前导 div（形似）', 'div[data-testid="x"]', true],
+    ['别名 data-test-id（形似）', '[data-test-id="user-row"]', true],
+    ['合法 css，只是提到 role（不形似）', '[data-role="captcha"]', false],
+    ['裸属性值（不形似）', 'captcha', false],
+  ];
+
+  it('8 组样本：两侧「告警 / 不告警」逐组相等（期望值同时锁住，防两边一起错）', () => {
+    expect(SAMPLES).toHaveLength(8);
+    const table = SAMPLES.map(([label, loc, expectWarn]) => {
+      const main = mainWarned(loc);
+      const ts = rendererWarned(loc);
+      // ① 两侧必须一致（parity 本体）
+      expect(ts, `样本「${label}」两侧触发面不一致：主进程=${main} 渲染层=${ts}`).toBe(main);
+      // ② 一致还不够：还要等于「应该告警吗」，否则两边一起错也会绿
+      expect(main, `样本「${label}」的触发面与裁定不符（应为 ${expectWarn ? '告警' : '不告警'}）`).toBe(expectWarn);
+      return `${label} → 主=${main ? '告警' : '—'} 渲染=${ts ? '告警' : '—'}`;
+    });
+    // 失败时这张表直接进输出，定位用
+    expect(table).toHaveLength(8);
+  });
+
+  it('两侧对同一「形似」样本给出的整句文案逐字相等（触发面之外再钉一次文案同源）', () => {
+    const loc = '[data-testid="x"][data-role="y"]';
+    const r = generatePageObject({
+      className: 'TestIdWarnPage',
+      baseUrl: 'https://x.example.com',
+      pageName: 'p',
+      elements: [{ name: '验证码', locator: loc, kind: 'testid', methodName: 'captcha' }],
+    });
+    if (!r.ok) throw new Error(r.error);
+    const tsHit = r.warnings.filter((w) => w.includes('testid 形似选择器'));
+    expect(tsHit).toHaveLength(1);
+    expect(tsHit[0]).toBe(LOOKALIKE_MSG(loc));
+    expect(trialTestId(loc).warnings).toEqual([`第 1 条：${LOOKALIKE_MSG(loc)}`]);
+  });
+});
+
+/* ================================================================
+ * 1.41.2（B1-c）：声明文件 ↔ 实现导出的**对齐**（防复发）
+ * ================================================================ */
+
+/**
+ * 读仓库内文件（相对 `process.cwd()`，与 `pageobjectTestId.test.ts` 的 `readSrc` 同款）。
+ * 只读源码文本，不碰 fs 写入 —— 这条断言的目的就是让「加了实现、忘了声明」当场红。
+ */
+const readRepoFile = (rel: string): string => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+
+/** `.js` 侧 `module.exports = { … }` 的导出名清单（`{ a, b: c }` 取对外那个名字） */
+function jsExportNames(): string[] {
+  const src = readRepoFile('electron/element-args.js');
+  const m = /module\.exports\s*=\s*\{([\s\S]*?)\n\};/.exec(src);
+  if (!m) throw new Error('electron/element-args.js 里找不到 module.exports = { … } 块');
+  const body = m[1].replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const names: string[] = [];
+  for (const raw of body.split(',')) {
+    const s = raw.trim();
+    if (!s) continue;
+    const one = /^([A-Za-z_$][\w$]*)(?:\s*:\s*([A-Za-z_$][\w$]*))?$/.exec(s);
+    if (one) names.push(one[2] || one[1]);
+    else throw new Error(`module.exports 里有解析不了的条目：${JSON.stringify(s)}（解析器要跟着实现一起更新）`);
+  }
+  return names;
+}
+
+/** `.d.ts` 侧 `export declare function|const|class <name>` 的名单 */
+function tsDeclareNames(): string[] {
+  const src = readRepoFile('electron/element-args.d.ts');
+  const names: string[] = [];
+  for (const mm of src.matchAll(/export declare (?:function|const|class)\s+([A-Za-z_$][\w$]*)/g)) names.push(mm[1]);
+  return names;
+}
+
+describe('1.41.2 B1-c：element-args.d.ts 与实现导出对齐（防「加了实现忘了声明」）', () => {
+  /*
+   * 为什么要有这条：t5 / t8 两次都改了 `electron/element-args.js` 并新增导出
+   * （`TEST_ID_LOOKALIKE_MSG` / `testIdLookalikeWarning`），但那两次的 inScope 里没有 `.d.ts`，
+   * 于是声明文件比实现少了两个导出 —— 渲染层想直接 import 会拿不到类型。
+   * 这个 `.d.ts` 是**逐条枚举**风格（`export declare function …`），不是含糊的 `declare module`，
+   * 所以「漏了」是可机械判定的。
+   */
+  it('本批新增的两条声明两边都在（点名的防复发断言）', () => {
+    const js = jsExportNames();
+    const ts = tsDeclareNames();
+    for (const name of ['TEST_ID_LOOKALIKE_MSG', 'testIdLookalikeWarning']) {
+      expect(js, `${name} 应在 module.exports 里`).toContain(name);
+      expect(ts, `${name} 应在 element-args.d.ts 的 export declare 名单里`).toContain(name);
+    }
+  });
+
+  it('全量对齐：`module.exports` 的每一个导出都有对应的 `export declare`', () => {
+    const js = jsExportNames();
+    const ts = new Set(tsDeclareNames());
+    const missing = js.filter((n) => !ts.has(n));
+    // 失败时直接列出漏项，不用回翻代码
+    expect(missing, `这些导出在 element-args.d.ts 里没有声明：${JSON.stringify(missing)}`).toEqual([]);
+    expect(js.length).toBeGreaterThan(60); // 防止解析器退化成空数组造成「假绿」
+  });
+
+  it('形状锁定：两条声明的签名与契约逐字一致', () => {
+    const ts = readRepoFile('electron/element-args.d.ts');
+    expect(ts).toContain('export declare const TEST_ID_LOOKALIKE_MSG: (loc: string) => string;');
+    expect(ts).toContain('export declare function testIdLookalikeWarning(raw: unknown): string;');
+  });
+
+  it('声明可直接用：直调与文案模板都与实现一致（顺带证明 import 面可用）', () => {
+    expect(typeof testIdLookalikeWarning).toBe('function');
+    expect(typeof TEST_ID_LOOKALIKE_MSG).toBe('function');
+    const loc = 'div[data-testid="x"]';
+    expect(testIdLookalikeWarning(loc)).toBe(TEST_ID_LOOKALIKE_MSG(loc));
+    expect(testIdLookalikeWarning('captcha')).toBe('');
   });
 });

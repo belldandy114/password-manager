@@ -67,6 +67,46 @@ function withNormalizedTestId(item) {
 }
 
 /**
+ * 1.41.2（评审 K-04 / 台账 v1.41.2 B1-18）：testid 值「**形似选择器但剥不掉**」的判别与告警文案。
+ *
+ * 背景：`normalizeTestId` 只吃严格形态 `[data-testid="x"]`，下面这些写法都**剥不掉**，会被原样当
+ * 属性值送进 `getByTestId()` —— 生成物编译得过、运行期 0 命中，而中间没有任何提示：
+ *   ① 多属性 `[data-testid="x"][data-role="y"]`；② 值含 `]`；③ 转义引号；④ 无值 `[data-testid]`；
+ *   ⑤ 前导组合 `div[data-testid="x"]`；⑥ 别名 `[data-test-id="x"]`。
+ *
+ * ⚠️ 这里只做**判别**，不改 `normalizeTestId` 的签名与返回值（它是双份实现 + 11 组 parity 样本锁着的，
+ * 见 `pageobjectTestId.test.ts`）；告警由调用方压进各自既有的 `warnings` 通道，**不改变成功分支**。
+ *
+ * ⚠️ 触发面（1.41.2 B1-b，队长裁定「收窄主进程、不放宽渲染层」）：**剥失败 且 形似 `data-test-?id`**。
+ *
+ * 原来是 `/[[\]=]/`（只要含 `[` / `]` / `=` 就告警），于是一条**合法的 css 选择器**
+ * `[data-role="captcha"]` 也会被压上「testid 形似选择器但无法解析」。这是**假告警**：
+ *   ① 用户可能故意写 css，被说成「无法解析」会训练他忽略 warnings（评审 A-05 批过的正是这个病）；
+ *   ② 文案本体写的是「**testid** 形似选择器」，对 data-role 选择器说这句话本身就是**事实错误**。
+ * 收窄后与渲染层 `pageobject.ts` 的 `TEST_ID_LOOKALIKE_SHAPE_RE` 同一判据；两侧触发面由
+ * `elementArgs.test.ts` 的 8 组 parity 样本一一对应锁死（不是只锁文案）。
+ *
+ * @param {unknown} raw 用户填的 testid 定位值（**归一之前**的原串）
+ * @returns {string} 需要告警时的整句文案；不需要告警时回空串
+ */
+const TEST_ID_LOOKALIKE_SHAPE_RE = /data-test-?id/i;
+const TEST_ID_LOOKALIKE_MSG = (loc) =>
+  `testid 形似选择器但无法解析，已按属性值处理：${loc}（请只填属性值，如 captcha；这种写法可能 0 命中）`;
+
+function testIdLookalikeWarning(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return '';
+  // 剥成功了（`[data-testid="x"]` → `x`）→ 没有任何问题，不许误报
+  if (normalizeTestId(s) !== s) return '';
+  /*
+   * 只剩「确实在说 testid 却写了选择器形态」这一种才提示：
+   * `[data-role="x"]` / `#id` / `.cls` / `login-btn` 都不命中（它们没在说 testid，不该被指责）。
+   */
+  if (!TEST_ID_LOOKALIKE_SHAPE_RE.test(s)) return '';
+  return TEST_ID_LOOKALIKE_MSG(s);
+}
+
+/**
  * 三段超时预算（Q5 定稿：launch ≤15s / goto ≤15s / items ≤20s / 总 ≤50s；单条 trial 2s）。
  * 三个分段时间是**脚本内**自己用的（Playwright 的 timeout 参数）；`total` 是**主进程**的硬上限
  * （超了优雅关闭进程树，把已拿到的结果退回）。
@@ -552,13 +592,34 @@ function validateTrialArgs(input) {
   if (items.length > MAX_ITEMS) return { ok: false, error: ERR.tooManyItems };
 
   const out = [];
+  /** 1.41.2（K-04）：testid 剥失败等「不拒绝但要提示」的情况走这里，与生成侧 `warnings` 同一口径 */
+  const warnings = [];
   for (let i = 0; i < items.length; i += 1) {
     const it = items[i] && typeof items[i] === 'object' ? items[i] : {};
-    const kind = str(it.kind) || 'css';
+    /*
+     * 1.41.2（评审 K-16）：`kind` 大小写与点验侧 `normalizeKind` 同口径（trim + toLowerCase）。
+     * 原来这里严格 `KINDS.includes(kind)`，`{ kind: 'TESTID' }` 直接回 `badKind`，
+     * 而点验侧对同一个值一路当 testid 验 —— 同一条元素两条通道结论相反。
+     * ⚠️ **只统一大小写，未知值的策略保持分流**（这里仍拒绝、点验仍当 css，见契约 D3-4）。
+     */
+    const kind = str(it.kind).toLowerCase() || 'css';
     if (!KINDS.includes(kind)) return { ok: false, error: ERR.badKind(kind) };
-    const locator = typeof it.locator === 'string' ? it.locator : '';
+    const locatorRaw = typeof it.locator === 'string' ? it.locator : '';
+    /*
+     * 1.41.2（评审 K-17）：**先归一，再对归一结果判空 + 计长度**（原顺序是「先校验后归一」）。
+     *
+     * 两侧都是真问题：`[data-testid="…495 个字符…"]` 共 513 字符 → 原来被 500 上限**假红**；
+     * 反过来 `[data-testid=" "]` trim 后非空、归一后是空串 → 原来**假绿**（空串进页内脚本，
+     * 点验侧 `byAttr` 的空 want 会返回所有带该属性的元素）。长度口径从此只有一套：
+     * 计真正送进 Playwright 的那个串。
+     */
+    const locator = kind === 'testid' ? normalizeTestId(locatorRaw) : locatorRaw;
     if (!locator.trim()) return { ok: false, error: ERR.emptyLocator };
     if (locator.length > MAX_LOCATOR_LEN) return { ok: false, error: ERR.longLocator };
+    // 1.41.2（K-04）：剥失败且形似 → 压一条 warning。**不改返回值、不改成功分支**，
+    // 只是不再静默（原来在试跑这条路上完全无声，用户只会看到 0 命中）。
+    const lookalike = kind === 'testid' ? testIdLookalikeWarning(locatorRaw) : '';
+    if (lookalike) warnings.push(`第 ${i + 1} 条：${lookalike}`);
     const row = { kind, locator };
     if (kind === 'role') {
       const roleName = str(it.roleName);
@@ -592,6 +653,8 @@ function validateTrialArgs(input) {
     url,
     dir,
     items: out,
+    // 1.41.2（K-04）：只增字段，成功分支的其它字段与文案零变化（ipc 层按需消费，不传也不影响试跑）
+    warnings,
     withStyle: raw.withStyle === true,
     accountAlias,
     budget: computeBudget(raw.timeoutMs),
@@ -1207,9 +1270,16 @@ function computeAuthBudget(timeoutMs) {
 function normalizeAuthCriterion(criterion) {
   if (criterion == null) return { ok: true, value: null };
   const c = typeof criterion === 'object' ? criterion : {};
-  const kind = str(c.kind);
+  // 1.41.2（K-16）：大小写与试跑 / 点验同口径；未知值仍**拒绝**（与点验的「脏值当 css」有意不同）
+  const kind = str(c.kind).toLowerCase();
   if (!KINDS.includes(kind)) return { ok: false, code: 'bad-args', error: ERR.badKind(kind) };
-  const locator = typeof c.locator === 'string' ? c.locator : '';
+  const locatorRaw = typeof c.locator === 'string' ? c.locator : '';
+  /*
+   * 1.41.2（K-17）：与试跑侧同一条五步顺序 —— 先归一，再对**归一结果**判空 + 计长度。
+   * 体检原来只在 `buildAuthCheckScript`（生成脚本时）才归一，校验却拿原串：同一输入
+   * 体检「校验通过」而实际送进脚本的是空串/超长串，与试跑/点验三通道结论不一致（K-02 同类假绿）。
+   */
+  const locator = kind === 'testid' ? normalizeTestId(locatorRaw) : locatorRaw;
   if (!locator.trim()) return { ok: false, code: 'bad-args', error: ERR.emptyLocator };
   if (locator.length > MAX_LOCATOR_LEN) return { ok: false, code: 'bad-args', error: ERR.longLocator };
   const row = { kind, locator };
@@ -1223,7 +1293,9 @@ function normalizeAuthCriterion(criterion) {
     // 体检要给出**确定**结论，pw 链是近似实现（试跑自己都要标 skip），这里不解析
     return { ok: false, code: 'bad-args', error: ERR.pwUnsupported };
   }
-  return { ok: true, value: row };
+  // 1.41.2（K-04）：剥失败且形似 → 与试跑/点验同一条文案（不静默）
+  const lookalike = kind === 'testid' ? testIdLookalikeWarning(locatorRaw) : '';
+  return lookalike ? { ok: true, value: row, warnings: [lookalike] } : { ok: true, value: row };
 }
 
 /**
@@ -2213,6 +2285,9 @@ module.exports = {
   KINDS,
   // 1.41.0（F1）：testid 归一（生成器 / 试跑 / 体检 / 点验四处同一口径）
   normalizeTestId,
+  // 1.41.2（K-04）：剥失败且形似的判别 + 唯一文案（试跑 / 体检 / 点验三条通道同源，不许各写一份）
+  testIdLookalikeWarning,
+  TEST_ID_LOOKALIKE_MSG,
   BUDGET,
   PROFILE_DIR_NAME,
   SCRIPT_PREFIX,

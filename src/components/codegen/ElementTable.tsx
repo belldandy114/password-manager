@@ -20,10 +20,11 @@
  */
 
 import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Empty, Icons } from '../ui';
 import type { PomLocatorKind } from '../../utils/codegen/pageobject';
-import { SUBSTRING_KINDS } from '../../utils/codegen/pageobject';
-import { KINDS, normalizeLocatorKind } from './pomModel';
+import { SUBSTRING_KINDS, normalizeTestId } from '../../utils/codegen/pageobject';
+import { KINDS, normalizeLocatorKind, normalizeMethodName } from './pomModel';
 import type { PomElementRow, PomPage } from './pomModel';
 import { fuzzyMatch } from '../../utils/search';
 
@@ -117,18 +118,149 @@ function shortTime(iso?: string): string {
 }
 
 /**
- * 重复定位器的判键：**归一后的 kind + 去空白的 locator**。
+ * 重复定位器的判键：**归一后的 kind + 归一后的 locator**。
  *
  * 归一必须复用 `validatePage` 用的同一个 `normalizeLocatorKind`（从 pomModel 再导出），
  * 否则老库里 `kind:'CSS'` 与新库里 `kind:'css'` 会被当成两条不同定位器 —— 这正是
  * 归一函数存在的理由，这里不许再写第二套 `String(kind).toLowerCase()`。
+ *
+ * 1.41.2（F2 / 台账 14 = K-05）：**locator 也要按 kind 归一**。
+ * `captcha` 与 `[data-testid="captcha"]` 是同一个 `getByTestId("captcha")`，
+ * 生成物里是两个同名方法体，但原来 `dupKey` 只 trim 不归一 → 判不出重复，用户看不到提示。
+ *
+ * 只对 `testid` 归一：其它 kind 的 locator 就是选择器原文（`#a` 与 `.a` 是不同定位器，
+ * 归一它们是另一件事，本批不做）。归一函数与生成器/主进程同一个（`normalizeTestId`）。
  */
 function dupKey(el: PomElementRow): string {
-  return `${normalizeLocatorKind(el.kind)}|${String(el.locator ?? '').trim()}`;
+  const kind = normalizeLocatorKind(el.kind);
+  const raw = String(el.locator ?? '').trim();
+  const loc = kind === 'testid' ? normalizeTestId(raw) : raw;
+  return `${kind}|${loc}`;
+}
+
+/**
+ * 1.41.2（F2 / 台账 13 = K-11）：「来源」列派生文案的**短标签**。
+ *
+ * 96px 的列（`td` 左右内边距各 16 → 内容盒 64px ≈ 4 个汉字）装不下
+ * `录制名 第 n 步` 这种派生文案，会折行把行高从 46 撑到 ~60，同表行高不齐。
+ *
+ * 口径：
+ * - 短文案（≤ 6 码元，如「粘贴导入」「手工添加」「上一步」）原样显示；
+ * - 超长一律截成 6 码元 + `…`，**全文仍放 `title`**（完整清单可 hover / 复制；
+ *   这里不违反「关键信息不得只靠 hover」，因为「有没有来源、大概是什么」首屏就看得见）。
+ *
+ * 为什么是 6 而不是按像素算：中文按码元近似（1 汉字 = 1 码元），6 码元在 64px 内不折行，
+ * 且足够区分「粘贴导入 / 手工添加 / 录制引用」这几类；再长就是录制名这种次要信息。
+ */
+const SOURCE_LABEL_MAX = 6;
+
+export function shortSourceLabel(text: string): string {
+  const s = String(text ?? '').trim();
+  if (!s) return '—';
+  if (s.length <= SOURCE_LABEL_MAX) return s;
+  return `${s.slice(0, SOURCE_LABEL_MAX)}…`;
 }
 
 function siteLabel(page: string, row: number): string {
   return `${page} 第 ${row} 行`;
+}
+
+/**
+ * 1.41.2（F2 / 台账 12 = A-03 界面半边）：行内「方法名」入口的单字段弹层。
+ *
+ * **为什么是弹层而不是加一列**：1.40 裁决 L-4 定死「996px 表宽不加列」（七列合计已是 996，
+ * 再加一列必然顶破或挤掉既有列）。所以入口做成名称格里的一个小按钮，弹层用 portal
+ * 挂到 `document.body` —— 元素表所在的 `.pnl` 是 `overflow: hidden`，
+ * 弹层留在面板子树里会被裁掉（这是 1.41 样式块「不设 z-index、弹层必须留在 `.split` 之外」
+ * 那条约束的直接后果）。
+ *
+ * 归一：提交时调 `normalizeMethodName`（与生成器/契约 D1-2 同一 pipeline：trim →
+ * hasLetter 闸门 → camelCase → javaIdentifier）。非法输入**不关闭弹层**、就地报错，
+ * 免得用户填了「登录」看着像成功、生成物却没变。
+ */
+function MethodNameDialog({
+  initial, rowLabel, onCancel, onSubmit,
+}: {
+  initial: string;
+  rowLabel: string;
+  onCancel: () => void;
+  onSubmit: (v: string) => void;
+}) {
+  const [value, setValue] = useState(initial);
+  const [error, setError] = useState('');
+
+  const submit = () => {
+    const raw = value.trim();
+    // 空 = 清空（回到自动推断），这是合法意图，必须允许
+    if (!raw) {
+      onSubmit('');
+      return;
+    }
+    const r = normalizeMethodName(raw);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+    onSubmit(r.value);
+  };
+
+  return createPortal(
+    <div
+      className="modal-overlay"
+      data-el="element-methodname-overlay"
+      onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}
+    >
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="设置元素方法名"
+        data-el="element-methodname-dialog"
+        style={{ maxWidth: 420 }}
+      >
+        <div className="modal-title">方法名（英文）</div>
+        <div className="text-sm text-muted mt-8">
+          {rowLabel}：留空 = 自动从元素名推断
+        </div>
+        <input
+          className="mt-8"
+          data-el="element-methodname-input"
+          value={value}
+          autoFocus
+          placeholder="如 userName / loginButton"
+          maxLength={60}
+          aria-label="方法名（英文）"
+          onChange={(e) => { setValue(e.target.value); setError(''); }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') submit();
+            if (e.key === 'Escape') onCancel();
+          }}
+        />
+        {value.trim() && !error ? (
+          <div className="text-sm text-muted mt-8" data-el="element-methodname-preview">
+            生成后：public Locator {(() => {
+              const r = normalizeMethodName(value.trim());
+              return r.ok ? r.value : '（非法）';
+            })()}()
+          </div>
+        ) : null}
+        {error ? (
+          <div className="text-sm mt-8" style={{ color: 'var(--danger)' }} data-el="element-methodname-error">
+            {error}
+          </div>
+        ) : null}
+        <div className="tool-inline mt-8" style={{ justifyContent: 'flex-end' }}>
+          <button className="btn btn-ghost btn-sm" onClick={onCancel} data-el="element-methodname-cancel">
+            取消
+          </button>
+          <button className="btn btn-primary btn-sm" onClick={submit} data-el="element-methodname-ok">
+            确定
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
 }
 
 export function ElementTable({
@@ -152,6 +284,8 @@ export function ElementTable({
 }) {
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<PomLocatorKind | ''>('');
+  /** 1.41.2（F2）：当前打开方法名弹层的元素下标；null = 未打开 */
+  const [methodRow, setMethodRow] = useState<number | null>(null);
 
   /** 过滤只改「显示哪几行」，**不改 index**：onPatch / onRemove 仍拿原始下标 */
   const visible = useMemo(() => {
@@ -307,13 +441,33 @@ export function ElementTable({
                               return (
                               <tr key={el.id || i} data-dup-locator={duplicates.length ? '1' : undefined}>
                                 <td>
-                                  <input
-                                    value={el.name}
-                                    onChange={(e) => onPatch(i, { name: e.target.value })}
-                                    placeholder="用户名"
-                                    maxLength={60}
-                                    aria-label={`第 ${i + 1} 个元素的名称`}
-                                  />
+                                  {/*
+                                    1.41.2（F2 / 台账 12）：名称格 = 输入框 + 行内「方法名」按钮。
+                                    **不加列**（1.40 裁决 L-4：996px 表宽会被顶破），按钮 24×24 满足
+                                    WCAG 2.5.8 的点击目标下限；弹层 portal 到 body（见 MethodNameDialog）。
+                                  */}
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                    <input
+                                      value={el.name}
+                                      onChange={(e) => onPatch(i, { name: e.target.value })}
+                                      placeholder="用户名"
+                                      maxLength={60}
+                                      aria-label={`第 ${i + 1} 个元素的名称`}
+                                      style={{ flex: '1 1 auto', minWidth: 0 }}
+                                    />
+                                    <button
+                                      className="btn btn-ghost btn-sm el-mn-btn"
+                                      data-el="element-methodname-btn"
+                                      data-named={el.methodName ? '1' : undefined}
+                                      onClick={() => setMethodRow(i)}
+                                      title={el.methodName
+                                        ? `方法名：${el.methodName}（点此修改或清空回到自动推断）`
+                                        : '设置方法名（英文）；留空 = 自动推断'}
+                                      aria-label={`设置第 ${i + 1} 个元素的方法名`}
+                                    >
+                                      <Icons.pencil size={13} />
+                                    </button>
+                                  </div>
                                 </td>
                                 <td>
                                   <input
@@ -396,7 +550,7 @@ export function ElementTable({
                                     行高与相邻格一致，不多占一行）：状态词与完整解释都是可见文本，不裁切、
                                     不靠 hover；全文仍额外放 `title` 供复制/扫读。 */}
                                 <td className="text-sm text-muted" data-col="source" title={sourceTitle}>
-                                  {sourceText}
+                                  {shortSourceLabel(sourceText)}
                                 </td>
                                 <td className="text-sm text-muted" data-col="last-check" title={lastCheckTitle}>
                                   {lastCheckText}
@@ -427,6 +581,19 @@ export function ElementTable({
                         </table>
                       </div>
                     )}
+      {methodRow !== null && elements[methodRow] ? (
+        <MethodNameDialog
+          // key 保证换行重开时重置内部 state（不同行不共用草稿）
+          key={`${elements[methodRow].id || 'row'}-${methodRow}`}
+          initial={elements[methodRow].methodName || ''}
+          rowLabel={`第 ${methodRow + 1} 个元素「${elements[methodRow].name || '未命名'}」`}
+          onCancel={() => setMethodRow(null)}
+          onSubmit={(v) => {
+            onPatch(methodRow, { methodName: v });
+            setMethodRow(null);
+          }}
+        />
+      ) : null}
     </>
   );
 }

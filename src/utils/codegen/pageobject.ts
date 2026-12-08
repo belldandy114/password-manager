@@ -199,6 +199,17 @@ export interface PomElement {
    * 没有它就只能退化成 `element` / `element2` 这种名字。
    */
   methodName?: string;
+  /**
+   * 1.41.2（A-04 / K-07）：重名后缀的**稳定锚点**。
+   *
+   * 元素库的 `id`（`newId()` = `crypto.randomUUID()`）。给了就按它排序分配后缀，
+   * 使「同名元素的方法名」与**数组顺序解耦**（排列不变性，D2-3）。
+   * 缺失时按 `name|locator` 派生 key（同 key 用下标兜底）。
+   *
+   * ⚠️ `randomUUID` **不单调**，所以只保证「排列不变」；插入一条新元素时，
+   * 若其 key 排在同类之后则已有名字全不变，排在前则同组整体 +1（D2-4，已知代价）。
+   */
+  id?: string;
 }
 
 /* ----------------------------------------------------------------
@@ -258,20 +269,42 @@ const CN_WORDS_SORTED: ReadonlyArray<readonly [string, string]> =
 /**
  * 混合串 → ASCII 片段数组（ASCII 原样保留，中文走词表，标点丢弃）。
  * 返回 `[]` 表示这条串里**没有任何可用语义**，调用方继续往下退。
+ *
+ * 1.41.2（A-07 / K-09）：**单字词（`行` / `列`）命中后若原串仍有残余就丢弃该词**。
+ *
+ * 原实现靠「最长匹配」压住误吃，但 `行为日志` / `执行记录` / `银行账号` 里没有更长的词
+ * 能盖住单字，于是一律被切成 `row` / `col` —— 注释里「最长匹配压住了」这句话对单字词**不成立**。
+ * 判据（写死在单测里）：「行为日志」不得得到 `row*`；「表格行」仍得 `tableRow`；
+ * 「行」单独出现仍得 `row`。宁可退化到 kind 名，也不误吃。
+ *
+ * @param raw 原始串
+ * @param opts.residualGuard 是否启用单字词残余判定（默认开；关掉仅供内部对照）
  */
-function asciiTokens(raw: string): string[] {
+function asciiTokens(raw: string, opts: { residualGuard?: boolean } = {}): string[] {
+  const residualGuard = opts.residualGuard !== false;
   const out: string[] = [];
   let rest = String(raw ?? '');
   let guard = 0;
   while (rest && guard++ < 200) {
     let hit = false;
     for (const [cn, en] of CN_WORDS_SORTED) {
-      if (rest.startsWith(cn)) {
-        out.push(en);
-        rest = rest.slice(cn.length);
-        hit = true;
-        break;
+      if (!rest.startsWith(cn)) continue;
+      /*
+       * 单字词残余判定（A-07）：`行` / `列` 这类 1 长度词只有整串就是它、
+       * 或它后面紧邻 ASCII / 数字（`行1`、`行A`）时才算真命中。
+       * 若后面还跟着未收录的汉字（`行为`、`执行`、`银行`），这个词多半是别的词的一部分 → 丢弃。
+       */
+      if (residualGuard && cn.length === 1) {
+        const tail = rest.slice(cn.length);
+        if (tail && !/^[A-Za-z0-9$]/.test(tail)) {
+          // 走到了别的词前面（`行-`、`行 `）也算残余？—— 只把**汉字残余**当误吃
+          if (/^[\u4e00-\u9fff]/.test(tail)) continue;
+        }
       }
+      out.push(en);
+      rest = rest.slice(cn.length);
+      hit = true;
+      break;
     }
     if (hit) continue;
     const m = /^[A-Za-z0-9$]+/.exec(rest);
@@ -291,14 +324,45 @@ function asciiTokens(raw: string): string[] {
  * 曾经拿整条链做 camelCase，生成 `pageGetByRoleListitemFilterHasText()` —— 长度爆炸且不含用户语言。
  * 现在的取法按「最像用户意图」排序：`hasText` / `name` 的引号值 → `getByRole` 的角色 →
  * 最后一个 `locator()` 的 id/class → 其余 getBy* 的实参。
+ *
+ * 1.41.2（K-10）三处修正：
+ * ① **纯数字 token 视为无 token**：`hasText: '共 20 条'` 原来取到 `20` → 方法名 `_20`；
+ * ② **转义引号可取**：`name: "O'Reilly"` 原来被引号正则截断，取不到值；
+ * ③ **正则字面量可取**：`hasText: /^全部$/` 原来完全不匹配，退到角色名。
  */
 function pwTailHint(raw: string): string {
   const s = String(raw ?? '');
   let last = '';
-  const q = /(?:hasText|hasNotText|name)\s*[:=]\s*['"]([^'"]+)['"]/g;
+  /*
+   * 匹配引号值或正则字面量。`hasText` / `hasNotText` / `name` 三个键都可能出现多次，
+   * 取**最后一个**（last-match）——链尾最接近用户最后写下的意图。
+   *
+   * 引号分支用「转义感知」的字符类：`"(?:[^"\\]|\\.)*"` 允许 `\"` 与 `\'` 穿过，
+   * 单引号串里因此能完整取到 `O\'Reilly`（K-10 ②）。
+   * 正则分支 `/.../[a-z]*` 允许取到 `/^全部$/`（K-10 ③）。
+   */
+  const q = /(?:hasText|hasNotText|name)\s*[:=]\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\/(?:[^/\\]|\\.)*\/[a-z]*)/g;
   let m: RegExpExecArray | null;
-  while ((m = q.exec(s))) last = m[1];
-  if (last && asciiTokens(last).length) return last;
+  while ((m = q.exec(s))) {
+    const text = regexToText(m[1]).text;
+    /*
+     * K-10 ②：撇号在**UI 文本**里是标点、不是词边界。
+     * `words()` 按非字母数字切词，`O'Reilly` 会切成 `['O','Reilly']` → `oReilly`；
+     * 而契约判据要求 `oreilly`。这里就地去掉撇号（`'` / `/` / 转义后的 `\'`），
+     * 让取值路径只看字母：`O'Reilly` → `OReilly` → `oreilly`。
+     *
+     * 注意：去掉撇号后 `OReilly` 仍会被 `camelCase` 切成 `o` + `Reilly`（大写字母是词边界），
+     * 所以这里**同时压平大小写再交出去**——判据是 `oreilly`，不是 `oReilly`。
+     * 只对「含撇号的值」做压平，避免影响 `UserInfo` 这类正常驼峰输入。
+     */
+    const hasApostrophe = /['’]/.test(text);
+    const cleaned = hasApostrophe
+      ? text.replace(/[\\'’]/g, '').toLowerCase()
+      : text;
+    // ①②：只有真的含字母才算可取 —— 纯数字 / 纯标点的值做不了标识符
+    if (cleaned && asciiTokens(cleaned).some((t) => /[A-Za-z]/.test(t))) last = cleaned;
+  }
+  if (last) return last;
 
   const role = /getByRole\(\s*['"]([^'"]+)['"]/.exec(s);
   if (role) return role[1];
@@ -316,6 +380,24 @@ function pwTailHint(raw: string): string {
 }
 
 /**
+ * 元素的**有效可访问名**（A-11 的命名侧收口）。
+ *
+ * 口径唯一：`roleName` trim 后非空就用它，否则退回展示名。三处消费者必须同源：
+ * 1. `locatorExpr` 的 role 分支（`setName(...)` 的值）；
+ * 2. 生成物注释里的 `name=...`；
+ * 3. `tokensByKind` 的 role 分支（方法名的来源）。
+ *
+ * 原来第 3 处只读 `el.roleName`，于是 `roleName` 为空时：表达式说 `setName("登录按钮")`、
+ * 注释说 `name=登录按钮`，方法名却来自 locator 的角色名 —— 同一元素两处不同源（A-11）。
+ *
+ * @param el 元素
+ * @returns trim 后的可访问名；`roleName` 与展示名都空时返回 `''`
+ */
+export function effectiveAccessibleName(el: PomElement): string {
+  return String(el.roleName ?? '').trim() || String(el.name ?? '').trim();
+}
+
+/**
  * 按 kind 从「定位器 / 可访问名」里取结构语义（元素名给不出东西时用）。
  *
  * 这里**不猜业务语义**，只取那个 kind 在结构上真正承载文本的位置：
@@ -326,8 +408,9 @@ function tokensByKind(el: PomElement): string {
   const loc = String(el.locator ?? '');
   switch (kind) {
     case 'role': {
-      // 可访问名更接近用户语言（roleName="登录" → login），角色本身（button）只作结尾限定
-      const byName = asciiTokens(String(el.roleName ?? '')).join('_');
+      // A-11：可访问名走**同一个** effectiveAccessibleName（roleName 优先，空则展示名），
+      // 与 locatorExpr 的 setName、注释的 name= 同源。角色本身（button）只作结尾限定。
+      const byName = asciiTokens(effectiveAccessibleName(el)).join('_');
       const byRole = asciiTokens(loc).join('_');
       return [byName, byRole].filter(Boolean).join('_');
     }
@@ -348,8 +431,26 @@ function tokensByKind(el: PomElement): string {
       return attr ? asciiTokens(attr[1]).join('_') : '';
     }
     case 'xpath': {
-      const lastSeg = /([A-Za-z][\w-]*)\s*\]?\s*$/.exec(loc);
-      return lastSeg ? asciiTokens(lastSeg[1]).join('_') : '';
+      /*
+       * A-13：带谓词的 xpath 抽不到末段。
+       *
+       * 原实现用 `/([A-Za-z][\w-]*)\s*\]?\s*$/` 直接盯串尾，于是
+       * `//div[@id="login"]` 最后一个字母串是 `login`（碰巧对），但
+       * `//section[@class='panel']` 尾部是 `panel'` → 尾部引号导致匹配失败 → 退 kind 名；
+       * `//button[.//span]` 拿到的 `span` 其实是**后代轴**，不是本元素的语义。
+       *
+       * 现在的取法（按优先级）：
+       * ① 最后一段 `@attr='value'` 的 **value**（用户写谓词时，值得看的就是那个值）；
+       * ② 最后一段元素名（`/tr` → `tr`）；
+       * ③ 都取不到 → 空串（调用方落 kind 名 `xpath`）。
+       * 判据：`//div[@id="login"]` → `login`；`//table/tbody/tr` → `tr`；
+       * `//button[.//span]` → 空（不许取 `span` 这个后代轴）。
+       */
+      const attrVal = /@[\w-]+\s*=\s*["']([^"']+)["']\s*\]?\s*$/.exec(loc);
+      if (attrVal) return asciiTokens(attrVal[1]).join('_');
+      const tagOnly = /(?:^|\/)([A-Za-z][\w-]*)\s*$/.exec(loc);
+      if (tagOnly) return asciiTokens(tagOnly[1]).join('_');
+      return '';
     }
     case 'pw':
       return asciiTokens(pwTailHint(loc)).join('_');
@@ -374,7 +475,12 @@ function tokensByKind(el: PomElement): string {
  *
  * 1.41.1：最后一级兜底从 `element` 改为 **kind 名本身**。
  * 理由：`element` / `element2` / `element3` 是"完全没有信息"，而 `text` / `title` / `css`
- * 至少告诉读代码的人「这条是按什么定位的」，且三者在同一份文件里天然唯一，不会连号。
+ * 至少告诉读代码的人「这条是按什么定位的」。
+ *
+ * ⚠️ 1.41.2（K-06）**撤销一条旧说法**：1.41.1 的注释曾声称三者「天然唯一、不会连号」——那是错的。
+ * 同一页有两条 `kind:'text'` 且都无词可推时，仍然会得到 `text` / `text2`。
+ * 现在的口径是：**兜底名会连号，序号同样按 `id` 稳定分配**；生成侧对每条退化元素压告警，
+ * 交付文档同步改写（见 `docs/交付-元素库-1.41.md` 的「已知限制」条）。不谎报唯一。
  */
 /**
  * 方法名的来源，用于「退化告警」——**不能靠比较字符串判断**：
@@ -383,24 +489,54 @@ function tokensByKind(el: PomElement): string {
  */
 type NameSource = 'explicit' | 'name' | 'kindTokens' | 'kindName';
 
-interface BaseName {
+/**
+ * 方法名（基名）的**码元上限**（K-08）。
+ *
+ * 为什么是 200：Java 标识符本身没有长度限制，但方法名过长会让 javadoc 行、日志与禅道单行横向爆炸；
+ * 200 码元（UTF-16 单元）足以容纳任何正常命名，又能挡住「把整段 locator 当名字」的失控形态。
+ *
+ * ⚠️ 计的是**码元**（`String.length`），不是字节、不是码点：
+ * 4 字节字符（`𠮷`，surrogate pair）算 2，与 JS 字符串的常规索引一致 ——
+ * 本批判据要求「4 字节字符不额外多吃预算」，即不许用 `Buffer.byteLength` 之类换算。
+ */
+const MAX_BASE_NAME_LEN = 200;
+
+export interface BaseName {
   name: string;
   source: NameSource;
+  /** 名称来源串的码元数超过 `MAX_BASE_NAME_LEN` 时非空（截断后的告警用） */
+  truncatedFrom?: number;
 }
 
 function baseNameOf(el: PomElement, displayName: string): BaseName {
   const explicit = String(el.methodName ?? '').trim();
-  if (explicit) return { name: javaIdentifier(camelCase(explicit), 'element'), source: 'explicit' };
+  if (explicit) {
+    return { name: javaIdentifier(camelCase(explicit), 'element'), source: 'explicit' };
+  }
 
   // 1.41.1：`hasLetter` 闸门 —— 纯数字/纯下划线的名字（`_2`、`_1`）不比 kind 名更好，
   // 让它往下退一级，而不是产出一个「看着像名字、其实不含语义」的标识符。
   const byName = asciiTokens(displayName).join('_');
-  if (hasLetter(byName)) return { name: javaIdentifier(camelCase(byName), 'element'), source: 'name' };
+  if (hasLetter(byName)) return finishBase(byName, 'name');
 
   const byKind = tokensByKind(el);
-  if (hasLetter(byKind)) return { name: javaIdentifier(camelCase(byKind), 'element'), source: 'kindTokens' };
+  if (hasLetter(byKind)) return finishBase(byKind, 'kindTokens');
 
   return { name: javaIdentifier(camelCase(normalizeLocatorKind(el.kind)), 'element'), source: 'kindName' };
+}
+
+/**
+ * 把「已含字母的 token 串」收成合法标识符，并施加 K-08 的长度上限。
+ *
+ * 截断必须在 `camelCase` **之后**做：切词/去分隔符会改变长度，先截断再接 camelCase
+ * 有可能又拼出超长串。截断点取 `MAX_BASE_NAME_LEN`，且截断后不能以非法字符结尾。
+ */
+function finishBase(tokens: string, source: NameSource): BaseName {
+  const full = javaIdentifier(camelCase(tokens), 'element');
+  if (full.length <= MAX_BASE_NAME_LEN) return { name: full, source };
+  // 截断到上限，再修一次「被我切坏」的形态（不该以 `_` 结尾，但保持合法标识符）
+  const cut = javaIdentifier(full.slice(0, MAX_BASE_NAME_LEN), 'element');
+  return { name: cut, source, truncatedFrom: full.length };
 }
 
 /**
@@ -412,6 +548,49 @@ function baseNameOf(el: PomElement, displayName: string): BaseName {
  */
 function hasLetter(s: string): boolean {
   return /[A-Za-z]/.test(String(s ?? ''));
+}
+
+/* ================================================================
+   SEC-03：敏感片段提示（只提示，不改写）
+   ================================================================ */
+
+/** IPv4（四段 0-255 的粗判，够用于提示；不做严格校验，宁可多提也别漏） */
+const IPV4_RE = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/;
+
+/** 「看起来像凭据」的键值：`token=` / `secret:` / `password=` / `api_key=` … */
+const SECRET_KEY_RE = /\b(?:token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|auth|session|signature)\s*[:=]/i;
+
+/** 长十六进制片段（≥16 位，凭据/哈希的典型形态） */
+const LONG_HEX_RE = /\b[0-9a-f]{16,}\b/i;
+
+/**
+ * SEC-03：元素名 / 定位器里出现敏感片段时**压一条提示**。
+ *
+ * 为什么只提示、不改写：元素名与定位器是**用户数据**，会被原样写进生成物的注释与字符串字面量。
+ * 静默改写会让「我填的和生成的不一样」，而且用户没法知道该删什么；
+ * 而这条链路的定位本来就是「用户自己维护一份跨项目复用的元素库」，替他把串洗掉是越权。
+ * 所以口径是：**命中就明说、原串一个字不动**。
+ *
+ * 判据（写死在单测里）：`192.0.2.44 入口` / `a[href="/x?token=abc123"]` / 16 位十六进制
+ * 三种形态各压一条含「敏感」的告警；正常名（「登录按钮」）不误报。
+ *
+ * ⚠️ 注释与单测里的示例一律用 **RFC 5737 文档保留段**（`192.0.2.0/24` 等），
+ * 不用 RFC 1918 的私有网段（10/8、172.16/12、192.168/16）—— 后者会被
+ * `scripts/check-privacy.js` 当成真实内网地址拦住（那个门分不出「合成夹具」与「真地址」）。
+ * 判据本身（`IPV4_RE`）**不区分网段**：任意 IPv4 形状都会触发，换段不影响语义。
+ */
+function warnSensitive(el: PomElement, displayName: string, warnings: string[]): void {
+  const name = String(displayName ?? '');
+  const loc = String(el.locator ?? '');
+  const hits: string[] = [];
+  if (IPV4_RE.test(name) || IPV4_RE.test(loc)) hits.push('IP 地址');
+  if (SECRET_KEY_RE.test(name) || SECRET_KEY_RE.test(loc)) hits.push('凭据键值（token / password 等）');
+  if (LONG_HEX_RE.test(name) || LONG_HEX_RE.test(loc)) hits.push('长十六进制串');
+  if (!hits.length) return;
+  warnings.push(
+    `元素名或定位器里疑似含敏感信息（${hits.join('、')}）：${name || '(未命名)'}；`
+    + '生成物会原样包含这些片段（注释与字符串字面量），请确认是否可以留在共享元素库里',
+  );
 }
 
 export interface PageObjectInput {
@@ -720,6 +899,38 @@ function rawKindText(raw: string): string {
   return String(raw ?? '').trim() || '（空）';
 }
 
+/**
+ * 1.41.2（K-04）：testid 值「**形似选择器但剥不掉**」的唯一文案。
+ *
+ * ⚠️ 与 `electron/element-args.js:84-85` 的 `TEST_ID_LOOKALIKE_MSG` **逐字同源**，
+ * 由 `pageobjectTestId.test.ts` 的 parity 断言读源文本锁死（两边同时改错会红）。
+ * 改这一句 = 改主进程那一句，两处必须一起动。
+ */
+const TEST_ID_LOOKALIKE_MSG = (loc: string) =>
+  `testid 形似选择器但无法解析，已按属性值处理：${loc}（请只填属性值，如 captcha；这种写法可能 0 命中）`;
+
+/** 「像在选择器上写 testid」的粗判：出现 `data-test-id` / `data-testid` 即可 */
+const TEST_ID_LOOKALIKE_SHAPE_RE = /data-test-?id/i;
+
+/**
+ * K-04：剥失败且形似 → 返回告警文案；否则 `''`。
+ *
+ * 为什么不改 `normalizeTestId` 签名：它是双份实现（本文件 / `element-args.js`）且被 parity
+ * 单测逐字锁着，加 `warnings` 出参要同时污染 CJS 侧与 15 组样本；告警只需要在生成侧一处。
+ *
+ * 触发面只剩「老库数据 / 库外调用 / 粘贴导入」—— 保存路径已被 `validatePage` 拦下
+ * （`pomModel.ts` 判「归一后仍含 `[`/`]`/`=`」）。
+ */
+function testIdLookalikeWarning(raw: string): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  // 剥成功了（`[data-testid="x"]` → `x`）→ 一点问题都没有，不许误报
+  if (normalizeTestId(s) !== s) return '';
+  // 不像选择器（`captcha` / `#captcha` / `login-btn`）→ 也不许误报
+  if (!TEST_ID_LOOKALIKE_SHAPE_RE.test(s)) return '';
+  return TEST_ID_LOOKALIKE_MSG(s);
+}
+
 function locatorExpr(el: PomElement, warnings: string[], displayName: string): string {
   const loc = String(el.locator ?? '');
   // 调用点 ①（[A0-3]）：先把 kind 归一，脏值一律当 css；同时保留既有告警文案（不静默）
@@ -740,9 +951,14 @@ function locatorExpr(el: PomElement, warnings: string[], displayName: string): s
       const r = ariaRoleExpr(loc, warnings);
       // 未知角色：`expr` 已经是整条 `page.locator("role=...")`，不能再包 setName（[A1-2]）
       if (!r.aria) return r.expr;
-      // AR-4：roleName 一律 `String(...).trim()`（与 `pwChainToJava` 规则⑥ 同一口径）；
-      // trim 后为空视为「没填」，退回元素展示名 —— 免得生成 `setName("")`（[C-28] 的失效形态）
-      const name = String(el.roleName ?? '').trim() || String(displayName ?? '').trim();
+      /*
+       * AR-4：roleName 一律 `String(...).trim()`（与 `pwChainToJava` 规则⑥ 同一口径）；
+       * trim 后为空视为「没填」，退回元素展示名 —— 免得生成 `setName("")`（[C-28] 的失效形态）。
+       *
+       * 1.41.2（A-11）：三处同源 —— 这里的值就是 `effectiveAccessibleName(el)`，
+       * 注释的 `name=` 与 `tokensByKind` 的 role 分支都调同一个函数，不再各写一遍 `||`。
+       */
+      const name = effectiveAccessibleName(el);
       return `page.getByRole(${r.expr}, new Page.GetByRoleOptions().setName(${javaString(name)}))`;
     }
     case 'pw': {
@@ -761,9 +977,15 @@ function locatorExpr(el: PomElement, warnings: string[], displayName: string): s
       return `page.getByAltText(${javaString(loc)})`;
     case 'title':
       return `page.getByTitle(${javaString(loc)})`;
-    case 'testid':
-      // 1.41.0：归一后再拼 —— 用户填值或填 `[data-testid="x"]` 都生成同一个表达式
+    case 'testid': {
+      /*
+       * 1.41.0：归一后再拼 —— 用户填值或填 `[data-testid="x"]` 都生成同一个表达式。
+       * 1.41.2（K-04）：剥不掉的写法压一条告警（**不改写**原值，见 testIdLookalikeWarning）。
+       */
+      const warn = testIdLookalikeWarning(loc);
+      if (warn) warnings.push(warn);
       return `page.getByTestId(${javaString(normalizeTestId(loc))})`;
+    }
     default:
       // 类型上不可达（normalizeLocatorKind 已收口），运行时脏数据仍不许让整个生成失败
       warnings.push(`未知的元素类型：${rawKindText(rawKind)}，已按 css 处理`);
@@ -851,17 +1073,117 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
 
   const warnings: string[] = [];
 
-  // `page` 是构造注入的字段名，`open` 是本生成器自己的方法 —— 先占位，
-  // 否则元素叫 page 时会生成两个同名字段/方法，javac 直接报重复定义
-  const used = new Set<string>(['page', 'open', 'url']);
+  /*
+   * 1.41.2（A-05）：预占集合只剩 `page` / `open`。
+   *
+   * `page` 是构造注入的字段名（`private final Page page;`）、`open` 是本生成器自己的方法 ——
+   * 元素叫这两个名字会产出重复定义，javac 直接报错，所以必须占位。
+   *
+   * `url` **被删掉**：它只出现在 `open(String url)` 的**形参**位置，形参与方法名不冲突。
+   * 原来把 `url` 也占着，于是元素名「url」被静默改成 `url2` 并压一条「元素名重复」的**假告警** ——
+   * 假告警会训练用户忽略 warnings，比不改名更坏。
+   */
+  const RESERVED_NAMES = ['page', 'open'] as const;
+  const used = new Set<string>(RESERVED_NAMES);
+
+  /*
+   * 稳定锚点（A-04 / K-07 / D2-1）：同名元素的后缀按 key 升序分配，与数组顺序解耦。
+   *
+   * key = `id`（trim 后非空）；缺失时用 `name|locator` 派生。
+   * 比较用**码元**（`<` / `>`），**禁止 `localeCompare`** —— 后者受运行环境 locale/ICU 影响，
+   * 同一份元素在两台机器上会得到不同方法名（A-08 已论证「不可复现」是最坏的病）。
+   * 同 key 再按下标兜底，显式化稳定排序。
+   */
+  const keyOf = (el: PomElement): string => {
+    const id = String(el.id ?? '').trim();
+    if (id) return id;
+    return `${String(el.name ?? '').trim()}|${String(el.locator ?? '')}`;
+  };
+  const order = elements
+    .map((el, i) => ({ el, i, key: keyOf(el) }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.i - b.i));
+
+  /** 每条元素的最终方法名，按**数组下标**索引（输出顺序 = 数组原序） */
+  const names: string[] = new Array(elements.length).fill('');
+  /** 每条元素的基名（B 级：显式名 → 其余），按数组下标索引 */
+  const bases: BaseName[] = elements.map(() => ({ name: '', source: 'kindName' as NameSource }));
+
+  /*
+   * pass0（预占）：先全量收集显式 `methodName`，让它们在**任何推断之前**占好名字。
+   *
+   * 单遍分配的老病：`["按钮","按钮","button2"]` 里第三条显式写的 `button2` 被第二条推断名抢走，
+   * 变成 `button22`（K-07 反例）。两遍分配让「先出现的推断名抢走显式名」在结构上不可能发生。
+   */
+  const explicitAt = new Map<number, string>();
+  for (const { el, i } of order) {
+    // 整个对象一起存（含 `truncatedFrom`）——只取 name/source 会把截断标记丢掉，
+    // K-08 的告警就永远不会触发（本批首跑就是这么错的）
+    const b = baseNameOf(el, String(el.name ?? '').trim());
+    bases[i] = b;
+    const { name, source } = b;
+    if (source !== 'explicit') continue;
+    if (used.has(name)) {
+      // 显式撞已有（保留名 / 前面那条显式名）→ 加序号 + 明说是显式重复
+      let k = 2;
+      while (used.has(`${name}${k}`)) k++;
+      const next = `${name}${k}`;
+      warnings.push(`显式方法名重复：${name}，已改为 ${next}`);
+      explicitAt.set(i, next);
+      used.add(next);
+    } else {
+      explicitAt.set(i, name);
+      used.add(name);
+    }
+  }
+
+  /*
+   * pass1（推断）：只给**没有显式名**的元素按 key 升序分配后缀。
+   * 显式元素的名字在 pass0 就定稿，这里不再参预。
+   */
+  for (const { el, i } of order) {
+    if (bases[i].source === 'explicit') continue;
+    const base = bases[i].name;
+    let methodName = base;
+    if (used.has(base)) {
+      let k = 2;
+      while (used.has(`${base}${k}`)) k++;
+      methodName = `${base}${k}`;
+      // A-05：只有**推断名**被挤开时才是「元素名重复」；显式名有自己的文案
+      warnings.push(`元素名重复：${String(el.name ?? '').trim() || '(未命名)'}，已改为 ${methodName}`);
+    }
+    names[i] = methodName;
+    used.add(methodName);
+  }
+  for (const [i, n] of explicitAt) names[i] = n;
 
   const methods: string[] = [];
   let firstMethod = '';
   /** 1.41.1：退化到 kind 名（`text` / `title` / `css`）的元素数，用于生成后的告警 */
   let degraded = 0;
-  for (const el of elements) {
-    const displayName = String(el.name ?? '').trim() || 'element';
-    const { name: base, source: nameSource } = baseNameOf(el, displayName);
+  for (let idx = 0; idx < elements.length; idx += 1) {
+    const el = elements[idx];
+    /*
+     * 1.41.2（A-02）：**空名就传空串**，不再先换成字面量 `'element'`。
+     *
+     * 原来 `|| 'element'` 在进 `baseNameOf` 之前就把空名替换掉了，而 `asciiTokens('element')`
+     * 是有词的 → 直接命中第一级 → **绕过「按 kind 命名」**，得 `element` / `element2`。
+     * 现在空名一路往下退：元素名空 → kindTokens（`#x` → `x`）→ kind 名（`text` / `css`）。
+     * `'element'` 只剩两处用途：`javaIdentifier` 的 fallback 与注释占位 `(未命名)`。
+     */
+    const displayName = String(el.name ?? '').trim();
+    const base = bases[idx];
+    /*
+     * 1.41.2（K-08）：超长名截断必须可见 —— 不静默。
+     * 判据用的是**码元**（`String.length`），4 字节字符不额外多吃预算。
+     */
+    if (base.truncatedFrom) {
+      warnings.push(
+        `元素名过长（${base.truncatedFrom} 码元），方法名已截断到 ${MAX_BASE_NAME_LEN} 码元：`
+        + `${displayName.slice(0, 40)}…；建议在元素名里只保留必要语义`,
+      );
+    }
+    /* 1.41.2（SEC-03）：敏感片段提示 —— 只提示，**不改写**用户串（见 warnSensitive） */
+    warnSensitive(el, displayName, warnings);
     /*
      * 1.41.1（评审架构「方法名不可显式指定」的缓解）：
      * 用户没有「方法名」这一列可填（这是上轮裁决的结果，本轮不改模型），所以当推断退化到
@@ -872,15 +1194,8 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
      * 元素名「怪角色」经词表切出 `role`，方法名恰好等于 kind 名，但那是正常推断
      * （1.41.1 首次实现就这么错过一次，被 pageobjectKinds 的用例抓到）。
      */
-    if (nameSource === 'kindName' && displayName !== base) degraded += 1;
-    let methodName = base;
-    if (used.has(base)) {
-      let i = 2;
-      while (used.has(`${base}${i}`)) i++;
-      methodName = `${base}${i}`;
-      warnings.push(`元素名重复：${displayName}，已改为 ${methodName}`);
-    }
-    used.add(methodName);
+    if (base.source === 'kindName' && displayName !== base.name) degraded += 1;
+    const methodName = names[idx];
     if (!firstMethod) firstMethod = methodName;
 
     const expr = locatorExpr(el, warnings, displayName);
@@ -888,12 +1203,13 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
      * 1.41.0（F4）：role 元素在注释里补上真正生效的可访问名。
      *
      * 原来只写 `（role=button）`，读生成物的人看不到"这是哪个按钮"，得回头看元素库。
-     * 取值口径必须与 `locatorExpr` 的 role 分支**完全一致**（roleName 优先，trim 后为空退回元素名），
+     * 取值口径必须与 `locatorExpr` 的 role 分支**完全一致**，
      * 否则注释说的名字和 `setName(...)` 里的名字会不一样 —— 那比没有注释更坏。
+     * 1.41.2（A-11）：两侧都调 `effectiveAccessibleName`，物理上不可能再分叉。
      * 非 role 元素不加这段（`（css=#a name=xx）` 是噪音）。
      */
     const roleNameEffective = normalizeLocatorKind(el.kind) === 'role'
-      ? (String(el.roleName ?? '').trim() || displayName)
+      ? effectiveAccessibleName(el)
       : '';
     const kindDetail = roleNameEffective
       ? `${javaComment(el.kind)}=${javaComment(el.locator)} name=${javaComment(roleNameEffective)}`
@@ -901,7 +1217,7 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
     methods.push(
       [
         // 1.39.0（评审 S-05）：注释体里的几处都是外部输入 → 一律过 javaComment（打断 */ 逃逸）。
-        `    /** 元素：${javaComment(displayName)}（${kindDetail}） */`,
+        `    /** 元素：${javaComment(displayName || '(未命名)')}（${kindDetail}） */`,
         `    public Locator ${methodName}() {`,
         `        return ${expr};`,
         '    }',

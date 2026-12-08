@@ -12,7 +12,7 @@ import com.microsoft.playwright.Page;
  * <pre>
  * EscapePage page = new EscapePage(playwrightPage);
  * page.open();
- * page.pathHint().click();
+ * page.pathHint2().click();
  * </pre>
  */
 public class EscapePage {
@@ -32,12 +32,12 @@ public class EscapePage {
     }
 
     /** 元素：PathHint（text=C:\\temp\\logs "raw"） */
-    public Locator pathHint() {
+    public Locator pathHint2() {
         return page.getByText("C:\\temp\\logs \"raw\"");
     }
 
     /** 元素：PathHint（css=#dup） */
-    public Locator pathHint2() {
+    public Locator pathHint() {
         return page.locator("#dup");
     }
 }

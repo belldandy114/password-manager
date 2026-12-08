@@ -68,6 +68,29 @@ export declare const KINDS: ElKind[];
  * （parity 单测 `pageobjectTestId.test.ts` 锁同一组输入同一输出）。
  */
 export declare function normalizeTestId(raw: unknown): string;
+/**
+ * 1.41.2（K-04）：testid 值「形似选择器但剥不掉」的**唯一文案模板**。
+ *
+ * 与 `src/utils/codegen/pageobject.ts` 的同名模板**逐字同源**（两边的 parity 单测锁着：
+ * `pageobjectTestId.test.ts` 读本文件源文本比对、`elementArgs.test.ts` 比对同一句）。
+ * 改这一句 = 改渲染层那一句，两处必须一起动。
+ *
+ * @param loc 用户填的 testid 定位值（归一之前的原串）
+ * @returns 整句告警文案
+ */
+export declare const TEST_ID_LOOKALIKE_MSG: (loc: string) => string;
+/**
+ * 1.41.2（K-04 / B1-b）：**触发判据** —— 剥失败 **且** 形似 `data-test-?id` 才回非空串。
+ *
+ * 收窄前是「含 `[`/`]`/`=` 就告警」，会把合法 css 选择器 `[data-role="captcha"]` 也压上
+ * 「testid 形似选择器但无法解析」（假告警 + 事实错误）；现在与渲染层
+ * `pageobject.ts` 的 `TEST_ID_LOOKALIKE_SHAPE_RE` 同一判据，两侧触发面由
+ * `elementArgs.test.ts` 的 8 组 parity 样本一一对应锁死。
+ *
+ * @param raw 用户填的 testid 定位值（**归一之前**的原串）
+ * @returns 需要告警时的整句文案；不需要告警时回空串
+ */
+export declare function testIdLookalikeWarning(raw: unknown): string;
 export declare const BUDGET: ElBudget;
 export declare const PROFILE_DIR_NAME: string;
 export declare const SCRIPT_PREFIX: string;

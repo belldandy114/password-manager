@@ -844,3 +844,71 @@ describe('hit-args · SEC-06 / SEC-07：kill 前置校验的两处加固', () =>
     expect(r.skipped.map((p) => p.pid)).toEqual([6262]);
   });
 });
+
+/* ================================================================
+ * 1.41.2 评审补修 · 台账 B1（条目 18–21）点验侧
+ *   A-10：buildHitScriptArgs 对 testid 也兜一层归一（与试跑 payload 边界对称）
+ *   K-04：剥失败且形似 → 返回体压一条 warning（不许静默，也不许改 plan）
+ * ================================================================ */
+
+describe('1.41.2 K-04 / A-10：点验侧压 warning + buildHitScriptArgs 兜底归一', () => {
+  const verifyCtx = { unlocked: true, findElement: () => null };
+  /** K-04 的逐字文案（测试里再写一遍 = 真正的锁） */
+  const LOOKALIKE_MSG = (loc: string) =>
+    `testid 形似选择器但无法解析，已按属性值处理：${loc}（请只填属性值，如 captcha；这种写法可能 0 命中）`;
+  /** 走一遍点验入参校验，成功回 { plan, warnings }（失败直接红） */
+  const hitTestId = (locator: string) => {
+    const r = validateHitTestArgs({ url: 'https://a.example', kind: 'testid', locator }, verifyCtx);
+    if (!r.ok) throw new Error(`本应通过，实际被拒：${r.error}`);
+    // `warnings` 是 1.41.2 只增字段（声明文件不在本片 inScope，这里按结构取）
+    return { plan: r.plan, warnings: ((r as { warnings?: string[] }).warnings || []) as string[] };
+  };
+
+  const LOOKALIKE: Array<[string, string]> = [
+    ['多属性', '[data-testid="x"][data-role="y"]'],
+    ['值含 ]', '[data-testid="a]b"]'],
+    ['转义引号', '[data-testid="a\\"b"]'],
+    ['无值', '[data-testid]'],
+    ['前导组合', 'div[data-testid="x"]'],
+  ];
+
+  it.each(LOOKALIKE)('点验：%s（%s）→ plan 原串不变 + warnings 一条', (_label, loc) => {
+    const r = hitTestId(loc);
+    expect(r.plan && r.plan.locator).toBe(loc); // plan 保持原串（剥失败时归一不改变它）
+    expect(r.warnings).toEqual([LOOKALIKE_MSG(loc)]); // 与试跑/体检逐字同一句
+  });
+
+  it('不误报：裸值 / 能剥掉的选择器都不压 warning（且裸值照旧命中）', () => {
+    expect(hitTestId('captcha').warnings).toEqual([]);
+    const wrapped = hitTestId('[data-testid="captcha"]');
+    expect(wrapped.plan && wrapped.plan.locator).toBe('captcha');
+    expect(wrapped.warnings).toEqual([]);
+    // status / stop 分支逐字不变（不许多出一个字段）
+    expect(validateHitTestArgs({ op: 'status' }, {})).toEqual({ ok: true, op: 'status', plan: null });
+    expect(validateHitTestArgs({ op: 'stop' }, {})).toEqual({ ok: true, op: 'stop', plan: null });
+  });
+
+  it('回归锁（K-02）：[data-testid=" "] 归一后为空 → empty-locator，不是 found:true', () => {
+    const r = validateHitTestArgs({ url: 'https://a.example', kind: 'testid', locator: '[data-testid=" "]' }, verifyCtx);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe('empty-locator');
+  });
+
+  it('A-10：裸值与选择器形态得到**同一** payload（大小写也无差别）', () => {
+    const bare = buildHitScriptArgs({ kind: 'testid', locator: 'captcha' });
+    const wrapped = buildHitScriptArgs({ kind: 'TESTID', locator: '[data-testid="captcha"]' });
+    const spaced = buildHitScriptArgs({ kind: ' testid ', locator: '  [data-testid="captcha"]  ' });
+    expect(wrapped).toBe(bare);
+    expect(spaced).toBe(bare);
+    expect(JSON.parse(bare)).toEqual({ kind: 'testid', locator: 'captcha', roleName: '' });
+  });
+
+  it('A-10：幂等（已归一的值再归一不变）；非 testid 的 kind 逐字不动', () => {
+    const once = buildHitScriptArgs({ kind: 'testid', locator: '[data-testid="captcha"]' });
+    expect(buildHitScriptArgs(JSON.parse(once))).toBe(once);
+    const css = buildHitScriptArgs({ kind: 'css', locator: '[data-testid="captcha"]' });
+    expect(JSON.parse(css).locator).toBe('[data-testid="captcha"]');
+    // wantElement 行为未变
+    expect(JSON.parse(buildHitScriptArgs({ kind: 'css', locator: '#a' }, true)).wantElement).toBe(true);
+  });
+});

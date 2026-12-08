@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
-import { blankElement, cleanPageForWrite, type PomPage } from '../pomModel';
+import { blankElement, cleanPageForWrite, normalizeMethodName, type PomPage } from '../pomModel';
+import { generatePageObject } from '../../../utils/codegen/pageobject';
 
 /**
  * 契约 §9 [C-110]（v18 / 裁定 J-13）：元素 `id` 的类型可选、**写入必填**，
@@ -89,5 +90,144 @@ describe('[C-110] 元素 id：新建即定、保存不被洗白', () => {
     expect(clean.name).toBe('登录页');
     expect(clean.baseUrl).toBe('https://example.com/login');
     expect(clean.updatedAt).not.toBe('2026-01-01T00:00:00.000Z');
+  });
+});
+
+/* ================================================================
+   1.41.2（F2 / 台账 12 = A-03 界面与数据半边）：methodName 贯通
+   ================================================================ */
+
+describe('1.41.2 A-03：methodName 白名单透传（只在有值时写）', () => {
+  const draftWith2 = (elements: PomPage['elements']): PomPage => ({
+    id: 'pom-1',
+    name: '登录页',
+    baseUrl: 'https://example.com/login',
+    className: '',
+    note: '',
+    elements,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  });
+
+  it('有值时透传（保留原值，写端不归一）', () => {
+    const clean = cleanPageForWrite(draftWith2([
+      { id: 'el-1', name: '账号', locator: '#account', kind: 'css', methodName: 'userName' },
+    ]));
+    expect(clean.elements[0].methodName).toBe('userName');
+  });
+
+  it('没有值时不写这个键（不产生 undefined / 空串）', () => {
+    const clean = cleanPageForWrite(draftWith2([
+      { id: 'el-1', name: '账号', locator: '#account', kind: 'css' },
+    ]));
+    expect('methodName' in clean.elements[0]).toBe(false);
+  });
+
+  it('空串 / 纯空白 / undefined 都不写键（等价于「回到自动推断」）', () => {
+    for (const blank of ['', '   ', undefined]) {
+      const clean = cleanPageForWrite(draftWith2([
+        { id: 'el-1', name: '账号', locator: '#account', kind: 'css', methodName: blank },
+      ]));
+      expect('methodName' in clean.elements[0], `methodName=${JSON.stringify(blank)} 不该落键`).toBe(false);
+    }
+  });
+
+  it('幂等：连续两次 cleanPageForWrite 的 JSON 逐字相等', () => {
+    const src = draftWith2([
+      { id: 'el-1', name: '账号', locator: '#account', kind: 'css', methodName: 'userName' },
+      { id: 'el-2', name: '密码', locator: '#pwd', kind: 'css' },
+    ]);
+    const once = cleanPageForWrite(src);
+    // updatedAt 每次都刷新，比对时剔除它
+    const strip = (p: PomPage) => ({ ...p, updatedAt: '' });
+    expect(JSON.stringify(strip(cleanPageForWrite(once)))).toBe(JSON.stringify(strip(once)));
+  });
+
+  it('「保存 → 重开（读回）→ 再生成」三轮后方法名逐字不变', () => {
+    // 重开 = 从 vault 读回（这里用同形状的对象模拟），保存 = cleanPageForWrite
+    const gen1 = cleanPageForWrite(draftWith2([
+      { id: 'el-1', name: '账号', locator: '#account', kind: 'css', methodName: 'userName' },
+    ]));
+    expect(gen1.elements[0].methodName).toBe('userName');
+
+    // 第二轮：读回的旧值再保存一次
+    const reopened = JSON.parse(JSON.stringify(gen1)) as PomPage;
+    const gen2 = cleanPageForWrite(reopened);
+    expect(gen2.elements[0].methodName).toBe('userName');
+
+    // 第三轮
+    const reopened2 = JSON.parse(JSON.stringify(gen2)) as PomPage;
+    const gen3 = cleanPageForWrite(reopened2);
+    expect(gen3.elements[0].methodName).toBe('userName');
+  });
+
+  it('blankElement() 不预置 methodName（可选字段缺省 = 未指定）', () => {
+    expect('methodName' in blankElement()).toBe(false);
+  });
+
+  it('与其它可选字段共存时键集合正确', () => {
+    const clean = cleanPageForWrite(draftWith2([
+      {
+        id: 'el-1', name: '账号', locator: '#account', kind: 'css',
+        methodName: 'userName', source: 'manual', hitCount: 0,
+      },
+    ]));
+    expect(Object.keys(clean.elements[0]).sort())
+      .toEqual(['hitCount', 'id', 'kind', 'locator', 'methodName', 'name', 'source']);
+  });
+});
+
+describe('1.41.2 A-03：保存后的 methodName 真的进了生成物', () => {
+  it('显式名 → 生成物方法名等于该名（不是词表推断值）', () => {
+    // 走完整的「保存 → 生成」链路：cleanPageForWrite 之后再喂给生成器
+    const draft: PomPage = {
+      id: 'pom-1', name: '登录页', baseUrl: 'https://e.com', className: '', note: '',
+      updatedAt: '',
+      elements: [
+        { id: 'e1', name: '账号输入框', locator: '#account', kind: 'css', methodName: 'userName' },
+      ],
+    };
+    const clean = cleanPageForWrite(draft);
+    // ElementLibTab 的生成调用点按这个形状透传（见其 elements.map）
+    const gen = generatePageObject({
+      className: 'LoginPage',
+      baseUrl: clean.baseUrl,
+      pageName: clean.name,
+      elements: clean.elements.map((el) => ({
+        name: el.name.trim(),
+        locator: el.locator,
+        kind: el.kind,
+        ...(el.methodName ? { methodName: el.methodName } : {}),
+      })),
+    });
+    expect(gen.ok).toBe(true);
+    if (!gen.ok) return;
+    const src = gen.files[0].content;
+    expect(src).toContain('public Locator userName()');
+    // 不许回落到词表推断（「账号输入框」→ accountInput）
+    expect(src).not.toContain('public Locator accountInput()');
+  });
+
+  it('没有显式名时仍是推断行为（不透传空串，否则会绕过推断）', () => {
+    const draft: PomPage = {
+      id: 'pom-1', name: '登录页', baseUrl: 'https://e.com', className: '', note: '',
+      updatedAt: '',
+      elements: [{ id: 'e1', name: '账号输入框', locator: '#account', kind: 'css' }],
+    };
+    const clean = cleanPageForWrite(draft);
+    expect('methodName' in clean.elements[0]).toBe(false);
+    const gen = generatePageObject({
+      className: 'LoginPage',
+      baseUrl: clean.baseUrl,
+      pageName: clean.name,
+      elements: clean.elements.map((el) => ({
+        name: el.name.trim(),
+        locator: el.locator,
+        kind: el.kind,
+        ...(el.methodName ? { methodName: el.methodName } : {}),
+      })),
+    });
+    expect(gen.ok).toBe(true);
+    if (!gen.ok) return;
+    expect(gen.files[0].content).toContain('public Locator accountInput()');
   });
 });

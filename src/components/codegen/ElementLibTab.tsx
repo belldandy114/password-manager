@@ -1458,6 +1458,15 @@ export function ElementLibTab({
           locator: el.locator,
           kind: el.kind,
           ...(el.kind === 'role' ? { roleName: String(el.role ?? '').trim() } : {}),
+          /*
+           * 1.41.2（F2 / 台账 12 = A-03 的生成半边）：显式方法名透传。
+           *
+           * 不加归一是**故意的**：归一已在写端（弹层 → `normalizeMethodName` → `cleanPageForWrite`）
+           * 做过；生成器的 `baseNameOf` 还会**幂等地再归一一次**（`javaIdentifier(camelCase(explicit))`），
+           * 用于「库外调用 / 粘贴来的脏值」兜底（契约 D1-6 ②）。
+           * 条件展开与其它可选字段一致：没有显式名时不塞一个空串进去。
+           */
+          ...(String(el.methodName ?? '').trim() ? { methodName: String(el.methodName).trim() } : {}),
         })),
       });
       if (!res.ok) {

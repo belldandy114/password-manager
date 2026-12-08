@@ -1,0 +1,634 @@
+{
+  "viewport": {
+    "w": 1384,
+    "h": 761
+  },
+  "docOverflowX": 0,
+  "split": {
+    "cls": "split",
+    "display": "grid",
+    "cols": "248px 822px",
+    "gap": "16px",
+    "rect": {
+      "x": 260,
+      "y": -563.97,
+      "w": 1086,
+      "h": 1288.81
+    }
+  },
+  "left": {
+    "x": 260,
+    "y": 8,
+    "w": 248,
+    "h": 177
+  },
+  "right": {
+    "x": 524,
+    "y": -563.97,
+    "w": 822,
+    "h": 1288.81
+  },
+  "rowHeights": [
+    47,
+    47,
+    47,
+    47,
+    47,
+    47
+  ],
+  "fontSizes": [
+    {
+      "size": 12.5,
+      "count": 61,
+      "samples": [
+        "新建页面",
+        "登录页"
+      ]
+    },
+    {
+      "size": 11.5,
+      "count": 27,
+      "samples": [
+        "3/200",
+        "8"
+      ]
+    },
+    {
+      "size": 15,
+      "count": 4,
+      "samples": [
+        "页面",
+        "元素表"
+      ]
+    },
+    {
+      "size": 13.5,
+      "count": 1,
+      "samples": [
+        "还没验过：点「▶ 校验」会在你的浏览器里打开"
+      ]
+    }
+  ],
+  "btnHeights": {
+    "24": 6,
+    "34": 28
+  },
+  "buttonsSample": [
+    {
+      "text": "新建页面",
+      "w": 91.5,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "登录页",
+      "w": 123.14,
+      "h": 24,
+      "fs": 12.5,
+      "pad": "0px",
+      "minH": "24px",
+      "height": "24px"
+    },
+    {
+      "text": "",
+      "w": 33,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "用户管理列表页（后台）",
+      "w": 123.14,
+      "h": 24,
+      "fs": 12.5,
+      "pad": "0px",
+      "minH": "24px",
+      "height": "24px"
+    },
+    {
+      "text": "",
+      "w": 33,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "空页面",
+      "w": 123.14,
+      "h": 24,
+      "fs": 12.5,
+      "pad": "0px",
+      "minH": "24px",
+      "height": "24px"
+    },
+    {
+      "text": "",
+      "w": 33,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "解析规则",
+      "w": 89.5,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "保存页面",
+      "w": 91.5,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "生成 POM",
+      "w": 98.5,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "加元素",
+      "w": 76.88,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "粘贴导入",
+      "w": 89.5,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "录制",
+      "w": 64.25,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "试跑",
+      "w": 64.25,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "",
+      "w": 33,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "",
+      "w": 33,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "",
+      "w": 33,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "",
+      "w": 33,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "",
+      "w": 33,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "",
+      "w": 33,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "",
+      "w": 33,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "",
+      "w": 33,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "口径说明",
+      "w": 88.5,
+      "h": 24,
+      "fs": 12.5,
+      "pad": "0px 8px",
+      "minH": "24px",
+      "height": "24px"
+    },
+    {
+      "text": "点验验证类 · 未点验",
+      "w": 784,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "▶ 校验",
+      "w": 82.44,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "依次校验全部",
+      "w": 114.75,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "关闭浏览器",
+      "w": 102.13,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "导入当前登录态",
+      "w": 127.38,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "点验口径 · 登录请在试跑/体检",
+      "w": 242.94,
+      "h": 24,
+      "fs": 12.5,
+      "pad": "0px 8px",
+      "minH": "24px",
+      "height": "24px"
+    },
+    {
+      "text": "登录态体检验证类 · 未体检",
+      "w": 784,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "体检",
+      "w": 66.25,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "刷新登录态目录",
+      "w": 127.38,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    },
+    {
+      "text": "口径说明",
+      "w": 88.5,
+      "h": 24,
+      "fs": 12.5,
+      "pad": "0px 8px",
+      "minH": "24px",
+      "height": "24px"
+    },
+    {
+      "text": "清除登录态",
+      "w": 102.13,
+      "h": 34,
+      "fs": 12.5,
+      "pad": "0px 10px",
+      "minH": "34px",
+      "height": "34px"
+    }
+  ],
+  "table": {
+    "scrollW": 996,
+    "clientW": 996,
+    "overflowX": 0,
+    "cols": [
+      {
+        "label": "名称",
+        "w": 176
+      },
+      {
+        "label": "定位器",
+        "w": 248
+      },
+      {
+        "label": "类型",
+        "w": 160
+      },
+      {
+        "label": "可访问名",
+        "w": 140
+      },
+      {
+        "label": "来源",
+        "w": 96
+      },
+      {
+        "label": "上次校验",
+        "w": 132
+      },
+      {
+        "label": "",
+        "w": 44
+      }
+    ],
+    "rows": 8
+  },
+  "cellInputs": [
+    {
+      "tag": "input",
+      "w": 144,
+      "fs": 12.5,
+      "value": "账号输入框"
+    },
+    {
+      "tag": "input",
+      "w": 216,
+      "fs": 12.5,
+      "value": "#account"
+    },
+    {
+      "tag": "select",
+      "w": 128,
+      "fs": 12.5,
+      "value": "css"
+    },
+    {
+      "tag": "input",
+      "w": 144,
+      "fs": 12.5,
+      "value": "密码输入框"
+    },
+    {
+      "tag": "input",
+      "w": 216,
+      "fs": 12.5,
+      "value": "#password"
+    },
+    {
+      "tag": "select",
+      "w": 128,
+      "fs": 12.5,
+      "value": "css"
+    },
+    {
+      "tag": "input",
+      "w": 144,
+      "fs": 12.5,
+      "value": "登录按钮"
+    },
+    {
+      "tag": "input",
+      "w": 216,
+      "fs": 12.5,
+      "value": "button"
+    },
+    {
+      "tag": "select",
+      "w": 128,
+      "fs": 12.5,
+      "value": "role"
+    },
+    {
+      "tag": "input",
+      "w": 108,
+      "fs": 12.5,
+      "value": "登录"
+    },
+    {
+      "tag": "input",
+      "w": 144,
+      "fs": 12.5,
+      "value": "记住我"
+    },
+    {
+      "tag": "input",
+      "w": 216,
+      "fs": 12.5,
+      "value": "记住登录状态（三十天内免登录）"
+    },
+    {
+      "tag": "select",
+      "w": 128,
+      "fs": 12.5,
+      "value": "text"
+    },
+    {
+      "tag": "input",
+      "w": 144,
+      "fs": 12.5,
+      "value": "邮箱占位"
+    }
+  ],
+  "clipped": [
+    {
+      "cls": "dev-list-name",
+      "text": "用户管理列表页（后台）",
+      "w": 123,
+      "scroll": 138,
+      "ov": "ellipsis",
+      "ws": "nowrap"
+    }
+  ],
+  "groups": [
+    {
+      "title": "元素表编辑类 · 8/200 个元素 · 子串匹配 4 条 解析规则",
+      "h": 43,
+      "btns": 3,
+      "groupId": "el-table",
+      "borderBottom": "1px",
+      "headTag": "div"
+    },
+    {
+      "title": "元素表",
+      "h": 23.25,
+      "btns": 0,
+      "groupId": "",
+      "borderBottom": "0px",
+      "headTag": "span"
+    },
+    {
+      "title": "点验验证类 · 未点验",
+      "h": 43,
+      "btns": 1,
+      "groupId": "el-hit",
+      "borderBottom": "1px",
+      "headTag": "div"
+    },
+    {
+      "title": "点验验证类 · 未点验",
+      "h": 34,
+      "btns": 0,
+      "groupId": "",
+      "borderBottom": "0px",
+      "headTag": "button"
+    },
+    {
+      "title": "登录态体检验证类 · 未体检",
+      "h": 43,
+      "btns": 1,
+      "groupId": "el-auth",
+      "borderBottom": "1px",
+      "headTag": "div"
+    },
+    {
+      "title": "登录态体检验证类 · 未体检",
+      "h": 34,
+      "btns": 0,
+      "groupId": "",
+      "borderBottom": "0px",
+      "headTag": "button"
+    }
+  ],
+  "sections": [
+    {
+      "cls": "pnl el-grp",
+      "top": -563.97,
+      "h": 661.25
+    },
+    {
+      "cls": "tool-inline",
+      "top": -558.97,
+      "h": 34
+    },
+    {
+      "cls": "tool-inline mt-16",
+      "top": -325.72,
+      "h": 34
+    },
+    {
+      "cls": "tool-inline mt-8",
+      "top": -283.72,
+      "h": 34
+    },
+    {
+      "cls": "el-note",
+      "top": 58.28,
+      "h": 24
+    },
+    {
+      "cls": "pnl el-grp",
+      "top": 97.28,
+      "h": 210.94
+    },
+    {
+      "cls": "el-note",
+      "top": 269.22,
+      "h": 24
+    },
+    {
+      "cls": "pnl el-grp",
+      "top": 308.22,
+      "h": 347.25
+    },
+    {
+      "cls": "tool-inline",
+      "top": 366.22,
+      "h": 34
+    },
+    {
+      "cls": "el-note",
+      "top": 408.22,
+      "h": 24
+    },
+    {
+      "cls": "dev-banner is-warn mt-8",
+      "top": 440.22,
+      "h": 54.75
+    },
+    {
+      "cls": "tool-inline mt-8",
+      "top": 504.97,
+      "h": 34
+    },
+    {
+      "cls": "tool-inline mt-8",
+      "top": 663.47,
+      "h": 61.38
+    }
+  ],
+  "bodyScrollH": 761
+}

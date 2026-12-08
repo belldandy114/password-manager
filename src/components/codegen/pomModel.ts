@@ -11,6 +11,9 @@ import { newId } from '../../utils/id';
 import { trimToCaps, capsOf, trimNotice } from '../../utils/collectionTrim';
 import { POM_LOCATOR_KINDS, normalizeLocatorKind, normalizeTestId } from '../../utils/codegen/pageobject';
 import type { PomLocatorKind } from '../../utils/codegen/pageobject';
+// 1.41.2（F2 / 契约 D1-2）：methodName 的切词与标识符归一复用生成器同一套实现，
+// 不在这里写第二份 —— 否则「弹层里看到的名字」与「生成物里的名字」会分叉。
+import { camelCase, javaIdentifier } from '../../utils/codegen/escape';
 
 /* ================================================================
    类型（与契约 §1.2 的 pomPages / PomElement 字段一一对应）
@@ -54,6 +57,21 @@ export interface PomElementRow {
   checkedAt?: string;
   /** 一次试跑的命中数：0 = 选择器未命中（与「需要登录」「未执行」是三件不同的事） */
   hitCount?: number;
+  /**
+   * 1.41.2（F2 / 台账 12 = A-03 界面与数据半边）：**显式方法名**（可选）。
+   *
+   * 生成器 `PomElement.methodName` 早就存在且优先级已锁在单测里，缺的一直是「存得下 + UI 可达」：
+   * 元素名是中文时只能靠词表推断，推不出来就退化成 kind 名（`text` / `css`）。
+   *
+   * 语义（t1 契约 D1-1 / D1-3）：**可选，空值 = 未指定**（不是空串）。
+   * - 有值 → 白名单透传，生成器把它当第一优先级；
+   * - 空串 / 纯空白 / undefined → 等价于「回到自动推断」，**不写这个键**。
+   *
+   * 为什么不在这里归一：归一是写端的职责且要用 `hasLetter` 闸门（契约 D1-2），
+   * 本字段的写入路径是 `ElementLibTab` 的弹层 —— 它在提交时就调 `normalizeMethodName`，
+   * `cleanPageForWrite` 只负责「有值就原样带过去」，避免两处各归一一次而分叉。
+   */
+  methodName?: string;
 }
 
 export interface PomPage {
@@ -277,6 +295,59 @@ export function blankElement(): PomElementRow {
   };
 }
 
+/* ================================================================
+   1.41.2（F2）：methodName 归一（契约 D1-2 的 pipeline，顺序写死）
+   ================================================================ */
+
+export interface MethodNameResult {
+  ok: boolean;
+  /** 归一后的合法 Java 标识符（`ok=true` 时有效） */
+  value: string;
+  /** 给用户看的原因（`ok=true` 时为空串） */
+  error: string;
+}
+
+/**
+ * `methodName` 归一 —— 与 t1 契约 D1-2 的六步**逐条对应**。
+ *
+ * ```
+ * ① s0 = String(raw ?? '').trim()
+ * ② s0 === ''            → 未指定（ok:true, value:''）
+ * ③ !/[A-Za-z]/.test(s0) → 非法（不能只靠 camelCase 兜底）
+ * ④ s1 = camelCase(s0)
+ * ⑤ m  = javaIdentifier(s1, 'element')
+ * ⑥ m.length > 60        → 非法
+ * ```
+ *
+ * **为什么第 ③ 步必须在 `camelCase` 之前**：`camelCase` 对「切不出词」的输入会回退
+ * `javaIdentifier('', 'value') = 'value'`（escape.ts:151）。若先调它，`'###'` / `'123'` /
+ * `'中文'` 会**静默变成 `value`` —— 与 K-01（数字劫持）同型的误伤，只是换了个入口。
+ *
+ * **为什么中文一律拒绝而不是剥成 `_`**：`javaIdentifier` 会把中文变 `_`（escape.ts:107-108），
+ * `'用户登录'` → `'____'` → 归一后不含字母 → 落到第 ③/⑥ 步拒绝，文案直接要求英文，
+ * 比产出 `____()` 好查。
+ *
+ * 幂等：`normalizeMethodName(normalizeMethodName(x).value).value === normalizeMethodName(x).value`。
+ *
+ * @param raw 用户输入（可能是任意脏值）
+ * @returns `{ ok, value, error }`
+ */
+export function normalizeMethodName(raw: unknown): MethodNameResult {
+  // ① 两端空白
+  const s0 = String(raw ?? '').trim();
+  // ② 空 = 未指定（合法的「回到自动推断」）
+  if (!s0) return { ok: true, value: '', error: '' };
+  // ③ 闸门：必须含 ASCII 字母（不许让 camelCase 的 `value` 兜底把非法值变成合法）
+  if (!/[A-Za-z]/.test(s0)) {
+    return { ok: false, value: '', error: '方法名只能用英文标识符（字母开头，可含数字、_ 与 $）' };
+  }
+  // ④⑤ 切词 + 合法标识符（关键字补尾 `_`，`class` → `class_`）
+  const m = javaIdentifier(camelCase(s0), 'element');
+  // ⑥ 长度上限（与生成器的 MAX_BASE_NAME_LEN 同口径：码元）
+  if (m.length > 60) return { ok: false, value: '', error: '方法名最多 60 个字符' };
+  return { ok: true, value: m, error: '' };
+}
+
 /**
  * 保存前把页面草稿归一成「真正要写进 vault 的形状」（契约 §9 [C-110] ②，**本轮唯一的数据丢失路径**）。
  *
@@ -313,6 +384,17 @@ export function cleanPageForWrite(draft: PomPage): PomPage {
       // 1.36.0（B8）：试跑结果同样只在**有值**时才写（`hitCount: 0` 是有效值，不能用真值判断）。
       ...(typeof el.hitCount === 'number' ? { hitCount: el.hitCount } : {}),
       ...(el.checkedAt ? { checkedAt: el.checkedAt } : {}),
+      /*
+       * 1.41.2（F2 / 台账 12）：显式方法名透传 —— **只在有值时写**。
+       *
+       * 用条件展开而不是 `methodName: el.methodName`：后者会给老元素多出一个
+       * `methodName: undefined`（序列化后是缺失，但 `'methodName' in el` 为 true），
+       * 与「可选 + 空值语义 = 未指定」冲突，也让幂等断言多出一个恒真的键。
+       *
+       * trim 后为空（`''` / `'   '`）同样视为「未指定」：用户清空弹层输入框就是想回到自动推断，
+       * 那个意图必须能实现（契约 D1-3：空串 = 忽略，非空但非法 = 拒绝）。
+       */
+      ...(String(el.methodName ?? '').trim() ? { methodName: String(el.methodName).trim() } : {}),
       ...(el.note ? { note: el.note } : {}),
     })),
     // 1.39.0（⑥-06）：等待策略是**可选**字段，只有显式 'load' 才落库（缺省不写 = 老数据字节不变）
