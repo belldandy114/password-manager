@@ -126,7 +126,7 @@ export function normalizeLocatorKind(raw: unknown): PomLocatorKind {
  * 归一放在**生成侧与试跑侧的同一口径**上（`electron/element-args.js` 有同名副本，
  * `pageobjectTestId.test.ts` 锁两边同源），这样用户怎么填都能跑通。
  */
-const TEST_ID_SELECTOR_RE = /^\[\s*data-test-?id\s*=\s*["']?([^"'\]]+?)["']?\s*\]$/i;
+const TEST_ID_SELECTOR_RE = /^\[\s*data-testid\s*=\s*["']?([^"'\]]+?)["']?\s*\]$/i;
 
 export function normalizeTestId(raw: unknown): string {
   const s = String(raw ?? '').trim();
@@ -199,11 +199,6 @@ export interface PomElement {
    * 没有它就只能退化成 `element` / `element2` 这种名字。
    */
   methodName?: string;
-}
-
-/** 有没有可用的 ASCII 片段（中文/emoji 名要退到 locator 或显式 methodName） */
-function hasAscii(s: string): boolean {
-  return /[A-Za-z0-9$]/.test(String(s ?? ''));
 }
 
 /* ----------------------------------------------------------------
@@ -370,23 +365,53 @@ function tokensByKind(el: PomElement): string {
  * 1.41.0 之前是「元素名 ASCII → 定位器 ASCII → element」，中文名两段全空就掉成 `element`；
  * 1.41.0 插了词表与按 kind 的取值，纯中文元素名也能产出可读名字（「登录按钮」→ `loginButton`）。
  *
- * 1.41.1（L-1）：最后一级兜底从 `element` 改为 **kind 名本身**。
+ * 1.41.1（评审 K-01 / A-01）：**删掉「有 ASCII 就直接 camelCase」那一级**。
+ * 那一级有两个病，都是「中文被整段丢掉」：
+ *   ① `hasAscii` 的字符集含 `0-9` → 「登录2」被判有 ASCII，走 `camelCase('登录2')`，
+ *      而 `words()` 按非 ASCII 切词只剩 `['2']` → 方法名 `_2`；
+ *   ② 「登录button」同样走 camelCase，中文丢光只剩 `button`。
+ * `asciiTokens` 本来就同时吃 ASCII 和中文词表，所以统一走它，不再需要这一级。
+ *
+ * 1.41.1：最后一级兜底从 `element` 改为 **kind 名本身**。
  * 理由：`element` / `element2` / `element3` 是"完全没有信息"，而 `text` / `title` / `css`
  * 至少告诉读代码的人「这条是按什么定位的」，且三者在同一份文件里天然唯一，不会连号。
- * 只有 kind 归一后仍取不到名字（理论上不可达）才落回 `element`。
  */
-function baseNameOf(el: PomElement, displayName: string): string {
-  const explicit = String(el.methodName ?? '').trim();
-  if (explicit) return javaIdentifier(camelCase(explicit), 'element');
-  if (hasAscii(displayName)) return javaIdentifier(camelCase(displayName), 'element');
+/**
+ * 方法名的来源，用于「退化告警」——**不能靠比较字符串判断**：
+ * 元素名「怪角色」经词表切出 `role`，方法名恰好等于 kind 名，但它并不是退化。
+ * 只有在 `source === 'kindName'`（前三级都取不到语义、落到 kind 名兜底）时才算退化。
+ */
+type NameSource = 'explicit' | 'name' | 'kindTokens' | 'kindName';
 
+interface BaseName {
+  name: string;
+  source: NameSource;
+}
+
+function baseNameOf(el: PomElement, displayName: string): BaseName {
+  const explicit = String(el.methodName ?? '').trim();
+  if (explicit) return { name: javaIdentifier(camelCase(explicit), 'element'), source: 'explicit' };
+
+  // 1.41.1：`hasLetter` 闸门 —— 纯数字/纯下划线的名字（`_2`、`_1`）不比 kind 名更好，
+  // 让它往下退一级，而不是产出一个「看着像名字、其实不含语义」的标识符。
   const byName = asciiTokens(displayName).join('_');
-  if (byName) return javaIdentifier(camelCase(byName), 'element');
+  if (hasLetter(byName)) return { name: javaIdentifier(camelCase(byName), 'element'), source: 'name' };
 
   const byKind = tokensByKind(el);
-  if (byKind) return javaIdentifier(camelCase(byKind), 'element');
+  if (hasLetter(byKind)) return { name: javaIdentifier(camelCase(byKind), 'element'), source: 'kindTokens' };
 
-  return javaIdentifier(camelCase(normalizeLocatorKind(el.kind)), 'element');
+  return { name: javaIdentifier(camelCase(normalizeLocatorKind(el.kind)), 'element'), source: 'kindName' };
+}
+
+/**
+ * 至少含一个字母才算「有语义」。
+ *
+ * 为什么不用 `hasAscii`：那个判据含 `0-9` 与 `$`，会把「登录2」判成「有 ASCII」，
+ * 而实际可用的只有数字 —— 这正是 K-01 的成因。判定「能不能当方法名」应当看**字母**，
+ * 因为 Java 标识符的可读性来自词，不来自数字。
+ */
+function hasLetter(s: string): boolean {
+  return /[A-Za-z]/.test(String(s ?? ''));
 }
 
 export interface PageObjectInput {
@@ -832,9 +857,22 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
 
   const methods: string[] = [];
   let firstMethod = '';
+  /** 1.41.1：退化到 kind 名（`text` / `title` / `css`）的元素数，用于生成后的告警 */
+  let degraded = 0;
   for (const el of elements) {
     const displayName = String(el.name ?? '').trim() || 'element';
-    const base = baseNameOf(el, displayName);
+    const { name: base, source: nameSource } = baseNameOf(el, displayName);
+    /*
+     * 1.41.1（评审架构「方法名不可显式指定」的缓解）：
+     * 用户没有「方法名」这一列可填（这是上轮裁决的结果，本轮不改模型），所以当推断退化到
+     * 最后一级（只剩 kind 名）时，必须让他**看得见**——否则他只知道「名字不好听」，
+     * 不知道「改元素名就能修」。这里不阻断生成，只压告警。
+     *
+     * 判据必须用 `nameSource`，**不能**写成 `base === kind 名`：
+     * 元素名「怪角色」经词表切出 `role`，方法名恰好等于 kind 名，但那是正常推断
+     * （1.41.1 首次实现就这么错过一次，被 pageobjectKinds 的用例抓到）。
+     */
+    if (nameSource === 'kindName' && displayName !== base) degraded += 1;
     let methodName = base;
     if (used.has(base)) {
       let i = 2;
@@ -941,6 +979,14 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
     lines.push('', methods.join('\n\n'));
   }
   lines.push('}', '');
+
+  // 1.41.1：退化告警放在「已生成」之后——不阻断，只让用户知道改哪里能改名。
+  if (degraded > 0) {
+    warnings.push(
+      `${degraded} 个元素推断不出语义，方法名退化成定位类型名（text / title / css 等）；`
+      + '在元素名里加上英文（如「登录按钮」→「login 登录按钮」）即可得到可读方法名',
+    );
+  }
 
   return {
     ok: true,

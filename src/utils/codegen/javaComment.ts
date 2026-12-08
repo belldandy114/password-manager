@@ -14,6 +14,25 @@
  * 所以 6 份 POM golden 与 4 组 RestAssured golden 都零 diff（改这一处不触发 golden 更新）。
  */
 export function javaComment(raw: unknown, max = 200): string {
-  const s = String(raw ?? '').replace(/\r\n|\r|\n/g, ' ');
+  /*
+   * 1.41.1（评审 SEC-01）：**先转义反斜杠**，这一步不能省。
+   *
+   * JLS 3.3：`\uXXXX` 形式的 unicode escape 在**任何其它词法处理之前**被翻译 ——
+   * 也就是说 `\u002a\u002f` 在 javac 眼里就是「星号斜杠」那一对，`\u000a` 就是换行。
+   * 只拦字面的那一对（下一行）完全挡不住它：元素名里写
+   * `\u002a\u002f public class Evil { ... }` 就能提前闭合块注释、把后面的内容变成代码。
+   *
+   * 转义后 `\u002a` → `\\u002a`，预处理阶段不再把它当 unicode escape，那一对也就不会出现。
+   * 顺带覆盖 `\u000a`（换行）这类「用转义伪造换行」的写法。
+   *
+   * 顺序必须是「先转义 `\`，再处理真实换行，最后拦字面那一对」：
+   * 反过来先拦的话，`\u002a\u002f` 里根本没有字面组合，拦不到。
+   *
+   * 注：本段注释刻意把「星号斜杠」写成中文 —— 在 JS 块注释里写那两个字面字符
+   * 会提前闭合本注释（写这份代码时就踩了一次）。
+   */
+  const s = String(raw ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r\n|\r|\n/g, ' ');
   return s.split('*/').join('* /').slice(0, max);
 }

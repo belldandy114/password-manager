@@ -6,17 +6,17 @@
 [2Ktransforming...✓ 6552 modules transformed.
 
 --- stderr ---
-[33m[plugin rolldown:vite-resolve] Module "path" has been externalized for browser compatibility, imported by "E:/测试数据/test_cases/01_项目源码/password-manager/electron/cases-paths.js". See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.[39m
+[33m[plugin rolldown:vite-resolve] Module "path" has been externalized for browser compatibility, imported by "<REPO>/electron/cases-paths.js". See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.[39m
 [31m✗[39m Build failed in 6.12s
 [31merror during build:
 [31mBuild failed with 1 error:
 
 [plugin vite:prepare-out-dir]
-Error: [safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED] {"count":50,"threshold":50,"scope":"turn","targets":["E:\\测试数据\\test_cases\\01_项目源码\\password-manager\\dist\\ui-el-steps-settled-390x844.html"],"targetCount":1}
-    at checkBulkDeleteGuard (G:\WB\WorkBuddy\versions\5.12.3\resources\app.asar.unpacked\cli\vendor\sandbox-center-runtime-kit\shim\node-safe-delete-shim.cjs:277:15)
-    at tryTrash (G:\WB\WorkBuddy\versions\5.12.3\resources\app.asar.unpacked\cli\vendor\sandbox-center-runtime-kit\shim\node-safe-delete-shim.cjs:628:5)
-    at tryRm (G:\WB\WorkBuddy\versions\5.12.3\resources\app.asar.unpacked\cli\vendor\sandbox-center-runtime-kit\shim\node-safe-delete-shim.cjs:848:20)
-    at Object.wrappedRmSync [as rmSync] (G:\WB\WorkBuddy\versions\5.12.3\resources\app.asar.unpacked\cli\vendor\sandbox-center-runtime-kit\shim\node-safe-delete-shim.cjs:853:15)
+Error: [safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED] {"count":50,"threshold":50,"scope":"turn","targets":["<REPO>\\dist\\ui-el-steps-settled-390x844.html"],"targetCount":1}
+    at checkBulkDeleteGuard (<TOOL_HOME>\versions\5.12.3\resources\app.asar.unpacked\cli\vendor\sandbox-center-runtime-kit\shim\node-safe-delete-shim.cjs:277:15)
+    at tryTrash (<TOOL_HOME>\versions\5.12.3\resources\app.asar.unpacked\cli\vendor\sandbox-center-runtime-kit\shim\node-safe-delete-shim.cjs:628:5)
+    at tryRm (<TOOL_HOME>\versions\5.12.3\resources\app.asar.unpacked\cli\vendor\sandbox-center-runtime-kit\shim\node-safe-delete-shim.cjs:848:20)
+    at Object.wrappedRmSync [as rmSync] (<TOOL_HOME>\versions\5.12.3\resources\app.asar.unpacked\cli\vendor\sandbox-center-runtime-kit\shim\node-safe-delete-shim.cjs:853:15)
     at emptyDir (file:///E:/%E6%B5%8B%E8%AF%95%E6%95%B0%E6%8D%AE/test_cases/01_%E9%A1%B9%E7%9B%AE%E6%BA%90%E7%A0%81/password-manager/node_modules/vite/dist/node/chunks/node.js:1887:11)
     at prepareOutDir (file:///E:/%E6%B5%8B%E8%AF%95%E6%95%B0%E6%8D%AE/test_cases/01_%E9%A1%B9%E7%9B%AE%E6%BA%90%E7%A0%81/password-manager/node_modules/vite/dist/node/chunks/node.js:32980:55)
     at PluginContextImpl.handler (file:///E:/%E6%B5%8B%E8%AF%95%E6%95%B0%E6%8D%AE/test_cases/01_%E9%A1%B9%E7%9B%AE%E6%BA%90%E7%A0%81/password-manager/node_modules/vite/dist/node/chunks/node.js:32970:6)

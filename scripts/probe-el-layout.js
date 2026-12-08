@@ -135,7 +135,12 @@ const SEED_PAGES = [
   const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-probe-'));
   const workDir = path.join(ud, 'pm-el-work');
   fs.mkdirSync(workDir, { recursive: true });
-  const env = { ...process.env };
+  // 1.41.1（评审 SEC-02）：**数据目录必须显式隔离**。
+  // 只设 --user-data-dir 是 Chromium 开关，lectron/main.js 的 resolveDataDir() 明写它管不到
+  // app.getPath('userData') —— 不设 PM_DATA_DIR 就会读写用户真实密码库（既有脚本 scripts/lib/app.js 一律设）。
+  const dataDir = path.join(ud, 'pm-data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const env = { ...process.env, PM_DATA_DIR: dataDir };
   delete env.ELECTRON_RUN_AS_NODE;
   env.PM_USE_DIST = '1';
 

@@ -31,7 +31,7 @@ public class EscapePage {
         page.navigate(url);
     }
 
-    /** 元素：PathHint（text=C:\temp\logs "raw"） */
+    /** 元素：PathHint（text=C:\\temp\\logs "raw"） */
     public Locator pathHint() {
         return page.getByText("C:\\temp\\logs \"raw\"");
     }

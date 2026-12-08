@@ -3,7 +3,7 @@
 > vite build
 
 [36mvite v8.0.16 [32mbuilding client environment for production...[36m[39m
-[2Ktransforming...[33m[plugin rolldown:vite-resolve] Module "path" has been externalized for browser compatibility, imported by "E:/测试数据/test_cases/01_项目源码/password-manager/electron/cases-paths.js". See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.[39m
+[2Ktransforming...[33m[plugin rolldown:vite-resolve] Module "path" has been externalized for browser compatibility, imported by "<REPO>/electron/cases-paths.js". See https://vite.dev/guide/troubleshooting.html#module-externalized-for-browser-compatibility for more details.[39m
 ✓ 6552 modules transformed.
 rendering chunks...
 computing gzip size...

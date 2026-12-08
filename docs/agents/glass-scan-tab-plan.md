@@ -34,7 +34,7 @@
 
 ### 1.1 官方门禁现状（exit 0）
 
-环境：工作区 `E:\测试数据\test_cases\01_项目源码\password-manager`，HEAD `b84faf3`（1.31.0），
+环境：工作区 `<REPO>`，HEAD `b84faf3`（1.31.0），
 `dist/` 构建于 2026-11-23 14:38（晚于 `Dashboard.tsx` / `redesign.css` 的最后改动），跑的时候工作区除
 `docs/agents/entry-ux-next.md` 外无改动 —— **这份基线 = 四项改造开工前的状态**，后续 A/B/C 落地后
 应该拿同一份脚本重跑对照。

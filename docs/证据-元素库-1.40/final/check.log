@@ -19,7 +19,7 @@
 
 ▶ 单元测试 (vitest run)
 
-[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90mE:/测试数据/test_cases/01_项目源码/password-manager[39m
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90m<REPO>[39m
 
  [32m✓[39m src/components/codegen/__tests__/recorderImport.test.tsx [2m([22m[2m17 tests[22m[2m)[22m[33m 2245[2mms[22m[39m
    [32m✓[39m E3 ③ 单条超 300 步 → 拒绝保存并给逐字文案 [2m(2)[22m
@@ -456,7 +456,7 @@ page keys  sidebar=12 loaders=16 cases=19 palette=15 aliases=3
 全部门禁通过
 
 --- stderr ---
-[vitest-pool]: Timeout terminating forks worker for test files E:/测试数据/test_cases/01_项目源码/password-manager/src/utils/__tests__/entryDetail.test.tsx.
+[vitest-pool]: Timeout terminating forks worker for test files <REPO>/src/utils/__tests__/entryDetail.test.tsx.
 [90mstderr[2m | src/utils/__tests__/elProfileBucket.test.ts[2m > [22m[2mA-09（review-arch）· 索引损坏时绝不用空索引覆盖掉其它桶的元数据[2m > [22m[2m造损坏索引 + 两个正常桶 → ensure 后另两桶的 key/origin/alias 仍在（且留了 corrupt 备份）
 [22m[39m[el-profile] 索引损坏：已另存 __buckets.corrupt-2026-12-04T09-45-11-235Z.json，打捞回 2 条条目（未删除任何桶目录）
 

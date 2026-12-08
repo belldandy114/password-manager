@@ -109,7 +109,12 @@ const setNativeValue = `(el, v) => {
   console.log(`桩站点：${TARGET}/plain（无特征） · ${TARGET}/signed（有 data-user）\n`);
 
   const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-141-hitauth-'));
-  const env = { ...process.env };
+  // 1.41.1（评审 SEC-02）：**数据目录必须显式隔离**。
+  // 只设 --user-data-dir 是 Chromium 开关，lectron/main.js 的 resolveDataDir() 明写它管不到
+  // app.getPath('userData') —— 不设 PM_DATA_DIR 就会读写用户真实密码库（既有脚本 scripts/lib/app.js 一律设）。
+  const dataDir = path.join(ud, 'pm-data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const env = { ...process.env, PM_DATA_DIR: dataDir };
   delete env.ELECTRON_RUN_AS_NODE;
   env.PM_USE_DIST = '1';
   const app = spawn(EXE, ['.', '--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${ud}`], { env, cwd: ROOT, windowsHide: true });
@@ -134,6 +139,8 @@ const setNativeValue = `(el, v) => {
       await sleep(3000);
     }
     check('① 解锁进入主界面', await M.waitFor(`!!document.querySelector('.nav-item')`, 15000));
+    // 1.41.1（评审 SEC-02）：数据目录隔离的文件系统事实（详见 verify-141-testid.js 同条注释）
+    check('①b 数据目录已隔离（vault 落在临时目录，未触碰真实库）', fs.existsSync(path.join(dataDir, 'vault.enc')));
 
     /* ================= 点验（el:hit-test，CDP 通道） ================= */
     const hit = async (locator, label) => {
@@ -162,6 +169,24 @@ const setNativeValue = `(el, v) => {
     check('④ 点验反证：不存在的值 → found=false（不是恒命中）',
       !!(h3.ok && h3.hit && h3.hit.found === false),
       h3.hit ? `found=${h3.hit.found} total=${h3.hit.total} reason=${h3.hit.reason}` : h3.raw);
+
+    /*
+     * 1.41.1（评审 K-02）直接验收：`[data-testid=" "]` 归一后是空串。
+     *
+     * 修之前：主进程判空在归一**之前** → 空串一路进到页内脚本 →
+     * `byAttr` 的 `if (!want) return all` 返回**所有**带 data-testid 的元素 →
+     * 点验报 `found:true / total:2`（桩页正好有 2 个 testid 元素）。
+     * 那是假绿：定位器是空的，结论却是「命中」。
+     *
+     * 修之后：归一再判空 → `empty-locator`；即使漏到页内，`byAttr` 也只会返回 []。
+     * 所以这条断言同时钉住两道闸。
+     */
+    const h4 = await hit('[data-testid=" "]', '归一后为空的 testid');
+    const h4IsEmptyLocator = !h4.ok && (h4.raw.indexOf('empty-locator') >= 0);
+    const h4IsZeroHit = !!(h4.hit && h4.hit.found === false && h4.hit.total === 0);
+    check('④b 反证：`[data-testid=" "]` 归一成空 → 拒绝或 0 命中（绝不能是「命中全部」）',
+      h4IsEmptyLocator || h4IsZeroHit,
+      h4.hit ? `found=${h4.hit.found} total=${h4.hit.total} reason=${h4.hit.reason}` : h4.raw);
 
     // 收掉点验会话（不然后面体检会被浏览器进程干扰）
     const stopped = await M.ev(`(async () => await window.electronAPI.elHitTest({ op: 'stop' }))()`);

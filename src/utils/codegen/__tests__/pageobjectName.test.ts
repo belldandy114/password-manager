@@ -130,6 +130,38 @@ describe('pw 链不再生成「整条链名」', () => {
   });
 });
 
+describe('1.41.1 · 含数字 / 夹杂 ASCII 的中文名（评审 K-01 / A-01 回归）', () => {
+  /*
+   * 这两个形态是**最常见的真实命名**（「登录2」「账号输入框1」），而 1.41.0 在两个独立角色那里
+   * 被同时抓到：`hasAscii` 的字符集含 0-9 → 判成「有 ASCII」→ 走 camelCase →
+   * 而 camelCase 的切词是 `[^A-Za-z0-9$]+`，中文被整段丢掉，只剩数字 → 方法名 `_2` / `_1`。
+   *
+   * 修法是删掉那一级闸门，统一走 asciiTokens（它本来就同时吃 ASCII 与中文词表）。
+   */
+  it('「登录2」→ login2（不再是 _2）', () => {
+    expect(one({ name: '登录2', locator: '#a', kind: 'css' })).toBe('login2');
+  });
+
+  it('「账号输入框1」→ accountInput1', () => {
+    expect(one({ name: '账号输入框1', locator: '#b', kind: 'css' })).toBe('accountInput1');
+  });
+
+  it('「登录button」→ loginButton（中文不再被整段丢掉）', () => {
+    expect(one({ name: '登录button', locator: '#c', kind: 'css' })).toBe('loginButton');
+  });
+
+  it('元素名只有一个数字时，不产出 `_2` 这种纯数字标识符', () => {
+    const n = one({ name: '2', locator: '#d', kind: 'css' });
+    expect(n).not.toMatch(/^_?\d+$/);
+    expect(n).toMatch(/[A-Za-z]/);
+  });
+
+  it('英文名结果不变（删掉那一级不影响既有用例）', () => {
+    expect(one({ name: 'Username', locator: '#user', kind: 'css' })).toBe('username');
+    expect(one({ name: 'SearchBox', locator: '#search', kind: 'css' })).toBe('searchBox');
+  });
+});
+
 describe('重名与回归', () => {
   it('同名元素自动加序号（既有行为不变）', () => {
     const names = methodNames([

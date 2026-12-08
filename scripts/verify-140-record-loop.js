@@ -21,7 +21,7 @@
  *
  * 跑法（Windows / Git Bash；**必须显式设 PLAYWRIGHT_BROWSERS_PATH**，否则子进程找不到 chromium）：
  *   npm run build:renderer
- *   PLAYWRIGHT_BROWSERS_PATH=E:/Playwright/browsers node scripts/verify-140-record-loop.js
+ *   PLAYWRIGHT_BROWSERS_PATH=<浏览器目录> node scripts/verify-140-record-loop.js
  *   # 可选：PM_UI_PORT=9871 PM_STUB_PORT=0 改端口；--strict 让「环境缺项」变成 exit 2
  *
  * 前置：
@@ -203,7 +203,7 @@ function listDir(dir) {
   if (!fs.existsSync(path.join(ROOT, 'dist', 'index.html'))) skip('没有 dist/index.html，先 npm run build:renderer');
   if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
     console.log('⚠ 没有设 PLAYWRIGHT_BROWSERS_PATH：子进程可能找不到 chromium（契约 §6 已实测）。');
-    console.log('  建议：PLAYWRIGHT_BROWSERS_PATH=E:/Playwright/browsers node scripts/verify-140-record-loop.js');
+    console.log('  建议：PLAYWRIGHT_BROWSERS_PATH=<浏览器目录> node scripts/verify-140-record-loop.js');
   }
 
   /* ---------- L1（模块级）：buildCodegenArgs 真的拼 --user-data-dir ---------- */

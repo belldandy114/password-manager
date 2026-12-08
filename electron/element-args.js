@@ -51,7 +51,7 @@ const KINDS = ['css', 'xpath', 'text', 'role', 'pw', 'label', 'placeholder', 'al
  * 语义：Playwright 的 `getByTestId(x)` 要的是**属性值**，而用户常按 CSS 直觉填
  * `[data-testid="x"]`。两种都收，统一剥成值 —— 否则试跑 0 命中、生成物也 0 命中。
  */
-const TEST_ID_SELECTOR_RE = /^\[\s*data-test-?id\s*=\s*["']?([^"'\]]+?)["']?\s*\]$/i;
+const TEST_ID_SELECTOR_RE = /^\[\s*data-testid\s*=\s*["']?([^"'\]]+?)["']?\s*\]$/i;
 
 function normalizeTestId(raw) {
   const s = String(raw == null ? '' : raw).trim();

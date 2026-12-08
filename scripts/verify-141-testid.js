@@ -111,7 +111,12 @@ const setNativeValue = `(el, v) => {
   console.log(`桩站点：${TARGET}\nPlaywright 工作目录：${PW_DIR}\n`);
 
   const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-141-testid-'));
-  const env = { ...process.env };
+  // 1.41.1（评审 SEC-02）：**数据目录必须显式隔离**。
+  // 只设 --user-data-dir 是 Chromium 开关，lectron/main.js 的 resolveDataDir() 明写它管不到
+  // app.getPath('userData') —— 不设 PM_DATA_DIR 就会读写用户真实密码库（既有脚本 scripts/lib/app.js 一律设）。
+  const dataDir = path.join(ud, 'pm-data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const env = { ...process.env, PM_DATA_DIR: dataDir };
   delete env.ELECTRON_RUN_AS_NODE;
   env.PM_USE_DIST = '1';
   const app = spawn(EXE, ['.', '--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${ud}`], { env, cwd: ROOT, windowsHide: true });
@@ -138,6 +143,13 @@ const setNativeValue = `(el, v) => {
     }
     const unlocked = await M.waitFor(`!!document.querySelector('.nav-item')`, 15000);
     check('① 解锁进入主界面', unlocked === true);
+    /*
+     * 1.41.1（评审 SEC-02）：证明数据**真的**写在隔离目录里。
+     * 只看 PM_DATA_DIR 有没有传是不够的（传错路径、被 main.js 的绝对路径校验丢掉都静默通过）；
+     * 这里用文件系统事实：解锁会创建/写入 vault.enc —— 它出现在 dataDir 才说明隔离生效。
+     * 这条断言的意义是「防止下次有人改回只用 --user-data-dir 而不自知」。
+     */
+    check('①b 数据目录已隔离（vault 落在临时目录，未触碰真实库）', fs.existsSync(path.join(dataDir, 'vault.enc')));
     if (await M.waitFor(`(() => [...document.querySelectorAll('.modal button')].some(b => (b.textContent||'').trim() === '稍后再说'))()`, 5000)) {
       await M.ev(`(() => { const b=[...document.querySelectorAll('.modal button')].find(x=>(x.textContent||'').trim()==='稍后再说'); if(b) b.click(); })()`);
       await sleep(400);

@@ -1,5 +1,5 @@
 ================ 1.40 最终基线 ================
-工作区：E:\测试数据\test_cases\01_项目源码\password-manager
+工作区：<REPO>
 树指纹（开跑前）：6524e088e137（586 个文件参与）
 PLAYWRIGHT_BROWSERS_PATH=E:/Playwright/browsers
 PM_PRESET_SCRIPTS=<USER_HOME>/.workbuddy/plugins/marketplaces/my-experts/plugins/dev-delivery-team/scripts

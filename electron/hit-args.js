@@ -667,19 +667,20 @@ function validateHitTestArgs(input, ctx) {
   // 5) 定位值
   plan.kind = normalizeKind(plan.kind); // 6) 脏 kind → css（不报错）
   plan.locator = String(plan.locator === undefined || plan.locator === null ? '' : plan.locator);
+  /*
+   * 1.41.1（评审 K-02）：**归一再判空**，顺序不能反。
+   *
+   * 原来的顺序是「判空 → 归一」，于是 `[data-testid=" "]`（方括号里只有一个空格）
+   * 能通过判空（trim 后非空），归一后变成空串 `''`，而**之后没有再判一次**。
+   * 空串进了页内脚本，`byAttr` 的 `if (!want) return all` 会返回**所有**带该属性的元素
+   * → 点验回报 `found:true / total:N` —— 定位器实际是空的，结论却是「命中」。
+   * 这是假绿：用户会拿这个结论去判断元素对不对。试跑侧同一输入是 0 命中，两通道结论相反。
+   */
+  if (plan.kind === 'testid') plan.locator = normalizeTestId(plan.locator);
   if (!plan.locator.trim()) return { ok: false, error: ERR_HIT.emptyLocator, code: 'empty-locator' };
   if (plan.locator.length > MAX_LOCATOR_LEN) {
     return { ok: false, error: ERR_HIT.longLocator, code: 'long-locator' };
   }
-  /*
-   * 1.41.0（F1）：testid 归一。
-   *
-   * 点验脚本走的是 `byAttr('data-testid', LOC)` —— 直接拿 LOC 当**属性值**比对。
-   * 用户在元素库里填 `[data-testid="captcha"]`（CSS 直觉）时，点验会去找
-   * `data-testid="[data-testid=\"captcha\"]"` 的元素 → 恒 `not-found`；
-   * 而生成物 / 试跑同病。三处一起归一后，「点验未命中」才重新等于「元素真的不在页面上」。
-   */
-  if (plan.kind === 'testid') plan.locator = normalizeTestId(plan.locator);
   // 7) role 必须有可访问名
   plan.roleName = String(plan.roleName || '');
   if (plan.kind === 'role' && !plan.roleName.trim()) {
@@ -978,7 +979,11 @@ const HIT_SCRIPT = `function (argsJson) {
   function byAttr(name, value) {
     var want = norm(value);
     var all = toArr(document.querySelectorAll('[' + name + ']'));
-    if (!want) return all;
+    // 1.41.1（评审 K-02）：空值必须返回零个，不能返回全部。
+    // 原来那句 if (!want) return all 把「属性值待匹配的是空串」变成「凡是有这个属性的都算命中」，
+    // 主进程侧已经补了归一再判空，这里是页内脚本的第二道闸：即使前面漏了，
+    // 结论也只能是「没命中」，不会变成「全命中」。
+    if (!want) return [];
     var out = [];
     for (var i = 0; i < all.length && i < MAXN; i++) {
       if (norm(attr(all[i], name)) === want) out.push(all[i]);

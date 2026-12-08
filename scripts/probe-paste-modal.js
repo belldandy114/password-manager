@@ -68,7 +68,12 @@ const PAGE = { id: 'p1', name: '登录页', baseUrl: 'https://example.com/login'
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-modal-'));
-  const env = { ...process.env };
+  // 1.41.1（评审 SEC-02）：**数据目录必须显式隔离**。
+  // 只设 --user-data-dir 是 Chromium 开关，lectron/main.js 的 resolveDataDir() 明写它管不到
+  // app.getPath('userData') —— 不设 PM_DATA_DIR 就会读写用户真实密码库（既有脚本 scripts/lib/app.js 一律设）。
+  const dataDir = path.join(ud, 'pm-data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const env = { ...process.env, PM_DATA_DIR: dataDir };
   delete env.ELECTRON_RUN_AS_NODE;
   env.PM_USE_DIST = '1';
   const app = spawn(EXE, ['.', '--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${ud}`], { env, cwd: ROOT, windowsHide: true });
@@ -96,7 +101,16 @@ const PAGE = { id: 'p1', name: '登录页', baseUrl: 'https://example.com/login'
       await M.ev(`(() => { const b=[...document.querySelectorAll('.modal button')].find(x=>(x.textContent||'').trim()==='稍后再说'); if(b) b.click(); })()`);
       await sleep(400);
     }
-    await M.ev(`(async () => { await window.electronAPI.wsSet('pomPages', ${JSON.stringify([PAGE])}); })()`);
+  /*
+   * 1.41.1（评审 SEC-02）硬闸：**写库之前**确认数据目录已隔离。
+   * 下面这行 wsSet 是整表覆盖，打错地方就会清掉用户真实元素库；
+   * 只信「我传了 PM_DATA_DIR」不够，要看文件系统事实（解锁已建出 vault.enc）。
+   */
+  if (!fs.existsSync(path.join(dataDir, 'vault.enc'))) {
+    console.log('✗ PM_DATA_DIR 未生效（vault 不在临时目录）：为避免整表覆盖真实元素库，本脚本中止。');
+    killApp();
+    process.exit(1);
+  }    await M.ev(`(async () => { await window.electronAPI.wsSet('pomPages', ${JSON.stringify([PAGE])}); })()`);
     await M.ev(`(() => { const n=[...document.querySelectorAll('.nav-item')].find(x=>x.textContent.includes('代码工具')); if(n) n.click(); })()`);
     await sleep(1200);
     await M.ev(`(() => { const t=[...document.querySelectorAll('button[role=tab]')].find(x=>x.textContent.includes('元素库')); if(t) t.click(); })()`);

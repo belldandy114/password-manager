@@ -11,6 +11,8 @@
  *   → 编译得过、运行期 0 命中。
  */
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { generatePageObject, normalizeTestId } from '../pageobject';
 import { buildTrialScript, normalizeTestId as cjsNormalizeTestId } from '../../../../electron/element-args.js';
@@ -27,9 +29,15 @@ describe('normalizeTestId：两种写法都剥成值', () => {
     expect(normalizeTestId("[data-testid='captcha']")).toBe('captcha');
     expect(normalizeTestId('[data-testid=captcha]')).toBe('captcha');
     expect(normalizeTestId('[ data-testid = "captcha" ]')).toBe('captcha');
-    // data-test-id 这个别名也吃（Playwright 的默认 testIdAttribute 是 data-testid，
-    // 但不少项目配成 data-test-id —— 两种写法在元素库里都见过）
-    expect(normalizeTestId('[data-test-id="user-row"]')).toBe('user-row');
+    /*
+     * 1.41.1（评审 K-03）：`data-test-id` 这种**别名写法必须原样返回，不许剥**。
+     *
+     * 原来这里断言剥成 `user-row`，但下游（生成器 / 试跑 / 点验）一律走 `getByTestId`
+     * 或 `byAttr('data-testid', ...)` —— 查的都是 `data-testid` 属性。
+     * 剥出来只会得到一个查不到的属性值：**归一了但没用，还让用户以为「这种写法也吃」**。
+     * 现在的口径：只认 `data-testid`；别名写法由 `validatePage` 在保存时拦下并提示改用 css。
+     */
+    expect(normalizeTestId('[data-test-id="user-row"]')).toBe('[data-test-id="user-row"]');
   });
 
   it('不是 testid 选择器的串一律不动（不许乱剥）', () => {
@@ -48,8 +56,7 @@ describe('normalizeTestId：两种写法都剥成值', () => {
   });
 });
 
-describe('parity：TS 生成器与 CJS 主进程同一份语义', () => {
-  /*
+describe('parity：TS 生成器与 CJS 主进程同一份语义', () => {  /*
    * 为什么不把两边合成一个模块：试跑脚本跑在**子进程**里，主进程的 TS 模块 require 不到。
    * 本仓对这个问题的既有做法是「两份实现 + parity 单测锁死」（见 hit-args.js:54 的
    * POM_LOCATOR_KINDS 说明）。这条断言就是那道门：任何一边改了语义，这里立刻红。
@@ -76,6 +83,28 @@ describe('parity：TS 生成器与 CJS 主进程同一份语义', () => {
 
   it('CJS 侧也导出同一个函数名（防止只改一处、另一边悄悄缺）', () => {
     expect(typeof cjsNormalizeTestId).toBe('function');
+  });
+
+  /*
+   * 1.41.1（评审架构）：上面的样本断言只锁「这 11 组输入输出一致」，
+   * 如果两边把正则**同时**改错（比如一起把 `data-testid` 写成 `datatestid`），
+   * 样本断言仍会全绿。所以这里再锁一层：两边的**正则源串逐字相同**。
+   *
+   * 只读源码文本、不执行——两个文件都是纯文本正则定义，可机械比对。
+   */
+  it('正则源串逐字相同（漂移门：两边同时改错也要红）', () => {
+    const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    const pick = (text: string, file: string) => {
+      const m = /const TEST_ID_SELECTOR_RE = (\/.*?\/[a-z]*);/.exec(text);
+      if (!m) throw new Error(`${file} 里找不到 TEST_ID_SELECTOR_RE 的定义`);
+      return m[1];
+    };
+    const tsSrc = pick(read('src/utils/codegen/pageobject.ts'), 'pageobject.ts');
+    const jsSrc = pick(read('electron/element-args.js'), 'element-args.js');
+    expect(jsSrc).toBe(tsSrc);
+    // 顺带把语义也钉住：只认 data-testid，不吃 data-test-id 别名（K-03）
+    expect(tsSrc).toContain('data-testid');
+    expect(tsSrc).not.toContain('data-test-?id');
   });
 });
 

@@ -16,9 +16,12 @@
  * 退出码：0 全绿且指纹没变；1 有红；2 环境缺项；3 **跑期间树变了**（结论不可用，需重跑）。
  *
  * 用法（Windows / Git Bash）：
- *   PLAYWRIGHT_BROWSERS_PATH=E:/Playwright/browsers \
- *   PM_PRESET_SCRIPTS="C:/Users/Administrator/.workbuddy/plugins/marketplaces/my-experts/plugins/dev-delivery-team/scripts" \
+ *   PLAYWRIGHT_BROWSERS_PATH=<浏览器目录> \
+ *   PM_PRESET_SCRIPTS="<preset>/test-expert/scripts" \
  *     node scripts/verify-140-baseline.js
+ *
+ *   （两个环境变量都必须由调用方给：仓库是公开的，脚本里不留任何本机绝对路径。
+ *     缺 PM_PRESET_SCRIPTS 时界面两道门会以「找不到门脚本目录」退出，不会静默跳过。）
  *
  *   node scripts/verify-140-baseline.js --only=vitest,style   # 只跑某几步（逗号分隔）
  *   node scripts/verify-140-baseline.js --skip=check          # 跳过某几步

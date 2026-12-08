@@ -9,7 +9,7 @@
 
 import { newId } from '../../utils/id';
 import { trimToCaps, capsOf, trimNotice } from '../../utils/collectionTrim';
-import { POM_LOCATOR_KINDS, normalizeLocatorKind } from '../../utils/codegen/pageobject';
+import { POM_LOCATOR_KINDS, normalizeLocatorKind, normalizeTestId } from '../../utils/codegen/pageobject';
 import type { PomLocatorKind } from '../../utils/codegen/pageobject';
 
 /* ================================================================
@@ -207,6 +207,25 @@ export function validatePage(draft: PomPage, all: PomPage[]): string | null {
       // 一页 9 个元素时用户只看到「role 定位器必须填写 role 名称」，不知道是哪一行。
       if (!String(el.role ?? '').trim()) return `${at}：role 定位器必须填写 role 名称`;
       if (String(el.role).length > 40) return `${at}：role 名称最多 40 个字符`;
+    }
+    if (kind === 'testid') {
+      /*
+       * 1.41.1（评审 K-02 / K-03）：testid 的**保存前**校验。
+       *
+       * 背景：`normalizeTestId` 会把 `[data-testid="x"]` 剥成 `x`，这没问题；
+       * 但它剥不了的写法（`[data-test-id="x"]` 这种别名、`div[data-testid=x]`、值里带 `]`）
+       * 会**原样**传给 `getByTestId`，而 Playwright 只会把它当属性值去找 ——
+       * 生成物与试跑都是 0 命中，用户却已经保存成功了。
+       *
+       * 所以这里在保存入口就拦下「看起来还是选择器」的值，让用户当场改，
+       * 而不是等他生成完、跑完、发现不命中再回来查。
+       * 判据用「归一后仍含 `[` / `]` / `=`」——真正的 testid 值不会含这三个字符。
+       */
+      const rawValue = String(el.locator).trim();
+      const normalized = normalizeTestId(rawValue);
+      if (/[[\]=]/.test(normalized)) {
+        return `${at}：testid 只填属性值（如 captcha），不要填选择器；若页面用的不是 data-testid 属性，请改用 css 类型`;
+      }
     }
   }
   return null;

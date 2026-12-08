@@ -19,7 +19,7 @@
 
 ▶ 单元测试 (vitest run)
 
-[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90mE:/测试数据/test_cases/01_项目源码/password-manager[39m
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90m<REPO>[39m
 
  [32m✓[39m src/utils/__tests__/sqlSnippets.test.tsx [2m([22m[2m60 tests[22m[2m)[22m[33m 2653[2mms[22m[39m
  [32m✓[39m src/utils/__tests__/hitSession.test.ts [2m([22m[2m28 tests[22m[2m)[22m[33m 5185[2mms[22m[39m
