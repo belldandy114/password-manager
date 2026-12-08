@@ -210,9 +210,9 @@ describe('validatePage：脏 kind 与 xpath 前缀', () => {
       .toBe('第 1 个元素：xpath 类型不要再写 xpath= 前缀（生成器会加）');
   });
 
-  it('role 缺可访问名 → 既有固定文案（一个字都不改）', () => {
+  it('role 缺可访问名 → 固定文案 + 定位行（1.41.0 补定位，正文一字不改）', () => {
     expect(validatePage(pageWith({ kind: 'role', locator: 'textbox', role: '  ' }), []))
-      .toBe('role 定位器必须填写 role 名称');
+      .toBe('第 1 个元素：role 定位器必须填写 role 名称');
   });
 
   it('role 可访问名超过 40 字 → 元素级文案', () => {

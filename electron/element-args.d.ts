@@ -62,6 +62,12 @@ export declare const MAX_ITEMS: number;
 export declare const MAX_LOCATOR_LEN: number;
 export declare const MAX_ROLE_NAME_LEN: number;
 export declare const KINDS: ElKind[];
+/**
+ * 1.41.0（F1）：testid 归一 —— 值或 `[data-testid="x"]` 都剥成值。
+ * 与 `src/utils/codegen/pageobject.ts` 的 `normalizeTestId` **同源**
+ * （parity 单测 `pageobjectTestId.test.ts` 锁同一组输入同一输出）。
+ */
+export declare function normalizeTestId(raw: unknown): string;
 export declare const BUDGET: ElBudget;
 export declare const PROFILE_DIR_NAME: string;
 export declare const SCRIPT_PREFIX: string;

@@ -160,7 +160,7 @@ describe('generatePageObject：结构约定（[C-92]/[C-93]）', () => {
     expect(src).toContain('AriaRole.LINK');
   });
 
-  it('元素名是纯中文且没给 methodName → 退到定位器里的 ASCII，再不行才用 element', () => {
+  it('元素名是纯中文 → 词表生成可读方法名（1.41.0）；真无词可推才用 element', () => {
     const fromLocator = generatePageObject({
       className: 'FallbackPage',
       baseUrl: 'https://x.example.com',
@@ -168,15 +168,18 @@ describe('generatePageObject：结构约定（[C-92]/[C-93]）', () => {
       elements: [
         { name: '用户名', locator: '#user', kind: 'css' },
         { name: '确定按钮', locator: '确定', kind: 'text' },
+        // 没有任何 ASCII、也没有词表命中 → 最后一级兜底仍是 element
+        { name: '𠮷', locator: '𠮷', kind: 'text' },
       ],
     });
     expect(fromLocator.ok).toBe(true);
     if (!fromLocator.ok) return;
     const src = fromLocator.files[0].content;
-    // '#user' 里有 ASCII → userName 之类由 locator 派生？不：locator 只有 'user' 一词
-    expect(src).toContain('public Locator user() {');
-    // '确定' 既无 ASCII 名也无 ASCII 定位器 → element（并带注释说明是哪个元素）
-    expect(src).toContain('public Locator element() {');
+    // 1.41.0 之前这三条全是 element / element2 / element3 —— 一份 POM 里半数方法没有语义
+    expect(src).toContain('public Locator username() {');
+    expect(src).toContain('public Locator okButton() {');
+    // 1.41.1（L-1）：兜底从 element 改为 kind 名 —— 这条 kind=text，词表与定位器都取不到语义
+    expect(src).toContain('public Locator text() {');
     expect(src).toContain('元素：确定按钮（text=确定）');
   });
 

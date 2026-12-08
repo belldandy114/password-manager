@@ -230,7 +230,10 @@ export function ElementTable({
                         <table className="tbl">
                           <thead>
                             <tr>
-                              <th scope="col" style={{ width: 140 }}>名称</th>
+                              {/* 1.41 · L-3：名称列 140 → 176（输入框 108 → 144，能装 9 个汉字）。
+                                  总宽不变：来源 132 → 96（内容只有「手工添加 / 粘贴导入」四个字 + 一个图标）。
+                                  不改总表的 996px，避免加剧 dev-scroll 的横向滚动。 */}
+                              <th scope="col" style={{ width: 176 }}>名称</th>
                               {/*
                                 定位器列显式给 240px（1.37.0 / S3）：`.tbl` 是 `table-layout: fixed`，
                                 唯一没有 width 的那一列会吃掉「剩余宽度」——剩余为负时它就被压到 0，
@@ -238,11 +241,11 @@ export function ElementTable({
                                 fixed 布局下单元格 min-width 不参与列宽分配（写了是死声明），
                                 所以下限只能写在这里。总宽超出容器由 `.dev-scroll` 横向滚动兜住。
                               */}
-                              <th scope="col" style={{ width: 240 }}>定位器</th>
+                              <th scope="col" style={{ width: 248 }}>定位器</th>
                               {/* 类型列 132 → 168（1.37.0 / S3 唯一的宽度增量）：
                                   最长的一项是既有的「Playwright 链（原样存）」，132px 下已被截断；
                                   再叠加 5 个新 kind 之后必须能给全文案。实测口径见方案 §1.6。 */}
-                              <th scope="col" style={{ width: 168 }}>类型</th>
+                              <th scope="col" style={{ width: 160 }}>类型</th>
                               {/*
                                 「可访问名」列**常驻**（非 role 行显示 —），不按 kind 增删：
                                 列的出入会让整表横向跳动，而 .pnl 是 overflow:hidden，
@@ -255,10 +258,10 @@ export function ElementTable({
                               >
                                 可访问名
                               </th>
-                              <th scope="col" style={{ width: 132 }}>来源</th>
+                              <th scope="col" style={{ width: 96 }}>来源</th>
                               <th scope="col" style={{ width: 132 }}>上次校验</th>
                               {/*
-                                删除列保持 44（t22：**不改列宽合计**，七列仍是 140+240+168+140+132+132+44 = 996）。
+                                删除列保持 44（t22：**不改列宽合计**，七列仍是 176+248+160+140+96+132+44 = 996（1.41 · L-3 重分配宽度，合计不变））。
                                 实测过的行级溢出来源（不是列宽）：`.tbl td` 左右内边距各 16px，44px 的列内容盒只剩 12px，
                                 而删除按钮实测 33px 宽 → 右沿 16+33=49 > 44，**每一行**因此比表格宽 5px
                                 （10/10 行 `scrollWidth 1001 > clientWidth 996`，四档视口一致）。

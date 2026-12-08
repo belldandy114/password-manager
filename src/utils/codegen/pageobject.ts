@@ -112,6 +112,29 @@ export function normalizeLocatorKind(raw: unknown): PomLocatorKind {
 }
 
 /* ================================================================
+ * 1.41.0：testid 归一 —— 两种写法都吃
+ * ================================================================ */
+
+/**
+ * `[data-testid="x"]` / `[data-test-id='x']` / `[data-testid=x]` → `x`；其余原样（trim 后）。
+ *
+ * **为什么必须有这一步**：Playwright 的 `getByTestId(...)` 要的是**属性值**，不是 CSS 选择器。
+ * 元素库里 `testid` 这一种的输入框没有约束写法，用户按 CSS 直觉填 `[data-testid="captcha"]`
+ * 时，生成物会变成 `page.getByTestId("[data-testid=\"captcha\"]")` —— 编译得过、运行期必然 0 命中，
+ * 属于最难排查的一类（与 `xpath=` 写两遍同型，`validatePage` 已为那种情况加了拦截）。
+ *
+ * 归一放在**生成侧与试跑侧的同一口径**上（`electron/element-args.js` 有同名副本，
+ * `pageobjectTestId.test.ts` 锁两边同源），这样用户怎么填都能跑通。
+ */
+const TEST_ID_SELECTOR_RE = /^\[\s*data-test-?id\s*=\s*["']?([^"'\]]+?)["']?\s*\]$/i;
+
+export function normalizeTestId(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  const m = TEST_ID_SELECTOR_RE.exec(s);
+  return m ? m[1].trim() : s;
+}
+
+/* ================================================================
  * 1.39.0（⑥）定位器优先级 —— 单一真源
  * ================================================================ */
 
@@ -183,18 +206,187 @@ function hasAscii(s: string): boolean {
   return /[A-Za-z0-9$]/.test(String(s ?? ''));
 }
 
+/* ----------------------------------------------------------------
+ * 1.41.0：中文元素名 → 英文方法名（`element` / `element2` / `element3` 的根治）
+ *
+ * 背景：元素库的主力是中文名（「登录按钮」「账号输入框」），而生成物必须是 ASCII 标识符
+ * （`[C-90]`）。原来的退路链「元素名 ASCII → 定位器 ASCII → element」在纯中文名 +
+ * 中文定位器（`text=记住登录状态`）上两段都空 → 直接掉成 `element` / `element2` / `element3`，
+ * 一份 8 元素的 POM 里 4 个方法叫 `element`，等于没命名。
+ *
+ * 契约：`methodName` 一旦给了就**永远优先**（显式 > 推断），推断只补它的空位。
+ * 推断也不猜语义，只做「词表最长匹配 + 按 kind 取结构位置」，所以同一份输入必然得到同一个名字。
+ * ---------------------------------------------------------------- */
+
+/**
+ * 中文 → 英文词表（元素库场景高频词）。**只收能提升可读性的词**，不收虚词。
+ *
+ * 匹配规则：按词长降序做最长匹配（`记住我` 必须先于 `我`、`忘记密码` 必须先于 `密码`），
+ * 未收录的字直接丢弃 —— 猜错一个词比留 `element` 更难查，所以宁缺勿滥。
+ */
+const CN_WORDS: ReadonlyArray<readonly [string, string]> = [
+  ['记住我', 'rememberMe'], ['忘记密码', 'forgotPassword'], ['搜索框', 'searchBox'],
+  ['用户名', 'username'], ['账号', 'account'], ['账户', 'account'], ['验证码', 'captcha'],
+  ['手机号', 'phone'], ['邮箱', 'email'], ['密码', 'password'], ['口令', 'password'],
+  ['登录', 'login'], ['登出', 'logout'], ['退出', 'logout'], ['注册', 'register'],
+  ['搜索', 'search'], ['查询', 'query'], ['筛选', 'filter'],
+  ['提交', 'submit'], ['确认', 'confirm'], ['确定', 'ok'], ['取消', 'cancel'], ['关闭', 'close'],
+  ['保存', 'save'], ['删除', 'delete'], ['编辑', 'edit'], ['新增', 'add'], ['添加', 'add'],
+  ['列表', 'list'], ['表格', 'table'], ['详情', 'detail'], ['编号', 'id'], ['名称', 'name'],
+  ['按钮', 'button'], ['链接', 'link'], ['输入框', 'input'], ['文本框', 'input'], ['输入', 'input'],
+  ['下拉', 'select'], ['选择', 'select'], ['复选框', 'checkbox'], ['单选框', 'radio'], ['开关', 'switch'],
+  ['图片', 'image'], ['图标', 'icon'], ['头像', 'avatar'], ['状态', 'status'],
+  ['标题', 'title'], ['文本', 'text'], ['文案', 'text'], ['提示', 'hint'], ['标签', 'label'], ['容器', 'container'],
+  ['弹窗', 'dialog'], ['对话框', 'dialog'], ['菜单', 'menu'], ['导航', 'nav'], ['页签', 'tab'],
+  ['首页', 'home'], ['设置', 'settings'], ['工作台', 'dashboard'], ['页面', 'page'],
+  ['用户', 'user'], ['行', 'row'], ['列', 'col'],
+  /* ---- 1.41 · L-1 扩充：元素库真机上出现频率高、且**无歧义**的一批 ----
+     原则没变：只收「加进去一定让名字更像话」的词。像「行」「列」这种容易被
+     误吃掉的长词（「行为」「列队」）已经靠「最长匹配」压住了，但仍不外扩到虚词。
+     不收「协议」「条款」这类领域词：它们只对某一个站点有意义，加了会在别处误伤。 */
+  ['字段', 'field'], ['表头', 'header'], ['分页', 'pager'], ['面板', 'panel'], ['卡片', 'card'],
+  ['上一页', 'prevPage'], ['下一页', 'nextPage'], ['清空', 'clear'], ['重置', 'reset'], ['刷新', 'refresh'],
+  ['上传', 'upload'], ['下载', 'download'], ['返回', 'back'], ['完成', 'done'], ['开始', 'start'],
+  ['停止', 'stop'], ['暂停', 'pause'], ['复制', 'copy'], ['粘贴', 'paste'], ['预览', 'preview'],
+  ['导出', 'export'], ['导入', 'import'], ['打印', 'print'], ['更多', 'more'], ['全部', 'all'],
+  ['必填', 'required'], ['选填', 'optional'], ['备注', 'remark'], ['描述', 'desc'], ['地址', 'address'],
+  ['姓名', 'realName'], ['部门', 'dept'], ['角色', 'role'], ['权限', 'perm'], ['子菜单', 'subMenu'],
+  ['面包屑', 'crumb'], ['遮罩', 'mask'], ['错误', 'error'], ['成功', 'success'], ['失败', 'fail'],
+  ['警告', 'warn'], ['加载', 'loading'], ['总数', 'total'], ['合计', 'sum'], ['金额', 'amount'],
+  ['数量', 'qty'], ['日期', 'date'], ['时间', 'time'], ['任务', 'task'], ['订单', 'order'],
+];
+
+/** 按词长降序，保证最长匹配（同长度时保持声明顺序，结果确定） */
+const CN_WORDS_SORTED: ReadonlyArray<readonly [string, string]> =
+  [...CN_WORDS].sort((a, b) => b[0].length - a[0].length);
+
+/**
+ * 混合串 → ASCII 片段数组（ASCII 原样保留，中文走词表，标点丢弃）。
+ * 返回 `[]` 表示这条串里**没有任何可用语义**，调用方继续往下退。
+ */
+function asciiTokens(raw: string): string[] {
+  const out: string[] = [];
+  let rest = String(raw ?? '');
+  let guard = 0;
+  while (rest && guard++ < 200) {
+    let hit = false;
+    for (const [cn, en] of CN_WORDS_SORTED) {
+      if (rest.startsWith(cn)) {
+        out.push(en);
+        rest = rest.slice(cn.length);
+        hit = true;
+        break;
+      }
+    }
+    if (hit) continue;
+    const m = /^[A-Za-z0-9$]+/.exec(rest);
+    if (m) {
+      out.push(m[0]);
+      rest = rest.slice(m[0].length);
+      continue;
+    }
+    rest = rest.slice(1); // 标点 / 空白 / 未收录汉字
+  }
+  return out;
+}
+
+/**
+ * `pw` 链 → 一句语义提示（**不整条照搬**）。
+ *
+ * 曾经拿整条链做 camelCase，生成 `pageGetByRoleListitemFilterHasText()` —— 长度爆炸且不含用户语言。
+ * 现在的取法按「最像用户意图」排序：`hasText` / `name` 的引号值 → `getByRole` 的角色 →
+ * 最后一个 `locator()` 的 id/class → 其余 getBy* 的实参。
+ */
+function pwTailHint(raw: string): string {
+  const s = String(raw ?? '');
+  let last = '';
+  const q = /(?:hasText|hasNotText|name)\s*[:=]\s*['"]([^'"]+)['"]/g;
+  let m: RegExpExecArray | null;
+  while ((m = q.exec(s))) last = m[1];
+  if (last && asciiTokens(last).length) return last;
+
+  const role = /getByRole\(\s*['"]([^'"]+)['"]/.exec(s);
+  if (role) return role[1];
+
+  let cssLast = '';
+  const css = /locator\(\s*['"]([^'"]+)['"]/g;
+  while ((m = css.exec(s))) cssLast = m[1];
+  if (cssLast) {
+    const hit = /#([\w-]+)/.exec(cssLast) || /\.([\w-]+)/.exec(cssLast);
+    if (hit) return hit[1];
+  }
+
+  const other = /getBy(?:Text|Label|Placeholder|TestId|Title|AltText)\(\s*['"]([^'"]+)['"]/.exec(s);
+  return other ? other[1] : '';
+}
+
+/**
+ * 按 kind 从「定位器 / 可访问名」里取结构语义（元素名给不出东西时用）。
+ *
+ * 这里**不猜业务语义**，只取那个 kind 在结构上真正承载文本的位置：
+ * role 取可访问名、testid 取归一后的值、css 取 `#id` / `.class`、xpath 取末段、pw 取链尾线索。
+ */
+function tokensByKind(el: PomElement): string {
+  const kind = normalizeLocatorKind(el.kind);
+  const loc = String(el.locator ?? '');
+  switch (kind) {
+    case 'role': {
+      // 可访问名更接近用户语言（roleName="登录" → login），角色本身（button）只作结尾限定
+      const byName = asciiTokens(String(el.roleName ?? '')).join('_');
+      const byRole = asciiTokens(loc).join('_');
+      return [byName, byRole].filter(Boolean).join('_');
+    }
+    case 'testid':
+      return asciiTokens(normalizeTestId(loc)).join('_');
+    case 'text':
+    case 'placeholder':
+    case 'label':
+    case 'title':
+    case 'alttext':
+      return asciiTokens(loc).join('_');
+    case 'css': {
+      const id = /#([A-Za-z][\w-]*)/.exec(loc);
+      if (id) return asciiTokens(id[1]).join('_');
+      const cls = /\.([A-Za-z][\w-]*)/.exec(loc);
+      if (cls) return asciiTokens(cls[1]).join('_');
+      const attr = /\[\s*[\w-]+\s*=\s*["']?([A-Za-z][\w-]*)["']?\s*\]/.exec(loc);
+      return attr ? asciiTokens(attr[1]).join('_') : '';
+    }
+    case 'xpath': {
+      const lastSeg = /([A-Za-z][\w-]*)\s*\]?\s*$/.exec(loc);
+      return lastSeg ? asciiTokens(lastSeg[1]).join('_') : '';
+    }
+    case 'pw':
+      return asciiTokens(pwTailHint(loc)).join('_');
+    default:
+      return '';
+  }
+}
+
 /**
  * 元素 → 方法名的基名。优先级（写死在单测里）：
- * `methodName` → 元素名里的 ASCII → 定位器里的 ASCII → `element`。
- * 为什么要往下退：中文元素名过 `camelCase` 之后是空串，全变成 `value` / `value2`，
- * 生成物一眼看过去全是 value，等于没命名。
+ * `methodName` → 元素名（ASCII 或中文词表）→ 按 kind 从定位器 / 可访问名取 → **按 kind 命名**。
+ *
+ * 1.41.0 之前是「元素名 ASCII → 定位器 ASCII → element」，中文名两段全空就掉成 `element`；
+ * 1.41.0 插了词表与按 kind 的取值，纯中文元素名也能产出可读名字（「登录按钮」→ `loginButton`）。
+ *
+ * 1.41.1（L-1）：最后一级兜底从 `element` 改为 **kind 名本身**。
+ * 理由：`element` / `element2` / `element3` 是"完全没有信息"，而 `text` / `title` / `css`
+ * 至少告诉读代码的人「这条是按什么定位的」，且三者在同一份文件里天然唯一，不会连号。
+ * 只有 kind 归一后仍取不到名字（理论上不可达）才落回 `element`。
  */
 function baseNameOf(el: PomElement, displayName: string): string {
   const explicit = String(el.methodName ?? '').trim();
   if (explicit) return javaIdentifier(camelCase(explicit), 'element');
   if (hasAscii(displayName)) return javaIdentifier(camelCase(displayName), 'element');
-  if (hasAscii(el.locator)) return javaIdentifier(camelCase(el.locator), 'element');
-  return 'element';
+
+  const byName = asciiTokens(displayName).join('_');
+  if (byName) return javaIdentifier(camelCase(byName), 'element');
+
+  const byKind = tokensByKind(el);
+  if (byKind) return javaIdentifier(camelCase(byKind), 'element');
+
+  return javaIdentifier(camelCase(normalizeLocatorKind(el.kind)), 'element');
 }
 
 export interface PageObjectInput {
@@ -545,7 +737,8 @@ function locatorExpr(el: PomElement, warnings: string[], displayName: string): s
     case 'title':
       return `page.getByTitle(${javaString(loc)})`;
     case 'testid':
-      return `page.getByTestId(${javaString(loc)})`;
+      // 1.41.0：归一后再拼 —— 用户填值或填 `[data-testid="x"]` 都生成同一个表达式
+      return `page.getByTestId(${javaString(normalizeTestId(loc))})`;
     default:
       // 类型上不可达（normalizeLocatorKind 已收口），运行时脏数据仍不许让整个生成失败
       warnings.push(`未知的元素类型：${rawKindText(rawKind)}，已按 css 处理`);
@@ -653,12 +846,24 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
     if (!firstMethod) firstMethod = methodName;
 
     const expr = locatorExpr(el, warnings, displayName);
+    /*
+     * 1.41.0（F4）：role 元素在注释里补上真正生效的可访问名。
+     *
+     * 原来只写 `（role=button）`，读生成物的人看不到"这是哪个按钮"，得回头看元素库。
+     * 取值口径必须与 `locatorExpr` 的 role 分支**完全一致**（roleName 优先，trim 后为空退回元素名），
+     * 否则注释说的名字和 `setName(...)` 里的名字会不一样 —— 那比没有注释更坏。
+     * 非 role 元素不加这段（`（css=#a name=xx）` 是噪音）。
+     */
+    const roleNameEffective = normalizeLocatorKind(el.kind) === 'role'
+      ? (String(el.roleName ?? '').trim() || displayName)
+      : '';
+    const kindDetail = roleNameEffective
+      ? `${javaComment(el.kind)}=${javaComment(el.locator)} name=${javaComment(roleNameEffective)}`
+      : `${javaComment(el.kind)}=${javaComment(el.locator)}`;
     methods.push(
       [
-        // 1.39.0（评审 S-05）：注释体里的三处都是外部输入 → 一律过 javaComment（打断 */ 逃逸）。
-        // 格式**一字不改**（`（kind=locator）` 无空格）：改格式会让 6 份 golden 全部变红，
-        // 而 ⑥-06a 只允许「常量 1 行 + 重载 2 行」那三行差异。
-        `    /** 元素：${javaComment(displayName)}（${javaComment(el.kind)}=${javaComment(el.locator)}） */`,
+        // 1.39.0（评审 S-05）：注释体里的几处都是外部输入 → 一律过 javaComment（打断 */ 逃逸）。
+        `    /** 元素：${javaComment(displayName)}（${kindDetail}） */`,
         `    public Locator ${methodName}() {`,
         `        return ${expr};`,
         '    }',

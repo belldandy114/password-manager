@@ -42,7 +42,7 @@ public class LoginPage {
         return page.locator("input[name=password]");
     }
 
-    /** 元素：登录按钮（role=button） */
+    /** 元素：登录按钮（role=button name=登录） */
     public Locator loginButton() {
         return page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("登录"));
     }

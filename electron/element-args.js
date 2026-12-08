@@ -41,6 +41,32 @@ const MAX_ROLE_NAME_LEN = 40;
 const KINDS = ['css', 'xpath', 'text', 'role', 'pw', 'label', 'placeholder', 'alttext', 'title', 'testid'];
 
 /**
+ * 1.41.0（F1）：`testid` 归一 —— 与 `src/utils/codegen/pageobject.ts` 的 `normalizeTestId` **同源**。
+ *
+ * 为什么 CJS 层要有副本：生成脚本跑在子进程里，主进程的 TS 模块 `require` 不到；
+ * 本仓对这个问题的既有做法就是「两份实现 + parity 单测锁死」
+ * （见 `hit-args.js:54` 的 `POM_LOCATOR_KINDS` 说明）。判据在 `pageobjectTestId.test.ts`：
+ * 同一组输入在两边必须得到逐字相同的结果。
+ *
+ * 语义：Playwright 的 `getByTestId(x)` 要的是**属性值**，而用户常按 CSS 直觉填
+ * `[data-testid="x"]`。两种都收，统一剥成值 —— 否则试跑 0 命中、生成物也 0 命中。
+ */
+const TEST_ID_SELECTOR_RE = /^\[\s*data-test-?id\s*=\s*["']?([^"'\]]+?)["']?\s*\]$/i;
+
+function normalizeTestId(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  const m = TEST_ID_SELECTOR_RE.exec(s);
+  return m ? m[1].trim() : s;
+}
+
+/** 把一条测试项 / 体检判据里的 testid 归一（其它 kind 原样返回新对象，不改入参） */
+function withNormalizedTestId(item) {
+  if (!item || typeof item !== 'object') return item;
+  if (String(item.kind == null ? '' : item.kind).trim().toLowerCase() !== 'testid') return item;
+  return { ...item, locator: normalizeTestId(item.locator) };
+}
+
+/**
  * 三段超时预算（Q5 定稿：launch ≤15s / goto ≤15s / items ≤20s / 总 ≤50s；单条 trial 2s）。
  * 三个分段时间是**脚本内**自己用的（Playwright 的 timeout 参数）；`total` 是**主进程**的硬上限
  * （超了优雅关闭进程树，把已拿到的结果退回）。
@@ -591,10 +617,13 @@ function buildTrialScript(input) {
   const items = Array.isArray(raw.items) ? raw.items : [];
   const withStyle = raw.withStyle === true;
   const budget = raw.budget && typeof raw.budget === 'object' ? raw.budget : computeBudget(0);
+  // 1.41.0（F1）：testid 在**进 payload 之前**归一，脚本里就不会出现两份归一逻辑
+  // （脚本内 `it.locator` 直接就是值，`page.getByTestId(it.locator)` 保持原样）
+  const itemsNorm = items.map(withNormalizedTestId);
   // S-09：落盘内容不含 query/hash（SSO 回调常带 ?code=…）；运行期真值由 PM_EL_URL 环境变量给
   // 1.40 ADR-6：登录正则源**不**进 INPUT（它由下面的 `const LOGIN_RE` 注入一次），
   // 否则脚本里会出现两份同样的字面量 —— 那正是「三份判据漂移」的起点。
-  const payload = JSON.stringify({ url: redactUrlInText(url), items, withStyle }, null, 2);
+  const payload = JSON.stringify({ url: redactUrlInText(url), items: itemsNorm, withStyle }, null, 2);
   const b = JSON.stringify(budget);
   return `// 由「元素库 · 定位/试跑」即时生成，跑完就删（不进仓库、不进 vault）。
 import { chromium } from 'playwright';
@@ -1502,8 +1531,9 @@ function buildAuthCheckScript(input) {
   const payload = JSON.stringify({
     // S-09：落盘内容不含 query/hash；运行期真值由 PM_EL_URL 环境变量给
     url: redactUrlInText(url),
-    criterion: raw.criterion || null,
-    logoutCriterion: raw.logoutCriterion || null,
+    // 1.41.0（F1）：判据里的 testid 同样归一（体检配 `[data-testid="x"]` 也要能命中）
+    criterion: withNormalizedTestId(raw.criterion) || null,
+    logoutCriterion: withNormalizedTestId(raw.logoutCriterion) || null,
   }, null, 2);
   const b = JSON.stringify(budget);
   // 1.40 ADR-6：登录正则源**只注入一次**（`const LOGIN_RE`），不进 INPUT ——
@@ -2181,6 +2211,8 @@ module.exports = {
   MAX_LOCATOR_LEN,
   MAX_ROLE_NAME_LEN,
   KINDS,
+  // 1.41.0（F1）：testid 归一（生成器 / 试跑 / 体检 / 点验四处同一口径）
+  normalizeTestId,
   BUDGET,
   PROFILE_DIR_NAME,
   SCRIPT_PREFIX,

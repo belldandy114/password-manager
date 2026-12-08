@@ -7,7 +7,13 @@
  *
  * 1. **门禁只看 1200×800**（产品写死主窗口 `minWidth: 900, minHeight: 600`，`electron/main.js:1536-1537`，
  *    用户拖不到 390 宽 → 390 不是 1.37 的支持形态）：
- *    - `ui-geometry`：settled / paste-dialog 两面各跑一次，带豁免表算「原始 → 扣除 → 剩余」，**两面都必须剩余 0**；
+ *    - `ui-geometry`：settled / paste-dialog 两面各跑一次，**按面取豁免表**后算「原始 → 扣除 → 剩余」，
+ *      **两面都必须剩余 0**；
+ *      ⚠️ 1.40（t2）修过的记账缺陷：以前把**同一张**豁免表分别喂给两面，于是每面都把「另一面才命中的
+ *      条目」报成「0 命中——可能已经修好」，诱导人删掉**仍然有效**的豁免（那是假信号，删了就漏扣真红）。
+ *      现在登记表用 `<!-- face: settled -->` / `<!-- face: paste-dialog -->` 分段，本脚本**只把该面命中过的
+ *      条目**写进一份临时豁免表（系统 temp，跑完删除，不落工作区）再交给门；判据、`max`、条目本身一律没动。
+ *      于是「0 命中」再出现就是真信号；`ui-detect` 的五列表也不会再被几何门按六列格式读成「没有 reason」。
  *    - `ui-detect`：两面各跑一次，用 `--waive cramped-padding,undersized-ui-text` 让门自己降级成 🟡，
  *      **并且**再读它的 `--json` 复核「被豁免的那几条正好是登记过的 2 条既有红」——
  *      规则名级别的豁免口径偏宽（会把这条规则的**新**红一起吞掉），所以这里加一道精确对账。
@@ -26,10 +32,12 @@
 
 const { spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const WAIVER = path.join('scripts', 'ui-geometry-waiver-el-steps.md');
+const WAIVER_ABS = path.join(ROOT, WAIVER);
 const GATE_FILES = [
   { tag: 'settled', file: path.join('dist', 'ui-el-steps-settled-1200x800.html') },
   { tag: 'paste-dialog', file: path.join('dist', 'ui-el-steps-paste-dialog-1200x800.html') },
@@ -106,6 +114,100 @@ const run = (script, args) => {
 const lastLine = (text, re) => (String(text).split(/\r?\n/).filter((l) => re.test(l)).pop() || '');
 
 /* ================================================================
+   ⓪ 按面取豁免表（1.40 / t2）
+   ----------------------------------------------------------------
+   登记表用 `<!-- face: <tag> -->` 分节；这里只挑出某一面的条目，写成一份
+   临时豁免表交给门。**条目内容原样搬运**（不改 rule/selector/max/reason），
+   所以"哪一面用哪几条"是唯一被改变的东西。
+   ================================================================ */
+const GEOM_TABLE_HEADER = [
+  '| id | rule | selector | view | max | reason |',
+  '|---|---|---|---|---|---|',
+];
+
+/** 豁免表里**属于某一面**的表格行（原样文本） */
+function readFaceWaiver(faceTag) {
+  const want = String(faceTag).toLowerCase();
+  const md = fs.readFileSync(WAIVER_ABS, 'utf8');
+  const rows = [];
+  let inFace = false;
+  let taken = 0;
+  for (const raw of md.split(/\r?\n/)) {
+    const line = raw.trim();
+    const mark = /^<!--\s*face:\s*([\w.-]+)\s*-->$/i.exec(line);
+    if (mark) {
+      inFace = mark[1].toLowerCase() === want;
+      taken = 0;
+      continue;
+    }
+    if (!inFace) continue;
+    if (line.startsWith('|')) {
+      if (taken === 0) rows.push(...GEOM_TABLE_HEADER);
+      rows.push(line);
+      taken += 1;
+      continue;
+    }
+    if (line === '') continue;
+    if (taken > 0) inFace = false; // 表格块结束（后面是说明文字/下一个标题）
+  }
+  return rows.filter((l) => !/^\|\s*id\s*\|/i.test(l) && !/^\|[\s:|-]+\|$/.test(l));
+}
+
+/** 全表里"看起来像豁免项"的行数，用来发现被写在面标记之外（会被静默忽略）的条目 */
+function countStrayWaiverRows() {
+  const md = fs.readFileSync(WAIVER_ABS, 'utf8');
+  let cur = null;
+  const stray = [];
+  for (const raw of md.split(/\r?\n/)) {
+    const line = raw.trim();
+    const mark = /^<!--\s*face:\s*([\w.-]+)\s*-->$/i.exec(line);
+    if (mark) {
+      cur = mark[1].toLowerCase();
+      continue;
+    }
+    if (!line.startsWith('|')) continue;
+    if (/^\|\s*id\s*\|/i.test(line)) continue; // 表头
+    if (/^\|[\s:|-]+\|$/.test(line)) continue; // 分隔行
+    const cells = line.replace(/^\|/, '').replace(/\|$/, '').split('|');
+    if (cells.length < 4) continue; // 三列以内的说明表，门本来也不当豁免项
+    if (!cur) stray.push(cells[0].trim());
+  }
+  return stray;
+}
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-gate-el-steps-'));
+process.on('exit', () => {
+  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* 忽略清理失败 */ }
+});
+
+/** 把某一面的条目落成临时豁免表，返回路径 */
+function faceWaiverFile(faceTag) {
+  const rows = readFaceWaiver(faceTag);
+  if (!rows.length) {
+    console.error(`✗ 豁免表 ${WAIVER} 里没有 ${faceTag} 面的条目。`);
+    console.error('  条目必须写在 `<!-- face: ' + faceTag + ' -->` 之后、且是六列几何表格式。');
+    process.exit(2);
+  }
+  const bad = rows.filter((l) => {
+    const cells = l.replace(/^\|/, '').replace(/\|$/, '').split('|').map((s) => s.trim());
+    return !cells[5];
+  });
+  if (bad.length) {
+    console.error(`✗ ${faceTag} 面有 ${bad.length} 条豁免项没有 reason（豁免必须写明为什么可以不算）：`);
+    for (const b of bad) console.error(`   ${b}`);
+    process.exit(2);
+  }
+  const file = path.join(tmpDir, `waiver-${faceTag}.md`);
+  fs.writeFileSync(file, `${GEOM_TABLE_HEADER.join('\n')}\n${rows.join('\n')}\n`, 'utf8');
+  return { file, ids: rows.map((l) => l.replace(/^\|/, '').split('|')[0].trim()) };
+}
+
+const strayRows = countStrayWaiverRows();
+if (strayRows.length) {
+  console.log(`⚠️ 豁免表里有 ${strayRows.length} 条六列行不在任何 \`<!-- face: … -->\` 段内，门不会用到它们：${strayRows.join(', ')}`);
+}
+
+/* ================================================================
    ① 几何门：门禁尺寸 1200×800（两面）
    ================================================================ */
 for (const face of GATE_FILES) {
@@ -117,15 +219,23 @@ for (const face of GATE_FILES) {
 
 const geoThree = [];
 for (const face of GATE_FILES) {
-  const r = run('verify-ui-geometry.mjs', [face.file, '--viewport', GATE_VIEWPORT, '--waive', WAIVER]);
+  const waiver = faceWaiverFile(face.tag); // 按面取表：只喂这一面命中过的条目
+  const r = run('verify-ui-geometry.mjs', [face.file, '--viewport', GATE_VIEWPORT, '--waive', waiver.file]);
   const line = lastLine(r.out, /豁免：原始/);
   const m = /原始 🔴 (\d+) → 按表扣除 (\d+) → 剩余 (\d+)/.exec(line);
   const three = m ? { raw: Number(m[1]), waived: Number(m[2]), remaining: Number(m[3]) } : null;
   console.log(`\n=== [门禁 ${GATE_VIEWPORT}] ui-geometry · ${face.tag} ===`);
+  console.log(`豁免表（${face.tag} 面 ${waiver.ids.length} 条）：${waiver.ids.join(', ')}`);
   console.log(line || '(没有打印三数行 —— 说明门没读到豁免表，按失败处理)');
+  // 「0 命中 / 没有 reason」是门对**登记表本身**的提示：按面取表之后它只可能指向真问题，
+  // 所以原样转出来，不许吞掉。
+  const notes = String(r.out).split(/\r?\n/).filter((l) => /🟡 \[豁免\]/.test(l));
+  for (const n of notes) console.log(`  ${n.trim()}`);
   console.log(`exit=${r.code}`);
   if (!three || three.remaining !== 0 || r.code !== 0) {
     console.error(`✗ ${face.tag} 未通过：剩余 ${three ? three.remaining : '?'}，exit ${r.code}`);
+    const reds = String(r.out).split(/\r?\n/).filter((l) => l.startsWith('🔴'));
+    for (const red of reds) console.error(`   ${red}`);
     fails += 1;
   } else {
     geoThree.push({ face: face.tag, ...three });
@@ -174,7 +284,7 @@ if (NARROW) {
   if (!fs.existsSync(path.join(ROOT, NARROW_FILE))) {
     console.log(`· 缺快照 ${NARROW_FILE}：先跑 PM_UI_NARROW=1 node scripts/ui-el-steps-panels.js`);
   } else {
-    const r = run('verify-ui-geometry.mjs', [NARROW_FILE, '--viewport', '390x844', '--waive', WAIVER]);
+    const r = run('verify-ui-geometry.mjs', [NARROW_FILE, '--viewport', '390x844', '--waive', faceWaiverFile('settled').file]);
     const line = lastLine(r.out, /豁免：原始/);
     const rough = lastLine(r.out, /汇总：🔴/);
     console.log(line || rough || '(无三数行)');
@@ -187,6 +297,7 @@ if (NARROW) {
    ================================================================ */
 console.log('\n================ 门禁结论（只看 1200×800）================');
 for (const g of geoThree) console.log(`ui-geometry · ${g.face}：原始 🔴 ${g.raw} → 扣除 ${g.waived} → 剩余 ${g.remaining}`);
-console.log(`ui-detect · 两面：未豁免 0 条；🟡 ${DETECT_BASELINE.length} 条为登记过的存量红（归属见豁免表 §2）`);
+console.log(`ui-detect · 两面：未豁免 0 条；🟡 ${DETECT_BASELINE.length} 条为登记过的存量红（归属见豁免表 §5）`);
+console.log(`ui-geometry · 豁免表按面取表：${WAIVER}（面标记 \`<!-- face: … -->\`，见豁免表 §0）`);
 console.log(fails === 0 ? '✓ 两门在门禁尺寸全部通过（exit 0）' : `✗ 有 ${fails} 项未通过`);
 process.exit(fails === 0 ? 0 : 1);

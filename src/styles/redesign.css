@@ -10017,3 +10017,165 @@ html[data-theme='dark'][data-accent='orange'] .btn-primary:hover {
 #pg-body-el-table { padding-top: 8px; }
 #pg-body-el-table > .tool-inline.mt-16 { margin-top: 8px; }
 #pg-body-el-table > .dev-scroll > .tbl td { padding-block: var(--d-row-py); }
+
+/* ================================================================
+   1.40 · P2 · `.el-note-toggle` 在深色主题下是「原生控件」外观
+   ----------------------------------------------------------------
+   现象（真机取证 `.tmp-review/shots/40-verify-click.png`）：元素库「口径说明」这个 <button>
+   在深色卡片里是一块 **UA 默认的浅色底 + 深色字 + 1px 边框**，和同页 `.btn.btn-ghost` 不是一个体系。
+
+   根因：`.el-note*` 这一组类历史上从没写过外观（见上方 B-03 注释「全仓 .el-note* 0 条声明」），
+   10015 行只补了两条**回归值**（字号 / 最小命中区），盒模型一条没写 ——
+   `<button>` 的 UA 默认 background / border / color 全部还在（字体已由 1005 行 `font-family: inherit`
+   接管，这一次不用再管）。
+
+   修法逐条对齐 `redesign.css:363` 的 `.btn-ghost`（同页 ghost 按钮的唯一真源）：
+     · 底：`transparent` —— 与 `.btn-ghost` 同口径，暗色卡片里不再垫第二层色；
+     · 字：`var(--text-2)`；hover → `var(--surface-3)` + `var(--text-1)`，与 `.btn-ghost:hover` 同款；
+     · 圆角 / 时长 / 曲线：`var(--r-sm)` / `var(--dur-1)` / `var(--ease)`，与 `.btn` 一致；
+     · 字体：**不用写** —— 1005 行 `button { font-family: inherit; }` 已经全局接管
+       （这条 1.25.0 就是为「自定义 button 掉回 Arial」加的），写 `var(--font-sans)` 是冗余声明；
+       但 `font-weight` / `line-height` 必须写：UA 的 `font: 400 normal 13.3333px Arial` 里带上它们，
+       不写就既不是 `.btn` 的 500，行高也不受控（B-06 的 24px 命中区要靠 17.5px 行高算得出来）；
+     · 命中区：`min-height: 24px` 仍由 10015 行提供，这里 `padding-block: 0` 不去动它
+       （文字行高 1.4×12.5 = 17.5px，靠 flex 居中，最终高度 = 24px，B-06 的 24 门槛不回退）；
+     · `white-space: nowrap`：320px 窄屏下「口径说明」不许折两行把卡片撑高。
+
+   图文间距：`.pnl-caret` 是 18px 盒子里一颗 11px 图形（左右各 3.5px 余量），
+   所以 `padding-left: 4px` + 内建 3.5px ≈ 7.5px 贴到图形，右侧 `padding-right: 8px` 贴到字，
+   两侧视觉间距 7.5 / 8px 基本对称，图标不会挤在边框上。
+
+   ⚠️ 刻意不碰的两条（删了就是回退 1.40）：
+     · 10015 行 `font-size: var(--fs-sm)` / `min-height: 24px` —— B-03（UA 13.3333px 第 6 档字号）、
+       B-06（命中区 22.5px < 24），原样保留；
+     · 9948 行 `.el-note .el-note-toggle .pnl-caret > svg { width/height: 11px }` —— B-04 的
+       特异性修正（(0,3,1) 压过 `.el-grp .pnl-caret > svg` 的 13px），不删除、不改宽度。
+       caret 这里**只接管颜色**：`.pnl-caret` 自带 `var(--text-muted)`（比按钮字色低一档），
+       不覆盖的话图标永远停在弱化色，hover 时文字变亮而箭头不变，看着像半失效。
+
+   色值全部走 token：本文件「令牌之外的色值字面量」预算 196/196 已顶格，
+   这里写任何一个十六进制色值或红绿蓝函数字面量都会直接把债务门打红，所以一个都没写。
+   ================================================================ */
+.el-note-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  /* 1.41 · U4：原为 `0 8px 0 4px` —— 左右内边距不对称（左 4 / 右 8），文字在按钮里偏左，
+     与同排其它 ghost 按钮的居中感对不上。真机取证：docs/证据-元素库-probe/layout.txt。 */
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  appearance: none;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.el-note-toggle:hover { background: var(--surface-3); color: var(--text-1); }
+.el-note-toggle:active { background: var(--surface-3); }
+.el-note-toggle .pnl-caret { color: inherit; flex: none; }
+
+/* ================================================================
+   元素库 1.41 · 折叠组头与列表的排版收敛
+   ----------------------------------------------------------------
+   真机取证：docs/证据-元素库-probe/（layout.txt / 01-elementlib-full.png）
+
+   三个可量化的病：
+   ① `.el-grp-head` 在本仓**此前没有任何 CSS 规则**（只在 elGroup.tsx 里当类名用），
+      而可折叠组的头是它内部的一个 `<button class="pnl-head is-clickable">`。
+      button 是 inline-block，宽度按内容收缩 → 真机量到「点验」组头只有 204px 宽，
+      右边留一大条空白；而不可折叠的「元素表」组头是 div，撑满 822px。
+      两种组头看起来不是一个体系，且折叠热区只有左边一小块。
+   ② 那个 button 没有 font-size，吃浏览器按钮默认 **13.3333px**（真机 fs=13.33）。
+      1.40 修过 `.el-note-toggle` 的同一个病（见本文件 1.40 · F7 段），这里是漏网的第二处。
+   ③ 组头高度两种：元素表 63px（头里有 34px 按钮 + padding-block 14×2）、
+      其余 51px（padding-block 14×2 + 文本行高 23）。同页两种组头高度不齐。
+
+   修法只用「新增作用域规则 + 覆盖变量」，不改任何既有声明值：
+   - 头容器 flex，内部按钮 flex:1 撑满 → 折叠热区整行；
+   - 组头 4px 垂直 inset + 34px 内容 = **42px 总高**（4+34+4），两种组头对齐；
+   - 行高用 **覆盖 `--d-row-py` 变量**的方式收（元素表 55 → 47），
+     不改 `--d-row-py` 的原声明 —— 那会让 check-css-dup 多出一条「声明冲突」。
+   作用域只到 #codetools-panel-pom（CodeTools 的元素库页签），openapi / audit 两个页签与
+   全站另外 20+ 个 `.pnl` 面板一律不受影响。
+   ================================================================ */
+
+#codetools-panel-pom .el-grp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* 4px 垂直 inset 不能省：`children flush against border+bg` 是 ui-detect 的
+     [cramped-padding] 判据，把 padding 归零换高度会直接被判 🔴（1.41 真机实测踩过一次）。
+     4×2 + 组头内 34 = 42px 总高，两种组头（有/无业务按钮）在 42 上对齐。 */
+  padding: 4px var(--d-panel-px);
+  min-height: calc(var(--d-control-h) + 8px);
+  font-size: var(--fs-sm);
+}
+
+/* 可折叠组：头是 `.el-grp-head` 里的 button */
+#codetools-panel-pom .el-grp-head > .pnl-head {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  min-height: var(--d-control-h);
+  font-size: var(--fs-sm);
+}
+
+/* 不可折叠组（el-table）：头本身就是 `.pnl-head.el-grp-head`，上面第一条已覆盖，
+   这里只把右侧工具组对齐，不让按钮把行撑高 */
+#codetools-panel-pom .el-grp-head > .pnl-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* ---- 1.41 · U2b：组头高度 43 / 42 收成 43 ----
+   真机量到两种高度：元素表（不可折叠，头是 `<div class="pnl-head el-grp-head">`）43px，
+   点验 / 体检（头是 `.el-grp-head` 里再套 `<button class="pnl-head">`）42px。
+   差的那 1px 是 `border-bottom` 画在内层 button 上、而元素表画在 head 自己身上 ——
+   同一页两种组头差 1px，肉眼在切换折叠时会看到基线轻微跳动。
+   修法：把线统一画在 `.el-grp-head` 这一层，内层 button 不画。两条渲染分支（可折叠 / 不可折叠）
+   命中同一个选择器，因此必然同高。 */
+#codetools-panel-pom .el-grp-head { border-bottom: 1px solid var(--line-subtle); }
+#codetools-panel-pom .el-grp-head > .pnl-head { border-bottom: 0; }
+
+/* ---- 1.41 · L-2：左栏「页面列表」吸顶 ----
+   真机实测：左栏高 177px、右栏 1198px（`docs/证据-元素库-probe/layout.txt`）。
+   右栏往下滚 1000px 时，左边整片是空的 —— 用户翻到试跑 / 录制组时已经看不见自己在编辑哪个页面。
+   `position: sticky` 自动相对**最近的滚动祖先**工作（不需要知道它是谁），
+   配合 `max-height + overflow` 让页面数超过一屏时左栏内部自己滚，不把右栏顶长。 */
+#codetools-panel-pom .split > .pnl:first-child {
+  position: sticky;
+  top: 8px;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+
+/* ---- 1.41 · U3：页面列表的名称按钮塌到 16px ----
+   `.dev-list-name` 在 ElementLibTab.tsx 里用内联样式压掉了 button 默认外观
+   （background:none / border:0 / textAlign:left），但没给高度 → 真机量到 h=16px。
+   它是「选一个页面」这个主交互的唯一热区，远小于 WCAG 2.5.8 的 24px 下限。
+   同时它现在靠内联样式做 `text-align: left`，这里补成 block 占满剩余宽度，
+   让整行（除删除键）都能点。 */
+#codetools-panel-pom .dev-list-name {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  font-size: var(--fs-sm);
+}
+
+/* ---- 1.41 · U5：元素表行高 55 → 46 ----
+   55 = td padding-block(--d-row-py≈10.5)×2 + 输入控件 34。8 个元素就吃掉 440px，
+   首屏放不下 8 行。用变量覆盖而不是改声明：`--d-row-py` 的原值在全站 20+ 张表共用，
+   改原声明 = 全站行距一起变。 */
+#codetools-panel-pom #pg-body-el-table {
+  --d-row-py: 6px;
+}

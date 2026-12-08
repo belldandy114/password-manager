@@ -1,7 +1,7 @@
 ✓ L1a buildCodegenArgs 传 profileDir → 追加 --user-data-dir <桶>  → args=["cli.js","codegen","--channel","msedge","--target","javascript","--user-data-dir","C:/tmp/bucket","-o","o.js","http://x/"]
 ✓ L1b 不传 profileDir → 参数与 1.39 逐字相同（便于回滚）  → args=["cli.js","codegen","--channel","msedge","--target","javascript","-o","o.js","http://x/"]
 桩站点：http://127.0.0.1:47442/sso  （内容页 /content）
-临时数据目录：C:\Users\Administrator\AppData\Local\Temp\pm-140-loop-E5aCem
+临时数据目录：<USER_HOME>\AppData\Local\Temp\pm-140-loop-E5aCem
 
 ✓ ⓪ 环境就绪（el:deps ready）  → {"lamps":[{"id":"node","label":"Node.js","state":"green","detail":"已找到 node 运行时（路径已隐藏）"},{"id":"playwright","label":"playwright 包","state":"green","detail":"已找到 playwright（不在该目录的 node_modules 里，用的是上层安
 ✓ L5a 反证：空工作目录 + createBucket:false → logged-out（不是永远绿）  → verdict=logged-out reason=bucket-missing msg=未登录：这个站点的这个账号还没有登录态目录，请到「试跑」登录一次

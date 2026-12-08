@@ -202,8 +202,10 @@ export function validatePage(draft: PomPage, all: PomPage[]): string | null {
       if (/^\s*xpath=/i.test(el.locator)) return `${at}：xpath 类型不要再写 xpath= 前缀（生成器会加）`;
     }
     if (kind === 'role') {
-      // [C-28] 固定文案：少了它生成的 Java 会 setName("")，等于没写选择器
-      if (!String(el.role ?? '').trim()) return `role 定位器必须填写 role 名称`;
+      // [C-28] 固定文案：少了它生成的 Java 会 setName("")，等于没写选择器。
+      // 1.41.0（F5）：补上 `${at}：` 前缀 —— 这条原本是全表**唯一**不带定位的一条，
+      // 一页 9 个元素时用户只看到「role 定位器必须填写 role 名称」，不知道是哪一行。
+      if (!String(el.role ?? '').trim()) return `${at}：role 定位器必须填写 role 名称`;
       if (String(el.role).length > 40) return `${at}：role 名称最多 40 个字符`;
     }
   }

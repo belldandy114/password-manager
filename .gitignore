@@ -92,3 +92,10 @@ scripts/.tmp-bg.png
 .pm-codegen*
 **/.pm-codegen/
 
+
+# 临时取证日志（本地门禁/回归贴的 .tmp-*.log），跑完即删，不进仓库。
+.tmp-*.log
+
+# 审查/取证的临时脚本与截图目录（.tmp-review/），只在本地产出。
+.tmp-review/
+.tmp-*.json

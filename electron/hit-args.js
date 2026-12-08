@@ -33,6 +33,8 @@ const {
   AUTH_LOGIN_RE_SOURCE,
   SIGNED_IN_MARKER_SELECTOR,
   VISIBLE_PREDICATE_SRC,
+  // 1.41.0（F1）：testid 归一与生成器/试跑同一份实现（单一真源在 element-args）
+  normalizeTestId,
   MAX_LOCATOR_LEN: ERR_MAX_LOCATOR_LEN,
   MAX_ROLE_NAME_LEN: ERR_MAX_ROLE_NAME_LEN,
 } = require('./element-args');
@@ -669,6 +671,15 @@ function validateHitTestArgs(input, ctx) {
   if (plan.locator.length > MAX_LOCATOR_LEN) {
     return { ok: false, error: ERR_HIT.longLocator, code: 'long-locator' };
   }
+  /*
+   * 1.41.0（F1）：testid 归一。
+   *
+   * 点验脚本走的是 `byAttr('data-testid', LOC)` —— 直接拿 LOC 当**属性值**比对。
+   * 用户在元素库里填 `[data-testid="captcha"]`（CSS 直觉）时，点验会去找
+   * `data-testid="[data-testid=\"captcha\"]"` 的元素 → 恒 `not-found`；
+   * 而生成物 / 试跑同病。三处一起归一后，「点验未命中」才重新等于「元素真的不在页面上」。
+   */
+  if (plan.kind === 'testid') plan.locator = normalizeTestId(plan.locator);
   // 7) role 必须有可访问名
   plan.roleName = String(plan.roleName || '');
   if (plan.kind === 'role' && !plan.roleName.trim()) {

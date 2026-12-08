@@ -42,7 +42,7 @@ public class AdminTablePage {
         return page.locator("#search");
     }
 
-    /** 元素：详情链接（role=link） */
+    /** 元素：详情链接（role=link name=查看详情） */
     public Locator detailLink() {
         return page.getByRole(AriaRole.LINK, new Page.GetByRoleOptions().setName("查看详情"));
     }

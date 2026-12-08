@@ -2,7 +2,7 @@
 工作区：E:\测试数据\test_cases\01_项目源码\password-manager
 树指纹（开跑前）：6524e088e137（586 个文件参与）
 PLAYWRIGHT_BROWSERS_PATH=E:/Playwright/browsers
-PM_PRESET_SCRIPTS=C:/Users/Administrator/.workbuddy/plugins/marketplaces/my-experts/plugins/dev-delivery-team/scripts
+PM_PRESET_SCRIPTS=<USER_HOME>/.workbuddy/plugins/marketplaces/my-experts/plugins/dev-delivery-team/scripts
 
 >>> build：npm run build:renderer
     口径：会清空 dist/，所以必须排在 panels 之前

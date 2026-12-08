@@ -1,14 +1,14 @@
 ✓ L1a buildCodegenArgs 传 profileDir → 追加 --user-data-dir <桶>  → args=["cli.js","codegen","--channel","msedge","--target","javascript","--user-data-dir","C:/tmp/bucket","-o","o.js","http://x/"]
 ✓ L1b 不传 profileDir → 参数与 1.39 逐字相同（便于回滚）  → args=["cli.js","codegen","--channel","msedge","--target","javascript","-o","o.js","http://x/"]
 桩站点：http://127.0.0.1:64743/sso  （内容页 /content）
-临时数据目录：C:\Users\Administrator\AppData\Local\Temp\pm-140-loop-ZUWwxz
+临时数据目录：<USER_HOME>\AppData\Local\Temp\pm-140-loop-ZUWwxz
 
 ✓ ⓪ 环境就绪（el:deps ready）  → {"lamps":[{"id":"node","label":"Node.js","state":"green","detail":"已找到 node 运行时（路径已隐藏）"},{"id":"playwright","label":"playwright 包","state":"green","detail":"已找到 playwright（不在该目录的 node_modules 里，用的是上层安
 ✓ L5a 反证：空工作目录 + createBucket:false → logged-out（不是永远绿）  → verdict=logged-out reason=bucket-missing msg=未登录：这个站点的这个账号还没有登录态目录，请到「试跑」登录一次
 ✓ L5b 反证的具体 reason 是 bucket-missing（A4 的病根形状）  → reason=bucket-missing
 ✓ ① 种子数据（pomPages 1 页 + 工作目录）  → {"ok":true}
   登录态预置：success=true 桩站点 302 次数=1 请求数=3
-  登录态预置回执：{"success":true,"data":{"results":[{"kind":"css","locator":"h1","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-1c3fe4163123.png"}],"ms":6106,"loginRequired":false,"bucket":{"hash":"4cd4c6ad286d3ff8","origin":"http://127.0.0.1:64743","accountAlias":"","created":true},"migratedLegacy":false,"legacyAvailable":false}}
+  登录态预置回执：{"success":true,"data":{"results":[{"kind":"css","locator":"h1","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"<USER_HOME>\\AppData\\Local\\Temp\\pm-el-1c3fe4163123.png"}],"ms":6106,"loginRequired":false,"bucket":{"hash":"4cd4c6ad286d3ff8","origin":"http://127.0.0.1:64743","accountAlias":"","created":true},"migratedLegacy":false,"legacyAvailable":false}}
 ✓ ② 试跑建立登录态（桩站点下发持久 cookie，写入桶 profile）  → logins=1 trialSuccess=true
   codegen-start：success=true runId=13c6e6c5-3c47-484c-b7dd-a6a82e221670 outputPath=…egen\20261204-172359-29ebfd.js
 ✗ L1c 真机：codegen 窗口打开 /sso 时**带着**桶里的登录 cookie（继承桶 profile）  → codegen 期请求 0 条，其中 /sso 0 条、带 cookie 0 条
@@ -45,9 +45,9 @@
 ✓ L3b role 行的 role 值 = 可访问名（name）  → role 行 3 条，不符 0 条：[]
 ✓ L3c 正则 hasText 存成 pw 链且**未被字符串化**（不出现 引号+反斜杠+斜杠 的形态）  → locator=page.locator('.list').filter({ hasText: /^考勤记录$/ }).nth(1)
   试跑回执：success=true items=0
-  完整回执：{"success":true,"data":{"results":[{"kind":"role","locator":"button","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-bb9d411aa7ea.png"},{"kind":"role","locator":"link","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-04d7fb8e9569.png"},{"kind":"text","locator":"人事档案","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-162fa09e94d5.png"},{"kind":"css","locator":"#user-name","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-1dbe7b8b3c25.png"},{"kind":"role","locator":"textbox","hit":1
+  完整回执：{"success":true,"data":{"results":[{"kind":"role","locator":"button","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"<USER_HOME>\\AppData\\Local\\Temp\\pm-el-bb9d411aa7ea.png"},{"kind":"role","locator":"link","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"<USER_HOME>\\AppData\\Local\\Temp\\pm-el-04d7fb8e9569.png"},{"kind":"text","locator":"人事档案","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"<USER_HOME>\\AppData\\Local\\Temp\\pm-el-162fa09e94d5.png"},{"kind":"css","locator":"#user-name","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"<USER_HOME>\\AppData\\Local\\Temp\\pm-el-1dbe7b8b3c25.png"},{"kind":"role","locator":"textbox","hit":1
 ✗ L4a 可验证行（非 pw 链）试跑命中数全部 = 1  → 试跑回执 items=0（el:trial-run 没跑出结果，见 code="undefined" error="undefined"）—— 本项**未验证**，不算通过
-  对照（无密码框页面）试跑：success=true items=0 回执={"success":true,"data":{"results":[{"kind":"css","locator":"h1","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"C:\\Users\\Administrator\\AppData\\Local\\Temp\\pm-el-5f559c2f90b6.png"}],"ms":5685,"loginRequired":false,"bucket":{"hash":"4cd4c6ad286d3ff8","origin":"http://127
+  对照（无密码框页面）试跑：success=true items=0 回执={"success":true,"data":{"results":[{"kind":"css","locator":"h1","hit":1,"visible":true,"trial":"ok","state":"ok","message":"","shotPath":"<USER_HOME>\\AppData\\Local\\Temp\\pm-el-5f559c2f90b6.png"}],"ms":5685,"loginRequired":false,"bucket":{"hash":"4cd4c6ad286d3ff8","origin":"http://127
 ✗ L4c 对照实验：无密码框页面上试跑**成功** → 证明 no-result 的根因就是「可见密码框判据引用越界的 el」  → success=true items=[]
   对照（无密码框页面）体检：verdict=unknown reason=no-criterion facts={"url":"http://127.0.0.1:64743/plain","hasVisiblePasswordInput":false,"criterionHit":null,"logoutCriterionHit":null,"signedInMarker":false,"readyState":"complete","navError":null,"scriptError":null,"m
 ✓ L4d 对照实验：无密码框页面上体检**不报 script-error** → 同一根因（密码框分支）的真机证据  → verdict=unknown reason=no-criterion
