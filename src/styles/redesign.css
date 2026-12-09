@@ -9450,10 +9450,11 @@ html[data-bg='image'] pre.dev-code {
 .el-hit-verdict {
   margin: 0;
   padding: 6px 10px;
-  font-size: var(--fs-md);
   font-weight: 600;
-  /* 中文正文行高 1.7：tokens 只有 1.28 / 1.55 两档，1.55 对 13.5px 的长句偏挤；
-     新增 --lh 令牌属全站级改动，本批未授权 → 写字面量并留此注释。 */
+  /* 中文正文行高 1.7：tokens 只有 1.28 / 1.55 两档，1.55 对多行中文长句偏挤；
+     新增 --lh 令牌属全站级改动，本批未授权 → 写字面量并留此注释。
+     ⚠️ 字号不在这条规则里：1.42.0 把它从 --fs-md 收到 --fs-sm（见文件末尾
+        「代码工具页版式统一 v2」段），本条原声明已由 css-cascade-audit 判为死声明并删除。 */
   line-height: 1.7;
   color: var(--text-1);
   border-left: 2px solid var(--line-strong);
@@ -10277,4 +10278,351 @@ html[data-theme='dark'][data-accent='orange'] .btn-primary:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* ================================================================
+   1.42.0 代码工具页（元素库 / OpenAPI / 代码体检）版式统一 v2
+   ----------------------------------------------------------------
+   来由：用户反馈「代码工具这一屏的样式与布局不合要求」+ 三张截图，逐条落成规则：
+
+   ① 元素表 996px 定宽塞进 ~822px 的右栏 → 「来源 / 上次校验 / 删除」三列被裁，
+      横向滚动条还藏在面板下沿，整张表看起来是「断了」而不是「可以滚」。
+      修法见下面「2. 元素表」：列宽改百分比（表宽恒等于容器宽），内距 16 → 10 把省下的
+      水平空间还给内容；窄到 700px 以下才允许横向滚动（再窄百分比会压死输入框）。
+   ② 七张折叠组卡片互相贴死：真机量到 97.28 + 210.94 = 308.22，正是下一张卡的 top
+      —— 相邻卡 0 间距（`.pnl` 从来没有 margin，右栏是裸 `<div>`，`.pg` 的 gap 管不到它）。
+   ③ OpenAPI 页签的组头里两个按钮掉到组头外、压住下一行：`.el-grp-head` 在本仓**没有任何
+      CSS**，1.41 只给 `#codetools-panel-pom` 补过 flex；openapi 页签里它还是裸 div，
+      `<button class="pnl-head">` 是 inline-block（按内容收缩）、`.pnl-tools` 是块级 → 换行。
+   ④ 组头与输入框同形：一条 34~42px 的细边框盒子，收起后看着像一个禁用输入框。
+      修法：组头给一整条 `--surface-inset` 底 + 只保留下边线，与「卡片的头」而非「表单格」同形。
+   ⑤ 页内次级按钮 `.btn-ghost` 没有边框 → 在密集工具条里读起来是纯文字（「关闭浏览器」
+      「导入当前登录态」「加元素」…），能不能点全靠猜。本页统一给 1px 边框（`.btn-secondary`
+      的弱化版），高度仍是 34px（`.btn` 已定），不与主按钮抢视觉。
+   ⑥ 提示条 `.dev-banner` 只有一条 3px 左边条、没有底色 → 飘在卡片里不像一个容器，
+      右侧的动作按钮（「校验刚导入的 4 条」）看起来悬空。补三边框 + 内嵌底。
+
+   写法纪律（AGENTS.md，逐条遵守）：
+     · 一律追加在本文件末尾：三份样式表按 global → pages → redesign 加载，
+       改前面任何一处都会漏掉同名选择器的其它声明。
+     · 作用域只用 `:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit)`
+       —— 三个 tabpanel 是**常挂**的（CodeTools.tsx 用 `hidden` 互斥，不是条件渲染），
+       id 稳定；不写全站级裸类名，避免波及另外 20+ 个页面。
+     · 零强制优先级声明（`check-debt-budget.js` 的 important 预算顶格 64/64，注释里也算，
+       所以这个词连写都不写）、零色值字面量（色值预算同样顶格 196/196），
+       零 backdrop-filter / filter / transform / contain / z-index（check-stacking.js 在盯）。
+       颜色只走 var(--*)，玻璃态只换 token、不写百分比。
+     · 不新增 `position`：元素库面板是 `overflow: hidden`，行内「方法名」弹层靠 portal
+       挂在 body（ElementTable.tsx 的 MethodNameDialog），给这里加定位会把弹层关进裁剪盒。
+     · 表头 `th` 的宽度是 **JSX 内联 style**（ElementTable.tsx），内联样式压过任何 CSS，
+       所以列宽只能在 JSX 里改（已同步改成百分比），本文件不写 width —— 写了是死声明。
+   ================================================================ */
+
+/* ---- 1. 组卡片间距：相邻两张卡 12px，第一张不吃外边距 ----
+   为什么是 12 而不是 `.pg` 的 --d-gap：右栏是裸 div，`.pg` 的 gap 作用不到它；
+   12px 与 `.dev-scroll` 的 mt-8 / 卡内 12px 内距同档，视觉上「组内紧、组间松」。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .pnl {
+  margin-top: 12px;
+}
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .pnl:first-child {
+  margin-top: 0;
+}
+
+/* ---- 2. 折叠组头：三页签统一成「卡片的头」（修 ③④） ----
+   特异性：`:is(三个 id)` = (1,0,0)，加上 `.el-grp-head` = (1,1,0)，
+   与 10114 行 `#codetools-panel-pom .el-grp-head` 打平后靠**末尾顺序**胜出；
+   内层 `.pnl-head` 那条 = (1,2,0)，同样压过 10131 / 10159 行。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .el-grp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px var(--d-panel-px);
+  min-height: calc(var(--d-control-h) + 8px);
+  font-size: var(--fs-sm);
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--surface-inset);
+}
+/* 可折叠时头是 head 里的 button：flex 撑满整行 = 折叠热区是整条，而不是左边一小块。
+   ⚠️ 1.42.1：`appearance: none` + `border: 0` 不能省 —— 这条 `<button>` **从来没被去外观过**，
+   浏览器给它画的是 `border: 2px outset`（计算值实测 `2px outset rgb(0,0,0)`，背景 transparent，
+   outset 的亮/暗边在没有底色时就渲染成纯黑）。表现就是用户截图里那两个「折叠起来的组头」
+   各套着一圈黑框，而同页不可折叠的「元素表」头是 `<div>`、只有 1px 浅灰线 —— 同一个页面两种头。
+   颜色也一并收：UA 会把 button 的 `color` 设成系统色，不给 `inherit` 的话
+   组头文字在深浅两套主题下都不跟 `--text-1` 走。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .el-grp-head > .pnl-head {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  min-height: var(--d-control-h);
+  font-size: var(--fs-sm);
+  font-family: inherit;
+  color: inherit;
+  text-align: left;
+  appearance: none;
+  border: 0;
+  background: transparent;
+}
+/* 业务按钮组（openapi 页签的「选择文件 / 解析文本」）恒贴右，不再换行掉出组头 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .el-grp-head > .pnl-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+}
+/* 收起态：没有正文，底边线就别留（否则 42px 的卡会像一条被切掉的输入框） */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .el-grp.is-collapsed > .el-grp-head {
+  border-bottom-color: transparent;
+}
+/* 可折叠组头 hover：整条变亮一档，说明「这一条都能点」（`:has` 只命中带折叠按钮的头，
+   el-table 那种不可折叠的头没有 button，不会误亮）。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit)
+  .el-grp-head:has(> .pnl-head.is-clickable):hover {
+  background: var(--surface-3);
+}
+/* 非折叠组（`.pnl` 直接包 `.pnl-head` 的那些：代码体检的三张 Panel、openapi 的
+   「② 解析结果」空态、元素库左栏的「页面」列表）与组头同一观感 ——
+   否则同一个页签里两种头（一种带底色、一种透明），切页签像换了套样式。
+   `.pnl > .pnl-head` 是**直接子元素**选择器，`.el-grp` 里那层 `.pnl-head` 在
+   `.el-grp-head` 内部，不会被这条重复上色。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .pnl > .pnl-head {
+  background: var(--surface-inset);
+}
+/* 组标题统一 15px：1.40 · F9 只给 `#codetools-panel-pom` 升过（9924 行），
+   于是同一个「代码工具」页里，元素库页签的组标题是 15px、openapi / 体检两个页签仍是 13px
+   —— 切页签能看出字号跳档。层级不变：组标题 15 / 正文 12.5 / 标签 11.5。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .pnl-title {
+  font-size: var(--fs-lg);
+}
+
+/* ---- 3. 元素表：内距收紧，把水平空间还给内容（配合 JSX 的百分比列宽） ----
+   删除列（最后一格）**必须排除**：它的 44px 里要塞 33px 按钮，已由 9545 行收到
+   padding-inline: 4px（4+33+4 = 41 ≤ 44）；这里若一并改成 10，行级溢出会立刻回来
+   （10+33+10 = 53 > 44），所以只写 `:not(:last-child)`。 */
+#pg-body-el-table .tbl > thead > tr > th,
+#pg-body-el-table .tbl > tbody > tr > td:not(:last-child) {
+  padding-inline: 10px;
+}
+/* 百分比列宽在窄屏会压死输入框：给一张表一个下限，低于它就交回 `.dev-scroll` 横向滚 */
+#pg-body-el-table .tbl {
+  min-width: 700px;
+}
+/* 行高的纵向内距不在这里写：`#pg-body-el-table > .dev-scroll > .tbl td` 已按
+   `--d-row-py`（本页覆盖成 6px）给过，再写一条同值声明只会多一个可漂移的副本。 */
+
+/* 派生只读列（来源 / 上次校验）降一档字号：它们不是可编辑内容，与表头同为 --fs-xs。
+   12.5px 下「手工添加」在 50px 的内容盒里正好顶满（差 1px 就省略成「手工添…」），
+   「未校验（pw 链需在 Playwright 中验证）」要折三行，行高被撑到 67；
+   11.5px 后前者一行放下、后者稳定两行（32.5px，与 34px 的输入框同高），行高不再被这两列带偏。 */
+#pg-body-el-table .tbl > tbody > tr > td[data-col] {
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+/* ---- 4. 定位器列的提示条：单行、可省略，不再把行高撑开 ----
+   JSX 里原本给这两个 `.dev-tag` 写了 `white-space: normal` 的内联样式（会折行 → 行高
+   47 → 67，同表行高不齐的元凶）；内联样式压 CSS，所以那边已同步删掉，样式收在这里。 */
+#pg-body-el-table [data-el='element-locator-hints'] {
+  display: flex;
+  gap: 4px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  margin-top: 2px;
+}
+#pg-body-el-table [data-el='element-locator-hints'] > .dev-tag {
+  min-width: 0;
+  padding: 0 6px;
+  font-size: var(--fs-2xs);
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- 5. 元素表工具栏：搜索 / 类型筛选 / 计数 三列对齐 ----
+   原来三个都是 `.tool-inline` 的 flex 项，搜索框 `flex: 1` + `min-width: 220px`：
+   窗口一窄就把「全部类型（8）」压成半截、把「显示 8/8 条」挤到第二行。改三列网格：
+   搜索占剩余、筛选定宽 176（最长选项「全部类型（8）」+ 箭头约 150px）、计数贴右。 */
+#pg-body-el-table [data-el='element-table-tools'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 176px auto;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+#pg-body-el-table [data-el='element-table-tools'] > input {
+  width: 100%;
+  min-width: 0;
+  flex: none;
+}
+#pg-body-el-table [data-el='element-table-tools'] > select {
+  width: 176px;
+}
+#pg-body-el-table [data-el='element-visible-count'] {
+  justify-self: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 6. 页级动作行：「N/200 个元素」在左，四个动作按钮贴右 ----
+   原来五个元素全左对齐，右侧留一大条空白，五个不同权重的按钮挤成一串文字。
+   现在计数当标签留在左（它是状态），动作归右（它们才是可点的），权责一眼分开。 */
+#pg-body-el-table [data-el='el-actions'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+/* 计数胶囊与 34px 按钮同高：20px 的小胶囊挨着 34px 按钮，基线永远是歪的 */
+#pg-body-el-table [data-el='el-actions'] > .dev-tag {
+  height: 26px;
+  padding-inline: 9px;
+  margin-right: auto;
+}
+#pg-body-el-table [data-el='el-actions'] > .dev-tag > svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ---- 7. 点验工具条：主操作在左，收尾动作贴右 ----
+   「校验 / 依次校验全部 / 选元素 / 结论标签」是**一次操作**的四个参数，贴在一起；
+   「关闭浏览器 / 导入当前登录态」是善后动作，推到右边，中间留出呼吸间隙。
+   按钮的 `flex: 0 0 auto` 已由 9426 行给过，这里只加 margin 与竖线。 */
+.el-hit-bar > [data-el-hit='stop'] {
+  margin-left: auto;
+}
+/* 结论标签与 34px 按钮对齐（同 6 的理由） */
+.el-hit-bar .dev-tag {
+  height: 26px;
+}
+/* 结论行：13.5px 是全页最大的正文 —— 它比表头、字段名、按钮都响，把一条「状态」读成了标题。
+   收到与正文同档的 12.5（--fs-sm），字重仍 600：状态要显眼，但不该压过整页的层级。 */
+.el-hit-verdict {
+  font-size: var(--fs-sm);
+}
+
+/* ---- 8. 提示条：补成一个真正的容器（修 ⑥） ----
+   只补三条边：左边那 3px 语义色由 `.dev-banner.is-*` 的 border-left-color 提供，
+   用 `border` 简写会把它的颜色重置成 --line（`border` 会覆盖 border-left-color）。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .dev-banner {
+  padding: 9px 12px;
+  border-top: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: var(--r-md);
+  background: var(--surface-inset);
+}
+/* 页级状态条：「校验刚导入的 N 条」按钮与两行说明垂直居中，不再顶在第一条线上 */
+#pg-body-el-table [data-el='page-status'] {
+  align-items: center;
+}
+#pg-body-el-table [data-el='page-status'] .dev-banner-act {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---- 9. 次级按钮统一成「有边界」的样子（修 ⑤） ----
+   高度 / 圆角 / 字号本来就和 `.btn-secondary` 一致，差的只有 1px 边框与底色：
+   无边框的 ghost 在浅色主题下几乎与说明文字同色，用户分不清哪句能点。
+   hover 用 `--surface-3` 与 363 行 `.btn-ghost:hover` 同款，不新增色值。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .btn-ghost {
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .btn-ghost:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--line-strong);
+  color: var(--text-1);
+}
+/* 表格里的图标按钮（方法名 / 删除）与页面列表的删除键不参与上面那条：它们只有 24~33px，
+   加 1px 边框会变成「两圈框套一个图标」，而且删除列 6%（≈42px@700）刚好只够
+   4 + 33 + 4 —— 再各加 1px 边框就会重新顶出行级溢出。
+   545 行与 10218 行的既有规则已给它们透明底，这里只把边框透明化。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit)
+  :is(.el-mn-btn, .dev-list-del, .dev-list-item .btn-ghost) {
+  border-color: transparent;
+}
+#pg-body-el-table .tbl > tbody > tr > td:last-child .btn {
+  border-color: transparent;
+}
+/* 删除列居中：6% 在 1600 档会到 70px，按钮贴左看着像偏了 */
+#pg-body-el-table .tbl > thead > tr > th:last-child,
+#pg-body-el-table .tbl > tbody > tr > td:last-child {
+  text-align: center;
+}
+
+/* ---- 10. 长说明的行长上限 ----
+   1280~1600 宽的窗口里，`--fs-sm` 的说明文字一行能跑到 100+ 字，读到行尾要来回扭头。
+   60~90 字是中文正文的舒适区间，这里按 `ch` 收住（ch 跟随字号，密度档变了也不跑偏）。
+   只收 `max-width`，不改字号与行高 —— 这两项是全站令牌管的，本页不另开一档。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .pg-sub {
+  max-width: 88ch;
+}
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .pnl-body > .text-sm.text-muted {
+  max-width: 76ch;
+}
+
+/* ---- 11. 玻璃态：新增的底色按「内嵌小块」档位换成玻璃 ----
+   本段新增的两处底色（组头条 / 提示条）在背景图模式下必须是半透明，
+   否则就是两块实心板压在图上（ui-glass-opaque-scan.js 的判据：alpha ≥ 0.999 且面积 > 600px²）。
+   档位选 --glass-inset（tokens.css:178「内嵌小块」），与 `.pnl-meta` 胶囊同档；
+   不写百分比、不加 backdrop-filter（外层 .pnl 已经给了 blur，叠第二层会在边缘出脏边）。 */
+html[data-bg='image']
+  :is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit)
+  :is(.el-grp-head, .dev-banner) {
+  background-color: var(--glass-inset);
+}
+html[data-bg='image']
+  :is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit)
+  .pnl > .pnl-head {
+  background-color: var(--glass-inset);
+}
+html[data-bg='image']
+  :is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit)
+  .el-grp-head:has(> .pnl-head.is-clickable):hover {
+  background-color: var(--glass-hover);
+}
+
+/* ================================================================
+   1.43.0 · 点验面板「命中多个 → 收窄到第 N 个」建议条（借鉴清单 C3）
+   ----------------------------------------------------------------
+   为什么加在这里（文件末尾）：AGENTS.md 的约定 —— 三份样式表按
+   `global.css → pages.css → redesign.css` 加载，同名选择器重复 263 个，
+   新增/修复一律写在末尾并注明原因，不靠改前面文件去猜优先级。
+   为什么不用 `.dev-banner`：那是「整行提示条」的形态（带图标、独占一行、
+   有左边框），而这一条是**一排可点的按钮 + 一句说明**，用横幅会把按钮挤成
+   第二行、和下面的近似口径条连成一片（上一轮密度整改就是在这个面板里做的）。
+   ================================================================ */
+.el-hit-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm, 6px);
+  background: var(--surface-inset);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.el-hit-suggest-lead {
+  color: var(--text-2);
+}
+.el-hit-suggest .btn {
+  /* 与结论行同档：一排里按钮高度必须一致，否则 5 个按钮会参差 */
+  height: 26px;
+  padding-inline: 8px;
+}
+.el-hit-suggest-note {
+  color: var(--text-3);
+  font-size: 12px;
+}
+/* 背景图模式：与同页其它「内嵌小块」同档（--glass-inset），不叠第二层 blur */
+html[data-bg='image'] .el-hit-suggest {
+  background-color: var(--glass-inset);
 }

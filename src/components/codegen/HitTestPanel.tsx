@@ -31,6 +31,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Icons } from '../ui';
 import type { ElHitSession, ElHitTestInput, ElHitTestResult, ElProfileBucketListResult } from '../../types';
 import { HIT_NOTE_IFRAME, HIT_NOTE_TRIAL, hitSummaryOf, hitViewOf, runLabelOf } from './hitPanelModel';
+import { narrowOptions, suggestionForNth } from './hitSuggestion';
 import { PanelNote } from './elGroup';
 import { EL_WORK_DIR_KEY } from './pomModel';
 import type { PomElementRow } from './pomModel';
@@ -70,6 +71,27 @@ export interface HitTestPanelProps {
   elements: PomElementRow[];
   /** 这个页面是否已经存进库：存过才用「库里那条」来源（pageId + elementId），否则用草稿来源 */
   pageSaved: boolean;
+  /**
+   * 1.43.0：**库里那一版的元素**（`items.find(p => p.id === draft.id)?.elements ?? []`）。
+   *
+   * 为什么需要它（用户反馈的原话：「只会检验第一个，后面都不行」）：
+   * 以前只用页面级的 `pageSaved` 判断来源，于是「页面存过 + 又改了元素（或新加了元素）」
+   * 时，第 1 条因为没改过 → 命中；后面改过的条目会**按库里的旧定位器**验，
+   * 新加的条目直接回「这条元素在元素库中不存在」→ 批量校验在第 2 条就中断。
+   *
+   * 现在按**每条元素**判：与库里那份逐字段一致才用库来源（库是真值），
+   * 有改动 / 库里没有 → 用草稿来源（验的就是屏幕上你正在改的那条）。这也顺带修掉
+   * 「改了定位器却没保存，点验结论是旧定位器的」这类假红。
+   */
+  savedElements?: PomElementRow[];
+  /**
+   * 1.43.0（借鉴清单 C3）：把「收窄到第 N 个」写回元素表。
+   *
+   * 面板自己不写库、也不改父层 state（[A2-14]），只把 patch 交上去 ——
+   * 真正的写入在 `ElementLibTab.patchElement()`（它才是草稿的唯一 owner）。
+   * 不传则不渲染这一排按钮（单测里常见）。
+   */
+  onApplySuggestion?: (id: string, patch: Partial<PomElementRow>) => void;
   addToast?: (msg: string, type?: 'info' | 'success' | 'error') => void;
   /**
    * 1.40（方案 §3.2 决策 1）：把「组头摘要那一截」上抛给父组件（`ElGroup` 的 `meta` 在父层渲染）。
@@ -84,7 +106,16 @@ export interface HitTestPanelProps {
   onSummary?: (detail: string) => void;
 }
 
-export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast, onSummary }: HitTestPanelProps) {
+export function HitTestPanel({
+  pageId,
+  baseUrl,
+  elements,
+  pageSaved,
+  savedElements,
+  onApplySuggestion,
+  addToast,
+  onSummary,
+}: HitTestPanelProps) {
   const [busy, setBusy] = useState(false);
   const [fail, setFail] = useState<{ error: string; code?: string } | null>(null);
   const [result, setResult] = useState<ElHitTestResult | null>(null);
@@ -130,12 +161,44 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast, o
 
   const indexOfPicked = Math.max(0, elements.findIndex((e) => String(e.id || '') === pickedId));
 
+  /**
+   * 库里那一版元素（按 id 建索引）。
+   *
+   * `savedElements` **没传**（undefined）时保持 1.42 的旧行为（页面存过就一律走库来源）——
+   * 调用方拿不到库里的那份时，「一致/不一致」无从判断，退化成老行为比瞎猜安全。
+   * 传了（哪怕是空数组）就按**每条元素**判。
+   */
+  const hasSavedList = Array.isArray(savedElements);
+  const savedById = useMemo(() => {
+    const m = new Map<string, PomElementRow>();
+    for (const s of savedElements || []) {
+      const id = String(s.id || '');
+      if (id) m.set(id, s);
+    }
+    return m;
+  }, [savedElements]);
+
+  /** 这条元素与库里那份是否逐字段一致（一致才有资格用「库来源」） */
+  const sameAsSaved = useCallback(
+    (el: PomElementRow): boolean => {
+      const s = savedById.get(String(el.id || ''));
+      if (!s) return false;
+      return (
+        String(s.kind || '') === String(el.kind || '') &&
+        String(s.locator || '') === String(el.locator || '') &&
+        String(s.role || '') === String(el.role || '')
+      );
+    },
+    [savedById]
+  );
+
   const bodyOf = useCallback((el: PomElementRow): ElHitTestInput => {
     const base = { op: 'verify' as const, url: baseUrl.trim() };
     const id = String(el.id || '');
-    // [A2-2] 来源**恰好一组**。库里那条优先（主进程按 id 取真值，验的就是库里的元素）；
-    // 页面还没保存过时库里没有它，只能用草稿来源，否则会踩「这条元素在元素库中不存在」。
-    if (pageSaved && pageId && id) return { ...base, pageId, elementId: id };
+    // [A2-2] 来源**恰好一组**。库里有且**与草稿一致**时用库来源（主进程按 id 取真值）；
+    // 有改动 / 库里还没有这条 → 草稿来源（否则会踩「这条元素在元素库中不存在」，
+    // 或者验的是旧定位器 —— 1.43.0 修的就是这两种「后面都不行」）。
+    if (pageSaved && pageId && id && (!hasSavedList || sameAsSaved(el))) return { ...base, pageId, elementId: id };
     return {
       ...base,
       locator: el.locator,
@@ -147,7 +210,7 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast, o
       // 只 trim 不改大小写、不做其它归一：可访问名区分大小写，与生成物保持一致。
       ...(el.kind === 'role' ? { roleName: String(el.role ?? '').trim() } : {}),
     };
-  }, [baseUrl, pageId, pageSaved]);
+  }, [baseUrl, pageId, pageSaved, sameAsSaved, hasSavedList]);
 
   const call = useCallback(async (input: ElHitTestInput): Promise<CallResult> => {
     try {
@@ -254,7 +317,8 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast, o
     }
     setBusy(false);
     setSummary(
-      `本轮：命中 ${tally.ok} / 未命中 ${tally.miss} / 其它 ${tally.other}（共 ${elements.length} 条；点验不写库）`,
+      `本轮：命中 ${tally.ok} / 未命中 ${tally.miss} / 其它 ${tally.other}（共 ${elements.length} 条；点验不写库）。`
+        + '浏览器窗口会一直留着，页面上的红框就是命中的元素（最多框 20 个），看够了点「关闭浏览器」。',
     );
     await refreshSessionStatus();
   }, [addToast, bodyOf, call, elements, refreshSessionStatus]);
@@ -354,7 +418,14 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast, o
         addToast?.(r.error || '导入登录态失败', 'error');
         return;
       }
-      addToast?.(`已导入 ${r.data?.imported ?? 0} 个登录态文件到点验 profile`, 'success');
+      const n = r.data?.imported ?? 0;
+      const reloaded = r.data?.reloaded === true;
+      addToast?.(
+        reloaded
+          ? `已导入 ${n} 个登录态文件，页面已重新加载 —— 再点一次 ▶ 校验`
+          : `已导入 ${n} 个登录态文件，但页面没能自动刷新：请在那个浏览器窗口里按一次 F5 再校验`,
+        reloaded ? 'success' : 'info',
+      );
     } catch (e) {
       addToast?.('导入当前登录态失败：' + (e instanceof Error ? e.message : String(e)), 'error');
     } finally {
@@ -376,6 +447,10 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast, o
   const canStop = sessionOpen;
   const facts = view.facts;
   const approx = !!facts?.approx;
+  /** 当前选中那条（「收窄到第 N 个」要基于它生成链） */
+  const pickedEl = elements[indexOfPicked];
+  /** 收窄建议的候选序号（命中 3 个 → 0/1/2；命中 30 个 → 只给前 5 个） */
+  const narrows = view.state === 'multi' && facts ? narrowOptions(facts.total) : [];
 
   return (
     <section
@@ -524,9 +599,45 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast, o
           <span>类型 <code className="el-hit-code">{facts.kind || 'css'}</code></span>
           <span className="num">命中 {facts.total}{facts.truncated ? '（已截断）' : ''}</span>
           <span>可见 {facts.visible ? '是' : '否'}</span>
+          {/* 1.43.0：来源要露出来 —— 「验的是库里的旧定位器」和「验的是你刚改的这条」
+              是两件不同的事，混在一起就会出现「明明改了却说没命中」。 */}
+          <span data-hit-source>{facts.source === 'vault' ? '来源 元素库' : '来源 当前输入'}</span>
           {facts.label ? <span title={facts.label}>标签 {facts.label}</span> : null}
           <span className="num">用时 {facts.ms} ms</span>
           <span className="el-hit-locator" data-hit-locator title={facts.locator}>{facts.locator}</span>
+        </div>
+      )}
+
+      {/*
+        C3（借鉴清单 P1）：命中多个时给「可照做」的收窄建议。
+        不抄上游的 `|nth=0` 私有后缀（D3）：本项目写回的是 Playwright 原生链 `.nth(i)`，
+        点一下就进元素表、`kind` 变 `pw`，生成物与 Playwright 里都是同一句。
+        面板只把 patch 交上去（不写库、不改父层 state，[A2-14]）。
+      */}
+      {narrows.length > 0 && onApplySuggestion && pickedEl && (
+        <div className="el-hit-suggest" data-hit-suggest>
+          <span className="el-hit-suggest-lead">命中 {facts?.total} 个 —— 要哪一个由你判断，点一下写成 Playwright 链：</span>
+          {narrows.map((i) => {
+            const s = suggestionForNth(pickedEl, i);
+            return (
+              <button
+                key={i}
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={!s}
+                data-hit-narrow={i}
+                title={s ? s.locator : '这条定位器生成不出 Playwright 链（值里同时有单/双引号）'}
+                onClick={() => {
+                  if (!s) return;
+                  onApplySuggestion(String(pickedEl.id || ''), s);
+                  addToast?.(`已改写为 Playwright 链（第 ${i + 1} 个），记得保存本页`, 'success');
+                }}
+              >
+                第 {i + 1} 个
+              </button>
+            );
+          })}
+          <span className="el-hit-suggest-note">写入后类型变成 pw、末尾是 .nth(i)，保存后仍可继续点验</span>
         </div>
       )}
 
@@ -557,7 +668,10 @@ export function HitTestPanel({ pageId, baseUrl, elements, pageSaved, addToast, o
         <div data-hit-notes>
           <div data-hit-note="iframe">{HIT_NOTE_IFRAME}</div>
           <div className="mt-8" data-hit-note="trial">{HIT_NOTE_TRIAL}</div>
-          <div className="mt-8" data-hit-note="login">点验与试跑登录态相互隔离；如需复用请点『导入当前登录态』</div>
+          <div className="mt-8" data-hit-note="login">点验与试跑登录态相互隔离；如需复用请点『导入当前登录态』（导入后会自动重载页面）</div>
+          <div className="mt-8" data-hit-note="highlight">
+            点验窗口会一直留着、并自动提到前台：命中的每一个元素都会在页面里画红框（最多 20 个，第一个最重）。看够了点『关闭浏览器』，或 2 分钟无操作自动关闭。
+          </div>
         </div>
       </PanelNote>
     </section>

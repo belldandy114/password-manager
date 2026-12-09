@@ -195,12 +195,20 @@ describe('SEC-R3-09 killApp：pid 不是「我起的那个 electron」就只报�
     expect(String(r.why)).toMatch(/--user-data-dir|取不到进程命令行/);
   }, 30000);
 
+  /**
+   * 1.42.0：补显式超时 `, 30000`（与上面两条同档）。
+   *
+   * 这条用例的最后两个断言（`profileDir: 'x'` 那两种）**会真的发系统调用**去查进程命令行
+   * （tasklist / PowerShell，单跑约 1.2s），而 vitest 默认 5s 超时。全量并发跑
+   * （157 个 worker 抢 CPU）时实测稳定超时 5~9s → 门禁红在一条与改动无关的用例上。
+   * 断言一条没放宽：前两条仍要求「一次系统调用都不发」，后两条仍要求 ok=false。
+   */
   it('没有本次 profile 路径 / pid 非法 → 直接不通过（一次系统调用都不发）', () => {
     expect(verifyOwnedPid(process.pid, {})).toEqual({ ok: false, why: '没有本次临时 --user-data-dir，无法确认归属' });
     expect(verifyOwnedPid(0, { profileDir: 'x' }).ok).toBe(false);
     expect(verifyOwnedPid(-1, { profileDir: 'x' }).ok).toBe(false);
     expect(verifyOwnedPid(process.pid, { profileDir: 'x' }).ok).toBe(false);
-  });
+  }, 30000);
 
   it('没有 child / 已退出 → ok:true、killed:false、state:gone（收尾不算失败）', async () => {
     expect(await killApp(null)).toEqual({ ok: true, pid: 0, killed: false, state: 'gone' });

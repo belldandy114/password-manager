@@ -184,6 +184,19 @@ const MAX_LABEL_LEN = 40;
 const MAX_NODES = 20000;
 
 /**
+ * 一次点验最多画几个高亮框（1.43.0）。
+ *
+ * 为什么不是只画第一个：用户的原话是「需要高亮已录入（检测到的元素）」——
+ * 一条定位器命中 12 个时，只框第一个等于「告诉你命中 12 个、只给你看 1 个」，
+ * 剩下的 11 个还得自己去数。框全部（有上限）才能一眼确认「这条定位器指的是一整片还是那一个」。
+ *
+ * 为什么要有上限：`Overlay.highlightNode` 是逐节点一次 CDP 往返（实测 ~3ms/个），
+ * 命中 500 个时全部画完要 1.5s，超出 `HIT_BUDGET.query`（5000ms）的一半，
+ * 而且满屏红框本身没有信息量。20 个足够看清「这一片是不是我要的」。
+ */
+const MAX_HIGHLIGHT = 20;
+
+/**
  * 三段超时预算（[A2-6]）：调用方只能**压小** total，单段上限写死不让突破。
  * idleStop = 2 分钟无 verify 自动关浏览器（1.39 评审：带登录态的调试端口不该留 10 分钟）。
  * 点验 op:'verify' 在跑时会重置这个计时器，活跃会话不会被自己的 idle 掐断。
@@ -699,6 +712,17 @@ function validateHitTestArgs(input, ctx) {
   if (plan.roleName.length > MAX_ROLE_NAME_LEN) {
     return { ok: false, error: ERR_HIT.longRoleName, code: 'long-role-name' };
   }
+  /*
+   * 1.43.0：`pw` 链在这里就把「能不能验」定下来（契约 [A2-7] 的 pw 行本来就要求支持）。
+   *
+   * 解析成功 → `plan.chain` 带结构化步骤，页内脚本逐段 apply；
+   * 解析失败（变量插值 / filter({has}) / 白名单外方法）→ **不带 chain**，
+   * 页内脚本据此回 `unsupported` + 既有文案。两条路都不改 reason 词表。
+   */
+  if (plan.kind === 'pw') {
+    const pw = pwPlanOf(plan.locator);
+    if (pw.ok) plan.chain = pw.plan;
+  }
 
   plan.url = url;
   plan.timeoutMs = Number(raw.timeoutMs);
@@ -846,7 +870,11 @@ const HIT_SCRIPT = `function (argsJson) {
   var LOC = String(ARGS.locator || '');
   var RNAME = String(ARGS.roleName || '');
   var WANT = ARGS.wantElement === true;
+  // 1.43.0：pw 链的**结构化计划**（[{name, args}]），由主进程 pwPlanOf() 产出。
+  // 它只经 arguments 进来（与 LOC 同一通道），脚本里仍然没有任何字符串拼接。
+  var CHAIN = ARGS.chain && ARGS.chain.length ? ARGS.chain : null;
   var MAXN = ${MAX_NODES};
+  var MAXHL = ${MAX_HIGHLIGHT};
   var HIT_ROLES = ${JSON.stringify(HIT_ROLE_NAMES)};
   var NFC_ROLES = ${JSON.stringify(NAME_FROM_CONTENT_ROLES)};
   var MAXLABEL = ${MAX_LABEL_LEN};
@@ -987,9 +1015,9 @@ const HIT_SCRIPT = `function (argsJson) {
     var r = norm(attr(el, 'role')).split(/\\s+/)[0];
     return r ? r.toLowerCase() : implicitRole(el);
   }
-  function byAttr(name, value) {
+  function byAttr(name, value, root) {
     var want = norm(value);
-    var all = toArr(document.querySelectorAll('[' + name + ']'));
+    var all = toArr((root || document).querySelectorAll('[' + name + ']'));
     // 1.41.1（评审 K-02）：空值必须返回零个，不能返回全部。
     // 原来那句 if (!want) return all 把「属性值待匹配的是空串」变成「凡是有这个属性的都算命中」，
     // 主进程侧已经补了归一再判空，这里是页内脚本的第二道闸：即使前面漏了，
@@ -1001,10 +1029,19 @@ const HIT_SCRIPT = `function (argsJson) {
     }
     return out;
   }
-  function byLabel(value) {
+  /*
+   * 1.43.0：下面三个匹配器都多了一个可选 root（作用域根）。
+   *
+   * 为什么必须能带作用域：pw 链的第二段起是**在上一段结果里再找**
+   * （page.locator('ul').getByRole('listitem') 只该在本页那几个 ul 里面找）。
+   * 全都从 document 搜会把「其它列表里的同名项」也算命中 —— 那是假绿，
+   * 比现在的 unsupported 更难查（用户会以为链没问题）。
+   */
+  function byLabel(value, root) {
     var want = norm(value).toLowerCase();
     var out = [];
-    var labels = toArr(document.getElementsByTagName('label'));
+    var scope = root || document;
+    var labels = toArr(scope.querySelectorAll('label'));
     for (var i = 0; i < labels.length && i < MAXN; i++) {
       var t = textOf(labels[i]).toLowerCase();
       if (!want || t === want || t.indexOf(want) >= 0) {
@@ -1014,10 +1051,11 @@ const HIT_SCRIPT = `function (argsJson) {
     }
     return unique(out);
   }
-  function byText(value) {
+  function byText(value, root) {
     var want = norm(value).toLowerCase();
     if (!want || !document.createTreeWalker) return [];
-    var walker = document.createTreeWalker(document.body || document.documentElement, 4, null);
+    var scope = root || document.body || document.documentElement;
+    var walker = document.createTreeWalker(scope, 4, null);
     var out = [];
     var guard = 0;
     var node = walker.nextNode();
@@ -1030,11 +1068,11 @@ const HIT_SCRIPT = `function (argsJson) {
     }
     return unique(out);
   }
-  function byRole(role, name) {
+  function byRole(role, name, root) {
     var wantRole = norm(role).toLowerCase();
     if (!wantRole || HIT_ROLES.indexOf(wantRole) < 0) return [];
     var wantName = norm(name).toLowerCase();
-    var all = toArr(document.querySelectorAll('*'));
+    var all = toArr((root || document).querySelectorAll('*'));
     var out = [];
     for (var i = 0; i < all.length && i < MAXN; i++) {
       var r = roleOf(all[i]);
@@ -1060,35 +1098,125 @@ const HIT_SCRIPT = `function (argsJson) {
     var vis = visibilityOf(el);
     return ${VISIBLE_PREDICATE_SRC};
   }
+  /*
+   * 1.43.0：pw 链的页内执行（契约 [A2-7] 的 pw 行原本就要求支持，实现里一直缺）。
+   *
+   * 为什么以前是 unsupported：脚本只按 KIND 分派，pw 没有对应的 DOM 查询分支；
+   * 而录制器/粘贴导入产出的元素**绝大多数就是 pw 链**，于是「元素库里的元素点验不了」
+   * —— 用户看到的现象正是「第一条能验、后面都不行」。
+   *
+   * 计划是主进程用 pwChainPlan() 解析 + 白名单校验后给的**结构化数组**，
+   * 这里逐段 apply，全程没有代码拼接（与 LOC 走同一个 arguments 通道）。
+   * 作用域语义与 Playwright 对齐：第一段查整篇文档，后续段只在上一段结果里找。
+   */
+  function collect(cur, one) {
+    var out = [];
+    var roots = cur === null ? [null] : cur;
+    for (var i = 0; i < roots.length && i < MAXN; i++) {
+      var part = one(roots[i]) || [];
+      for (var j = 0; j < part.length; j++) out.push(part[j]);
+    }
+    return unique(out);
+  }
+  function runChain() {
+    var cur = null;
+    for (var i = 0; i < CHAIN.length; i++) {
+      var st = CHAIN[i] || {};
+      var name = String(st.name || '');
+      var a = st.args && st.args.length ? st.args : [];
+      var arg0 = a.length ? a[0] : '';
+      if (name === 'locator') {
+        var sel = String(arg0 === undefined || arg0 === null ? '' : arg0);
+        cur = collect(cur, function (root) { return toArr((root || document).querySelectorAll(sel)); });
+      } else if (name === 'getByRole') {
+        var opt = a.length > 1 && a[1] && typeof a[1] === 'object' ? a[1] : {};
+        var rn = opt.name === undefined || opt.name === null ? '' : String(opt.name);
+        var rr = String(arg0 === undefined || arg0 === null ? '' : arg0);
+        cur = collect(cur, function (root) { return byRole(rr, rn, root); });
+      } else if (name === 'getByText') {
+        var tv = String(arg0 === undefined || arg0 === null ? '' : arg0);
+        cur = collect(cur, function (root) { return byText(tv, root); });
+      } else if (name === 'getByLabel') {
+        var lv = String(arg0 === undefined || arg0 === null ? '' : arg0);
+        cur = collect(cur, function (root) { return byLabel(lv, root); });
+      } else if (name === 'getByPlaceholder') {
+        var pv = String(arg0 === undefined || arg0 === null ? '' : arg0);
+        cur = collect(cur, function (root) { return byAttr('placeholder', pv, root); });
+      } else if (name === 'getByTestId') {
+        var dv = String(arg0 === undefined || arg0 === null ? '' : arg0);
+        cur = collect(cur, function (root) { return byAttr('data-testid', dv, root); });
+      } else if (name === 'getByAltText') {
+        var av = String(arg0 === undefined || arg0 === null ? '' : arg0);
+        cur = collect(cur, function (root) { return byAttr('alt', av, root); });
+      } else if (name === 'getByTitle') {
+        var yv = String(arg0 === undefined || arg0 === null ? '' : arg0);
+        cur = collect(cur, function (root) { return byAttr('title', yv, root); });
+      } else if (name === 'filter') {
+        var f = a.length && a[0] && typeof a[0] === 'object' ? a[0] : {};
+        var ht = f.hasText === undefined || f.hasText === null ? '' : norm(f.hasText).toLowerCase();
+        var base0 = cur === null ? toArr(document.querySelectorAll('*')) : cur;
+        var kept = [];
+        for (var k = 0; k < base0.length && k < MAXN; k++) {
+          if (!ht || textOf(base0[k]).toLowerCase().indexOf(ht) >= 0) kept.push(base0[k]);
+        }
+        cur = unique(kept);
+      } else if (name === 'first' || name === 'last' || name === 'nth') {
+        // Playwright 里 first/last/nth 是**收窄**，前面没有定位器时它没有意义 → 0 命中
+        var base1 = cur === null ? [] : cur;
+        if (name === 'first') cur = base1.length ? [base1[0]] : [];
+        else if (name === 'last') cur = base1.length ? [base1[base1.length - 1]] : [];
+        else {
+          var idx = Number(arg0);
+          cur = Number.isInteger(idx) && idx >= 0 && idx < base1.length ? [base1[idx]] : [];
+        }
+      } else {
+        // 白名单外的调用：交回主进程按 unsupported 处理，绝不猜一个近似语义
+        return null;
+      }
+    }
+    return cur === null ? [] : cur;
+  }
   function find() {
     if (KIND === 'css') return toArr(document.querySelectorAll(LOC));
     if (KIND === 'xpath') {
       var res = document.evaluate(LOC, document, null, 7, null);
       return toArr(res);
     }
-    if (KIND === 'label') return byLabel(LOC);
-    if (KIND === 'text') return byText(LOC);
-    if (KIND === 'placeholder') return byAttr('placeholder', LOC);
-    if (KIND === 'alttext') return byAttr('alt', LOC);
-    if (KIND === 'title') return byAttr('title', LOC);
-    if (KIND === 'testid') return byAttr('data-testid', LOC);
-    if (KIND === 'role') return byRole(LOC, RNAME);
+    if (KIND === 'label') return byLabel(LOC, null);
+    if (KIND === 'text') return byText(LOC, null);
+    if (KIND === 'placeholder') return byAttr('placeholder', LOC, null);
+    if (KIND === 'alttext') return byAttr('alt', LOC, null);
+    if (KIND === 'title') return byAttr('title', LOC, null);
+    if (KIND === 'testid') return byAttr('data-testid', LOC, null);
+    if (KIND === 'role') return byRole(LOC, RNAME, null);
+    if (KIND === 'pw') return CHAIN ? runChain() : null;
     return null;
   }
 
   var hits = [];
   var bad = '';
-  if (KIND === 'pw') {
+  if (KIND === 'pw' && !CHAIN) {
     bad = 'pw';
   } else {
     try {
-      hits = find() || [];
+      var found0 = find();
+      if (found0 === null) { hits = []; bad = 'pw'; } else { hits = found0; }
     } catch (e) {
       hits = [];
       bad = 'selector';
     }
   }
-  if (WANT) return hits.length ? hits[0] : null;
+  // 1.43.0：命中几个就画几个框（上限 MAXHL）。每次调用只回**一个**元素（ARGS.at 指定第几个），
+  // 因为 Runtime.callFunctionOn 的 objectId 只能指向单个对象 —— 回数组就只能回值，
+  // 拿不到可交给 DOM.requestNode 的句柄。主进程按 total 开 N 次（N ≤ MAXHL），
+  // 单次往返 ~3ms，最坏 60ms，远小于 HIT_BUDGET.query。
+  if (WANT) {
+    var at = Number(ARGS.at);
+    if (!isFinite(at) || at < 0) at = 0;
+    at = Math.floor(at);
+    var lim = hits.length > MAXHL ? MAXHL : hits.length;
+    return at < lim ? hits[at] : null;
+  }
 
   var first = hits.length ? hits[0] : null;
   var iframes = 0;
@@ -1134,8 +1262,14 @@ const HIT_SCRIPT = `function (argsJson) {
   };
 }`;
 
-/** 交给 `Runtime.callFunctionOn` 的参数（JSON 字符串：定位值只走 arguments，不进脚本文本） */
-function buildHitScriptArgs(plan, wantElement) {
+/**
+ * 交给 `Runtime.callFunctionOn` 的参数（JSON 字符串：定位值只走 arguments，不进脚本文本）。
+ *
+ * @param {object} plan 归一后的计划（`{kind, locator, roleName, chain?}`）
+ * @param {boolean} [wantElement] true = 这次要元素句柄（画框用），不是事实
+ * @param {number} [at] `wantElement` 时取第几个命中（0 基；缺省 0）
+ */
+function buildHitScriptArgs(plan, wantElement, at) {
   const p = plan || {};
   const kind = normalizeKind(p.kind);
   const locator = String(p.locator === undefined || p.locator === null ? '' : p.locator);
@@ -1153,7 +1287,16 @@ function buildHitScriptArgs(plan, wantElement) {
     locator: kind === 'testid' ? normalizeTestId(locator) : locator,
     roleName: String(p.roleName || ''),
   };
-  if (wantElement === true) args.wantElement = true;
+  /*
+   * 1.43.0：pw 链的结构化计划随参数下页（只在有值时才加键 —— 其余 kind 的 payload
+   * 必须与 1.42 逐字相同，`hitArgs.test.ts` 有一条全等断言在锁这个形状）。
+   */
+  if (kind === 'pw' && Array.isArray(p.chain) && p.chain.length) args.chain = p.chain;
+  if (wantElement === true) {
+    args.wantElement = true;
+    const n = Number(at);
+    if (Number.isInteger(n) && n > 0) args.at = n;
+  }
   return JSON.stringify(args);
 }
 
@@ -1202,6 +1345,7 @@ module.exports = {
   MAX_TOTAL,
   MAX_LABEL_LEN,
   MAX_NODES,
+  MAX_HIGHLIGHT,
   PW_HIT_METHODS,
   VISIBLE_PREDICATE_SRC,
   HIT_SCRIPT,

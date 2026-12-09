@@ -161,9 +161,15 @@ describe('1.41.2 A-03：行内「方法名」按钮 + 单字段弹层（不加�
     );
     const ths = container.querySelectorAll('table.tbl thead th');
     expect(ths).toHaveLength(7);
-    // 列宽合计仍 996
-    const sum = [...ths].reduce((acc, th) => acc + (Number((th as HTMLElement).style.width.replace('px', '')) || 0), 0);
-    expect(sum).toBe(996);
+    // 1.42.0（版式统一 v2）：列宽由「固定 px 合计 996」改为「百分比合计 100%」。
+    // 断言口径随之改成「百分比之和 = 100」，它守的仍是不变量：七列恰好铺满表宽、
+    // 不溢出（写死 px 的那版在 822px 的右栏里溢出 174px，右三列被裁）。
+    const sum = [...ths].reduce((acc, th) => {
+      const w = (th as HTMLElement).style.width;
+      expect(w.endsWith('%')).toBe(true);
+      return acc + Number(w.replace('%', ''));
+    }, 0);
+    expect(Math.round(sum)).toBe(100);
     expect(container.querySelectorAll('[data-el="element-methodname-btn"]').length).toBe(2);
   });
 

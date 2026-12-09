@@ -50,6 +50,7 @@ const {
   queryFailureOf,
   splitRoleSelector,
   validateHitTestArgs,
+  MAX_HIGHLIGHT,
 } = require('./hit-args');
 const { attach, closeBrowser, discoverPageTarget, isClosedError } = require('./cdp');
 
@@ -62,6 +63,19 @@ const HIGHLIGHT_CONFIG = Object.freeze({
   showInfo: false,
   contentColor: { r: 255, g: 59, b: 48, a: 0.08 },
   borderColor: { r: 255, g: 59, b: 48, a: 0.9 },
+});
+
+/**
+ * 第 2 个及之后的框：同一套红色但淡一档（1.43.0）。
+ *
+ * 为什么要有两档：命中 12 个时如果全用 0.9，页面上 12 个框一样重 —— 用户看不出
+ * 「哪一个是面板标着的那条元素的第 1 个命中」。第一个（`hits[0]`，也就是面板 facts 里
+ * `visible/label` 描述的那一个）保持最重，其余淡一档但仍清晰可见。
+ */
+const HIGHLIGHT_CONFIG_REST = Object.freeze({
+  showInfo: false,
+  contentColor: { r: 255, g: 59, b: 48, a: 0.05 },
+  borderColor: { r: 255, g: 59, b: 48, a: 0.55 },
 });
 
 /* ================================================================
@@ -80,6 +94,14 @@ let deps = {
   audit: () => {},
   isUnlocked: () => false,
   findElement: () => null,
+  /**
+   * 把点验浏览器窗口叫到前台（默认空实现，`ipc-hit.js` 注入 `electron/browser-focus.js`）。
+   *
+   * 1.43.0 用户反馈：「窗口打开的也很快」—— 实际是窗口开在本应用后面（Electron 窗口在前台，
+   * 新开的浏览器窗口没抢到焦点），用户只看到任务栏闪一下。这一步不改变任何页面状态，
+   * 只是把浏览器进程提到前台（与「打开网址后叫前台」是同一个既有实现）。
+   */
+  focus: () => {},
   /** 探测可执行文件（默认复用仓库既有 `electron/which.js`；单测可注入成「没有 pwsh」） */
   which: (name) => require('./which').which(name),
 };
@@ -655,6 +677,12 @@ async function startSession(url, budget) {
   }
   resetIdleTimer();
   deps.log(`[hit] 会话就绪 ${browserId} pid=${pid} port=${ready.port}`);
+  // 把窗口提到前台：失败不影响会话（focus 内部全部 try/catch，且是延迟异步执行）
+  try {
+    deps.focus();
+  } catch {
+    /* 提不到前台不是错误 */
+  }
   return { ok: true };
 }
 
@@ -706,26 +734,35 @@ async function queryFacts(plan, budget) {
   const raw = factRes && factRes.result ? factRes.result.value : null;
   if (!raw || typeof raw !== 'object') return { ok: false, error: ERR_HIT.queryFailed, code: 'bad-facts' };
 
-  // 命中才画框：再取一次「第一个命中元素」的 objectId（脚本只有一段，两处调用同一常量）
-  if (Number(raw.total) > 0) {
-    try {
-      const elRes = await client.send(
-        'Runtime.callFunctionOn',
-        {
-          objectId: docId,
-          functionDeclaration: HIT_SCRIPT,
-          arguments: [{ value: buildHitScriptArgs(plan, true) }],
-          returnByValue: false,
-        },
-        Math.min(2000, budget.query)
-      );
-      const elId = elRes && elRes.result && elRes.result.objectId;
-      if (elId) {
+  // 命中才画框：把**每一个**命中元素都框出来（上限 MAX_HIGHLIGHT，1.43.0），
+  // 不只框第一个 —— 「命中 12 个却只看见 1 个红框」等于让用户自己去数。
+  const totalHits = Number(raw.total) || 0;
+  if (totalHits > 0) {
+    const want = Math.min(totalHits, MAX_HIGHLIGHT);
+    const one = Math.min(2000, budget.query);
+    for (let i = 0; i < want; i += 1) {
+      try {
+        const elRes = await client.send(
+          'Runtime.callFunctionOn',
+          {
+            objectId: docId,
+            functionDeclaration: HIT_SCRIPT,
+            arguments: [{ value: buildHitScriptArgs(plan, true, i) }],
+            returnByValue: false,
+          },
+          one
+        );
+        const elId = elRes && elRes.result && elRes.result.objectId;
+        if (!elId) continue;
         try {
           const nodeRes = await client.send('DOM.requestNode', { objectId: elId }, 2000);
           const nodeId = nodeRes && nodeRes.nodeId;
           if (nodeId) {
-            await client.send('Overlay.highlightNode', { nodeId, highlightConfig: HIGHLIGHT_CONFIG }, 2000);
+            await client.send(
+              'Overlay.highlightNode',
+              { nodeId, highlightConfig: i === 0 ? HIGHLIGHT_CONFIG : HIGHLIGHT_CONFIG_REST },
+              2000
+            );
           }
         } finally {
           try {
@@ -734,12 +771,12 @@ async function queryFacts(plan, budget) {
             /* 释放失败不影响结论 */
           }
         }
+      } catch {
+        /* 画框失败不影响「命中」这个事实（点验的价值是事实，不是那根红线） */
       }
-    } catch {
-      /* 画框失败不影响「命中」这个事实（点验的价值是事实，不是那根红线） */
     }
   }
-  return { ok: true, raw };
+  return { ok: true, raw, highlighted: Math.min(totalHits, MAX_HIGHLIGHT) };
 }
 
 /* ================================================================
@@ -859,7 +896,7 @@ async function runVerify(plan, opts = {}) {
     session.lastHitAtMs = deps.now();
     resetIdleTimer();
   }
-  return { success: true, data: { op: 'verify', hit, session: status(), warnings } };
+  return { success: true, data: { op: 'verify', hit, session: status(), highlighted: Number(queried.highlighted) || 0, warnings } };
 }
 
 /** 会话状态（**只读**：绝不拉起浏览器、绝不导航，[A2-5]） */
@@ -1142,6 +1179,36 @@ function activeClient() {
   return session && session.client && !session.client.closed ? session.client : null;
 }
 
+/**
+ * 就地重新加载当前页（1.43.0，给 `el:session-import` 用）。
+ *
+ * 为什么必须重载：`Network.setCookie` 只影响**后续请求**，页面里已经在跑的前端路由不会
+ * 因为多了一条 cookie 就变成已登录态。用户点「导入当前登录态」之后如果不重载，
+ * 页面还停在登录页 —— 于是后面每一条元素都命中不了（用户的原话：「即使用本地 cookie
+ * 也会检验不到后面的」）。这里用 `Page.navigate` 重进同一地址（白名单内），
+ * 不新增任何 CDP 方法，也不改页面状态。
+ *
+ * 不等待 `loadEventFired`：那是「加载完成」的语义，点验只关心「cookie 生效了」，
+ * 而 cookie 在导航请求发出时就已经带上；等 load 会让按钮多转好几秒。
+ *
+ * @returns {Promise<{ok:boolean, code?:string}>}
+ */
+async function reloadCurrentPage() {
+  const s = session;
+  if (!s || !s.client || s.client.closed) return { ok: false, code: 'no-session' };
+  if (!s.url) return { ok: false, code: 'no-url' };
+  try {
+    const res = await s.client.send('Page.navigate', { url: s.url }, 8000);
+    if (res && res.errorText) return { ok: false, code: 'nav-failed' };
+  } catch (e) {
+    return { ok: false, code: isClosedError(e) ? 'cdp-closed' : 'nav-failed' };
+  }
+  // 给页面一点时间跑起来（前端路由读 /me 之类的接口需要一点时间）；不阻塞太久
+  await sleep(600);
+  // 重载后上一次的高亮框随文档一起没了，这是符合预期的（元素已经换了一批节点）
+  return { ok: true };
+}
+
 /** 测试/排障用：当前会话快照（不做任何副作用） */
 function peek() {
   return session ? Object.assign({}, session, { client: undefined }) : null;
@@ -1195,6 +1262,7 @@ module.exports = {
   isPidAlive,
   waitPidGone,
   activeClient,
+  reloadCurrentPage,
   headlessEnabled,
   peek,
   _reset,

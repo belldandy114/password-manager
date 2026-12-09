@@ -912,3 +912,147 @@ describe('1.41.2 K-04 / A-10：点验侧压 warning + buildHitScriptArgs 兜底�
     expect(JSON.parse(buildHitScriptArgs({ kind: 'css', locator: '#a' }, true)).wantElement).toBe(true);
   });
 });
+
+/* ================================================================
+ * 1.43.0：`pw` 链点验（契约 [A2-7] 的 pw 行原本就要求支持，实现里一直回 unsupported）
+ *
+ * 用户现象：「只会检验第一个，后面都不行」—— 录制器/粘贴导入产出的元素绝大多数是 pw 链，
+ * 而脚本只按 kind 分派、pw 没有 DOM 分支，于是第 1 条 css 能验、后面每一条都 unsupported。
+ * ----------------------------------------------------------------
+ * 这一组**执行生产用的注入脚本本体**（`new Function` 求值 HIT_SCRIPT），
+ * 断言的是「结构化计划 → 页内 DOM 查询」这条真实链路，不是镜像实现。
+ * ================================================================ */
+
+describe('hit-args · pw 链点验（1.43.0）', () => {
+  /** 最小元素桩：带可访问名/属性/子元素查询能力 */
+  const el = (tag: string, attrs: Record<string, string>, opts: { text?: string; kids?: any[]; role?: string } = {}) => {
+    const node: any = {
+      tagName: tag.toUpperCase(),
+      textContent: opts.text ?? '',
+      labels: null,
+      getClientRects: () => [{}],
+      ownerDocument: { defaultView: { getComputedStyle: () => ({ visibility: 'visible' }) } },
+      getAttribute: (n: string) => (n in attrs ? attrs[n] : null),
+      querySelector: () => null,
+      querySelectorAll: (s: string) => {
+        const kids = opts.kids || [];
+        if (s === '*') return kids;
+        const m = /^\[([\w-]+)\]$/.exec(s);
+        if (m) return kids.filter((k) => k.getAttribute(m[1]) !== null);
+        if (s.startsWith('#')) return kids.filter((k) => k.getAttribute('id') === s.slice(1));
+        return [];
+      },
+    };
+    return node;
+  };
+
+  const li1 = el('li', {}, { text: '人事档案' });
+  const li2 = el('li', {}, { text: '薪酬核算' });
+  const list = el('ul', { id: 'list' }, { kids: [li1, li2] });
+  const btn = el('button', {}, { text: '登录' });
+  const captcha = el('div', { 'data-testid': 'captcha' }, { text: '验证码' });
+  const all = [list, li1, li2, btn, captcha];
+
+  const mkDoc = (elements: any[]) => ({
+    querySelectorAll: (sel: string) => {
+      if (sel === '*') return elements;
+      if (sel === '#list') return [list];
+      if (sel === '#nope') return [];
+      const m = /^\[([\w-]+)\]$/.exec(sel);
+      if (m) return elements.filter((e) => e.getAttribute(m[1]) !== null);
+      return [];
+    },
+    getElementById: () => null,
+    getElementsByTagName: () => [],
+    body: {},
+    documentElement: {},
+  });
+
+  const run = (chain: any[], extra: Record<string, unknown> = {}) => {
+    const g = globalThis as any;
+    const prevDoc = g.document;
+    const prevLoc = g.location;
+    g.document = mkDoc(all);
+    g.location = { href: 'https://a.example.com/home', pathname: '/home' };
+    try {
+      // eslint-disable-next-line no-new-func
+      const fn = new Function(`return (${HIT_SCRIPT});`)() as (json: string) => any;
+      return fn(JSON.stringify({ kind: 'pw', locator: 'x', roleName: '', chain, ...extra }));
+    } finally {
+      g.document = prevDoc;
+      g.location = prevLoc;
+    }
+  };
+
+  it('validateHitTestArgs 把可解析的 pw 链变成结构化计划（不再是 unsupported）', () => {
+    const r = validateHitTestArgs(
+      { url: 'https://a.example', kind: 'pw', locator: "page.getByRole('button', { name: '登录' })" },
+      { unlocked: true }
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok && r.plan) {
+      expect(r.plan.kind).toBe('pw');
+      expect(r.plan.chain).toEqual([{ name: 'getByRole', args: ['button', { name: '登录' }] }]);
+    }
+  });
+
+  it('解析不出的链（白名单外方法）**不带** chain → 页内仍回 unsupported', () => {
+    const r = validateHitTestArgs(
+      { url: 'https://a.example', kind: 'pw', locator: 'page.locator(x).click()' },
+      { unlocked: true }
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok && r.plan) expect(r.plan.chain).toBeUndefined();
+    // 页内：没有 chain 且 kind=pw → 与 1.42 逐字相同（unsupported，不是 not-found）
+    const facts = run([] as any[], { chain: undefined });
+    expect(facts.unsupported).toBe(true);
+    expect(facts.total).toBe(0);
+  });
+
+  it('buildHitScriptArgs：只有 pw 带 chain，且 at 只在要元素时出现', () => {
+    const plan = { kind: 'pw', locator: 'x', roleName: '', chain: [{ name: 'locator', args: ['#list'] }] };
+    expect(JSON.parse(buildHitScriptArgs(plan, false))).toEqual({
+      kind: 'pw', locator: 'x', roleName: '', chain: [{ name: 'locator', args: ['#list'] }],
+    });
+    const withEl = JSON.parse(buildHitScriptArgs(plan, true, 2));
+    expect(withEl.wantElement).toBe(true);
+    expect(withEl.at).toBe(2);
+    // 非 pw 的 payload 形状不变（1.42 的全等断言仍在上面那条锁着）
+    expect(JSON.parse(buildHitScriptArgs({ kind: 'css', locator: '#a' }, true, 3)).at).toBe(3);
+    expect(JSON.parse(buildHitScriptArgs({ kind: 'css', locator: '#a' }, true, 0)).at).toBeUndefined();
+  });
+
+  it('页内执行：locator / getByRole / getByTestId / filter(hasText) / nth 都按计划走', () => {
+    expect(run([{ name: 'locator', args: ['#list'] }]).total).toBe(1);
+    expect(run([{ name: 'getByRole', args: ['button', { name: '登录' }] }]).total).toBe(1);
+    expect(run([{ name: 'getByTestId', args: ['captcha'] }]).total).toBe(1);
+    // 作用域：在 #list 里找 listitem → 2 个；再 filter(hasText) → 1 个
+    const scoped = run([{ name: 'locator', args: ['#list'] }, { name: 'getByRole', args: ['listitem', {}] }]);
+    expect(scoped.total).toBe(2);
+    const filtered = run([
+      { name: 'getByRole', args: ['listitem', {}] },
+      { name: 'filter', args: [{ hasText: '人事' }] },
+    ]);
+    expect(filtered.total).toBe(1);
+    // nth 越界 → 0（不许报错、也不许把第一个当命中）
+    expect(run([{ name: 'getByRole', args: ['listitem', {}] }, { name: 'nth', args: [5] }]).total).toBe(0);
+    expect(run([{ name: 'getByRole', args: ['listitem', {}] }, { name: 'nth', args: [1] }]).total).toBe(1);
+    // first / last
+    expect(run([{ name: 'getByRole', args: ['listitem', {}] }, { name: 'first', args: [] }]).total).toBe(1);
+    expect(run([{ name: 'getByRole', args: ['listitem', {}] }, { name: 'last', args: [] }]).total).toBe(1);
+  });
+
+  it('页内执行：要元素时按 at 逐个回（多命中要能画多个框）', () => {
+    const chain = [{ name: 'getByRole', args: ['listitem', {}] }];
+    expect(run(chain, { wantElement: true, at: 0 })).toBe(li1);
+    expect(run(chain, { wantElement: true, at: 1 })).toBe(li2);
+    // 越界回 null（主进程据此跳过，不画错框）
+    expect(run(chain, { wantElement: true, at: 2 })).toBe(null);
+  });
+
+  it('脚本里必须真有 pw 的执行分支（改回 unsupported 时这条会红）', () => {
+    expect(HIT_SCRIPT).toContain('runChain');
+    expect(HIT_SCRIPT).toContain('ARGS.chain');
+    expect(HIT_SCRIPT).not.toContain("if (KIND === 'pw') { bad = 'pw'; }");
+  });
+});

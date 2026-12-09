@@ -53,7 +53,11 @@ export function CodeTools({ initialTab = 'openapi' }: { initialTab?: CodeToolTab
         <PageHead
           icon={<Icons.terminal size={16} />}
           title="代码工具"
-          desc="OpenAPI/Swagger 与页面元素库 → Java 测试骨架（RestAssured / Playwright POM）；另可只读扫描本机代码目录找可疑写法。文件只在本机保存，不上传、不联网。"
+          /* 1.42.0（版式统一 v2）：说明从 79 字压到 52 字。
+             原句在 1384 档会折成两行、第二行只剩「网。」两个字（截图里的排版瑕疵之一）。
+             信息一条没删：能力（OpenAPI/元素库 → Java 骨架）、边界（只读扫描）、
+             隐私（只在本机保存、不上传不联网）都还在。 */
+          desc="OpenAPI/Swagger 与元素库 → Java 测试骨架（RestAssured / Playwright POM）；另可只读扫描本机代码。文件只在本机保存，不上传、不联网。"
         />
 
         <div className="tabs" role="tablist" aria-label="代码工具">

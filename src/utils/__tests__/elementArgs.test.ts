@@ -1222,7 +1222,9 @@ describe('1.41.2 A-05：`.d.ts` 返回签名 + IPC 边界的 warnings（名单�
     expect(src).toMatch(/function fail\(error, code, warnings\)/);
     expect(src).toMatch(/return fail\(ready\.error, ready\.code, warnings\)/);
     // 成功回执（verify / status / stop）带
-    expect(src).toMatch(/op: 'verify', hit, session: status\(\), warnings/);
+    // 1.43.0：verify 的回执多了一个 `highlighted`（这次画了几个高亮框），warnings 仍在**同一行末尾**
+    // —— 断言只要求「这几个键按序出现且以 warnings 收尾」，不锁中间的字段数量。
+    expect(src).toMatch(/op: 'verify', hit, session: status\(\), (?:highlighted: [^,]+, )?warnings/);
     expect(src).toMatch(/op: 'status', session: status\(\), warnings/);
   });
 

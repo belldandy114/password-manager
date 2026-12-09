@@ -1924,8 +1924,11 @@ export function ElementLibTab({
                   </div>
                 )}
 
-                {/* 动作行（页级，**不属任何折叠组**）：录制必须永久可见（契约 ③-14） */}
-                <div className="tool-inline mt-16">
+                {/* 动作行（页级，**不属任何折叠组**）：录制必须永久可见（契约 ③-14）
+                    1.42.0（版式统一 v2）：加 `data-el="el-actions"` 作为稳定钩子 ——
+                    样式表按它把「N/200 个元素」这个状态标签留在左、四个动作按钮推到右
+                    （原来五件东西全左对齐，右侧一大条空白，五个按钮挤成一段文字）。 */}
+                <div className="tool-inline mt-16" data-el="el-actions">
                   <span className="dev-tag is-unknown">
                     <Icons.list size={13} />
                     {draft.elements.length}/{MAX_ELEMENTS} 个元素
@@ -2168,6 +2171,16 @@ export function ElementLibTab({
                   pageId={draft.id}
                   baseUrl={draft.baseUrl}
                   elements={draft.elements}
+                  // 1.43.0：把「库里那一版」一起传下去 —— 面板要按**每条元素**判断
+                  // 该用库来源还是草稿来源（只给页面级的 pageSaved，「改了没保存的元素」
+                  // 会被当成库里的旧值去验，现象就是「第一条能验、后面的都不行」）。
+                  savedElements={items.find((p) => p.id === draft.id)?.elements || []}
+                  // 1.43.0（C3）：「收窄到第 N 个」写回草稿。面板不持有草稿，只上抛 patch，
+                  // 真正的写入仍走 patchElement（草稿的唯一 owner），避免两处都能改元素。
+                  onApplySuggestion={(id, patch) => {
+                    const idx = draft.elements.findIndex((e) => String(e.id || '') === id);
+                    if (idx >= 0) patchElement(idx, patch);
+                  }}
                   pageSaved={items.some((p) => p.id === draft.id)}
                   addToast={addToast}
                   onSummary={onHitSummary}

@@ -19,6 +19,7 @@
 const { ipcMain } = require('electron');
 const { spawn, spawnSync } = require('child_process');
 const hitSession = require('./hit-session');
+const { focusBrowser } = require('./browser-focus');
 
 /**
  * 从 vault 明文里按 pageId + elementId 取元素（[A2-2] 来源一）。
@@ -58,6 +59,9 @@ function registerHitIpc(deps) {
     // 不放在 hit-session 顶层 require：那一层要被 vitest 直接引用，注入面越窄越好测。
     spawn,
     spawnSync,
+    // 1.43.0：会话就绪后把浏览器窗口提到前台（用户反馈「窗口一闪就没了」——
+    // 实际是开在本应用后面）。复用既有 `browser-focus.js`，不新写一份 Win32 调用。
+    focus: () => focusBrowser(),
     log: typeof d.log === 'function' ? d.log : (msg) => console.log(msg),
     audit: typeof d.audit === 'function' ? d.audit : () => {},
     isUnlocked: () => (typeof d.isUnlocked === 'function' ? d.isUnlocked() === true : false),

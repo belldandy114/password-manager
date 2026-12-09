@@ -1439,6 +1439,8 @@ export interface ElHitTestResult {
   /** 只有 `op:'verify'` 且**真的查过**才有；任何「没连上」都不许带这个字段（[A2-4]） */
   hit?: ElHitFacts;
   session: ElHitSession;
+  /** 1.43.0：这次在页面上画了几个高亮框（= min(命中数, 20)）；失败回执没有这个键 */
+  highlighted?: number;
   stopped?: boolean;
   killed?: boolean;
   alreadyStopped?: boolean;
@@ -2306,7 +2308,15 @@ export interface ElectronAPI {
   /** 把试跑/体检 profile 的登录态导入点验 profile（只走主进程算出的 dir + hash） */
   elSessionImport: (input: { op: 'import'; source: { dir: string; hash: string }; target?: 'hit' }) => Promise<{
     success: boolean;
-    data?: { imported: number; target: 'hit-profile'; skipped?: string[] };
+    data?: {
+      imported: number;
+      target: 'hit-profile';
+      skipped?: string[];
+      /** 1.43.0：cookie 注入后是否已就地重载页面（不重载的话页面还是未登录的旧文档） */
+      reloaded?: boolean;
+      /** 重载失败的原因码（no-session / nav-failed / cdp-closed …），成功时没有这个键 */
+      reloadCode?: string;
+    };
     error?: string;
     /** locked / bad-args / state-missing / state-invalid / state-empty / no-session / attach-failed / import-failed */
     code?: string;

@@ -63,6 +63,11 @@ export interface HitPlan {
   elementId?: string;
   timeoutMs: number;
   budget: HitBudget;
+  /**
+   * 1.43.0：`kind='pw'` 时由 `pwPlanOf()` 产出的**结构化步骤**（`[{name, args}]`）。
+   * 解析不出（变量插值 / 白名单外方法）时**没有这个键**，页内脚本据此回 unsupported。
+   */
+  chain?: Array<{ name: string; args: Array<string | number | Record<string, unknown>> }>;
 }
 
 /** 三段超时预算（[A2-6]） */
@@ -213,7 +218,12 @@ export function normalizeHitFacts(
     reason?: string;
   }
 ): HitFacts;
-export function buildHitScriptArgs(plan: { kind?: string; locator?: string; roleName?: string }, wantElement?: boolean): string;
+export function buildHitScriptArgs(
+  plan: { kind?: string; locator?: string; roleName?: string; chain?: Array<{ name: string; args: unknown[] }> },
+  wantElement?: boolean,
+  /** `wantElement=true` 时取第几个命中（0 基；1.43.0 多命中逐个画框用） */
+  at?: number
+): string;
 /**
  * 页内事实里「这次查询根本没做成」的那一类 → 失败回执；正常回 `null`（C-03）。
  *

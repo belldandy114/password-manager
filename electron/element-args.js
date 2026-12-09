@@ -315,7 +315,30 @@ const MSG = Object.freeze({
  * `{ name, args }`，参数只接受「字符串 / 数字 / `{ name | hasText: 字符串 }`」，
  * 再用 `JSON.stringify` 重新序列化——拼进去的永远是字面量，不是代码。
  */
-const PW_METHODS = ['locator', 'getByRole', 'getByText', 'getByLabel', 'getByPlaceholder', 'getByTestId', 'first', 'last', 'nth', 'filter'];
+/**
+ * `pw` 链允许的方法（白名单）。
+ *
+ * 1.43.0：补 `getByAltText` / `getByTitle`。这两个方法 Playwright 的 `Locator` 上有、
+ * 粘贴解析（`elementPaste/mapChain.ts` 的 `getByAltText: 'alttext'`）也认、
+ * 点验的 `PW_HIT_METHODS` 也列了 —— 唯独这份校验白名单没有，于是：
+ *   · 用户从 codegen 粘一条 `page.getByAltText('头像')` → 立刻被判「含动态部分，暂不能试跑」；
+ *   · C3 的「命中多个 → 转 pw 链」建议对 alttext / title 两类元素生成不出可用结果。
+ * 三处清单不一致时，**唯一生效的是这一份**（`buildPw` 按方法名 apply），所以补在这里。
+ */
+const PW_METHODS = [
+  'locator',
+  'getByRole',
+  'getByText',
+  'getByLabel',
+  'getByPlaceholder',
+  'getByTestId',
+  'getByAltText',
+  'getByTitle',
+  'first',
+  'last',
+  'nth',
+  'filter',
+];
 /** 尾巴上的动作一律丢掉（试跑只做可操作性检查，不真点） */
 const PW_ACTION_TAIL = /\.(click|dblclick|fill|press|check|uncheck|hover|selectOption|type|clear|tap|focus|pressSequentially)\s*\([\s\S]*$/;
 

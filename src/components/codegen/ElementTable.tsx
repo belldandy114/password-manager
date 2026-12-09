@@ -364,22 +364,32 @@ export function ElementTable({
                         <table className="tbl">
                           <thead>
                             <tr>
-                              {/* 1.41 · L-3：名称列 140 → 176（输入框 108 → 144，能装 9 个汉字）。
-                                  总宽不变：来源 132 → 96（内容只有「手工添加 / 粘贴导入」四个字 + 一个图标）。
-                                  不改总表的 996px，避免加剧 dev-scroll 的横向滚动。 */}
-                              <th scope="col" style={{ width: 176 }}>名称</th>
                               {/*
-                                定位器列显式给 240px（1.37.0 / S3）：`.tbl` 是 `table-layout: fixed`，
-                                唯一没有 width 的那一列会吃掉「剩余宽度」——剩余为负时它就被压到 0，
-                                输入框只剩 22px（实测 900 / 1280 档），等于这一格没法编辑。
-                                fixed 布局下单元格 min-width 不参与列宽分配（写了是死声明），
-                                所以下限只能写在这里。总宽超出容器由 `.dev-scroll` 横向滚动兜住。
+                                1.42.0（版式统一 v2）：七列**全部改成百分比**，合计 100%。
+
+                                为什么不再用固定 px（原合计 996）：
+                                  右栏在 1384 档只有 822px 宽、扣掉面板内距约 790px，996px 的表必然
+                                  溢出 200px —— 「来源 / 上次校验 / 删除」三列被裁在面板右缘外，
+                                  横向滚动条还落在可视区之外，整张表看起来是「断了」。
+                                  百分比 + `table-layout: fixed`（redesign.css:9237）让表宽恒等于容器宽，
+                                  任何窗口宽度都不溢出；列宽只随窗口等比例变化。
+
+                                为什么每列还能保证够用：内距同时从 16 收到 10（redesign.css 的
+                                `#pg-body-el-table .tbl td:not(:last-child)`）。1384 档真机实测表宽 774 时
+                                  名称 139（输入框 91）/ 定位器 163 / 类型 139 / 可访问名 85 /
+                                  来源 70 / 上次校验 132 / 删除 46.5，
+                                「手工添加」与「未校验（pw 链需在 Playwright 中验证）」两行都放得下
+                                （这两列的字号同时降到 11.5，理由见样式的 `td[data-col]`）。
+
+                                ⚠️ 百分比是**内联 style**，CSS 压不过它 —— 要改列宽只能改这里。
+                                ⚠️ 下限 700px 写在 CSS 里（`#pg-body-el-table .tbl { min-width: 700px }`）：
+                                   再窄百分比会把名称输入框压到 60px 以下，那时交回 `.dev-scroll` 横滚。
+                                ⚠️ 删除列 6%（实测 46.5px@774 / 42px@700）必须 ≥ 41（按钮 33 + 内距 4×2），
+                                   它由 9545 行的 `padding-inline: 4px` 与 `text-align: center` 一起兜住。
                               */}
-                              <th scope="col" style={{ width: 248 }}>定位器</th>
-                              {/* 类型列 132 → 168（1.37.0 / S3 唯一的宽度增量）：
-                                  最长的一项是既有的「Playwright 链（原样存）」，132px 下已被截断；
-                                  再叠加 5 个新 kind 之后必须能给全文案。实测口径见方案 §1.6。 */}
-                              <th scope="col" style={{ width: 160 }}>类型</th>
+                              <th scope="col" style={{ width: '18%' }}>名称</th>
+                              <th scope="col" style={{ width: '21%' }}>定位器</th>
+                              <th scope="col" style={{ width: '18%' }}>类型</th>
                               {/*
                                 「可访问名」列**常驻**（非 role 行显示 —），不按 kind 增删：
                                 列的出入会让整表横向跳动，而 .pnl 是 overflow:hidden，
@@ -387,23 +397,16 @@ export function ElementTable({
                               */}
                               <th
                                 scope="col"
-                                style={{ width: 140 }}
+                                style={{ width: '11%' }}
                                 title="仅「角色（role）」类型需要：ARIA 角色对应的可访问名，最多 40 个字符"
                               >
                                 可访问名
                               </th>
-                              <th scope="col" style={{ width: 96 }}>来源</th>
-                              <th scope="col" style={{ width: 132 }}>上次校验</th>
-                              {/*
-                                删除列保持 44（t22：**不改列宽合计**，七列仍是 176+248+160+140+96+132+44 = 996（1.41 · L-3 重分配宽度，合计不变））。
-                                实测过的行级溢出来源（不是列宽）：`.tbl td` 左右内边距各 16px，44px 的列内容盒只剩 12px，
-                                而删除按钮实测 33px 宽 → 右沿 16+33=49 > 44，**每一行**因此比表格宽 5px
-                                （10/10 行 `scrollWidth 1001 > clientWidth 996`，四档视口一致）。
-                                修法放在样式里：给这一个操作格收紧横向内边距（redesign.css 末尾 `.dev-scroll > .tbl
-                                tbody tr:has(select) > td:last-child { padding-inline: 4px }`，4+33+4=41 ≤ 44），
-                                行级滚动仍归容器 `.dev-scroll`；**没有**用 overflow:hidden 去裁。
-                              */}
-                              <th scope="col" style={{ width: 44 }} />
+                              <th scope="col" style={{ width: '9%' }}>来源</th>
+                              <th scope="col" style={{ width: '17%' }}>上次校验</th>
+                              {/* 删除列：6%（见上方说明）。行级横向溢出的修法仍在样式里
+                                  （`.dev-scroll > .tbl tbody tr:has(select) > td:last-child` 收到 4px 内距）。 */}
+                              <th scope="col" style={{ width: '6%' }} />
                             </tr>
                           </thead>
                           <tbody>
@@ -481,16 +484,19 @@ export function ElementTable({
                                     1.40（方案 §3.4 位置 1）：子串匹配标注与「重复」提示**同一槽位、同一形态**
                                     （`.dev-tag.is-warn`），两条同时存在时并排（flex + wrap，不叠、不裁）。
                                     只在「子串 kind 且命中 > 1」的行出现 —— 不是每行都有，行高只在这些行变高。
+
+                                    1.42.0（版式统一 v2）：两个标签原本各带 `white-space: normal` 的内联样式，
+                                    长文案（「重复：用户管理列表页（后台） 第 6 行」）会在 154px 的列里折成两行，
+                                    把那几行的行高从 47 顶到 67 —— 同表行高不齐正是用户截图里的第 2 个问题。
+                                    内联样式压 CSS，所以这里**删掉内联、收进样式表**
+                                    （`#pg-body-el-table [data-el='element-locator-hints'] > .dev-tag`
+                                    单行 + 省略号，全文仍在 title 里）。
                                   */}
                                   {(duplicates.length > 0 || needsSubstringHint(el)) && (
-                                    <div
-                                      style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}
-                                      data-el="element-locator-hints"
-                                    >
+                                    <div data-el="element-locator-hints">
                                       {duplicates.length > 0 && (
                                         <div
                                           className="dev-tag is-warn"
-                                          style={{ whiteSpace: 'normal' }}
                                           data-el="element-dup-hint"
                                           title={`重复定位器（同类型 + 同定位器）：${duplicates.join('、')}`}
                                         >
@@ -501,7 +507,6 @@ export function ElementTable({
                                       {needsSubstringHint(el) && (
                                         <div
                                           className="dev-tag is-warn"
-                                          style={{ whiteSpace: 'normal' }}
                                           data-el="element-substring-hint"
                                           title={SUBSTRING_HINT_TITLE}
                                         >

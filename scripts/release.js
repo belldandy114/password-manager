@@ -25,6 +25,8 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync, execSync } = require('child_process');
+// B5（借鉴清单 P0）：工作区 + 未推送提交两道闸，判定真源在纯函数里（可单测）
+const { releaseGuard } = require('./lib/release-guards');
 
 const ROOT = path.resolve(__dirname, '..');
 const argv = process.argv.slice(2);
@@ -105,10 +107,30 @@ console.log(`发布：${productName} ${current} → ${next}`);
 console.log(`说明：${path.basename(notesFile)}`);
 if (dryRun) console.log('模式：dry-run（只打印，不执行）');
 
-// 工作区必须干净（否则不知道这次发的是什么）
+// 工作区必须干净 + 不许有未推送提交（B5）
+// 两句判定的真源在 scripts/lib/release-guards.js（纯函数，单测锁着），这里只负责取 git 的事实。
 if (!dryRun) {
-  const dirty = sh('git status --porcelain');
-  if (dirty) fail(`工作区有未提交改动，先提交或清理：\n${dirty}`);
+  /** `git rev-list --count origin/master..HEAD`：远端跟踪分支不存在时不是 0，而是「查不了」 */
+  const aheadOf = (ref) => {
+    try {
+      return { ok: true, count: Number(sh(`git rev-list --count ${ref}..HEAD`)) || 0, list: sh(`git log ${ref}..HEAD --oneline`).slice(0, 2000) };
+    } catch {
+      return { ok: false, count: 0, list: '' };
+    }
+  };
+  const ahead = aheadOf('origin/master');
+  const guard = releaseGuard({
+    dirty: sh('git status --porcelain'),
+    branch: sh('git rev-parse --abbrev-ref HEAD'),
+    // 远端跟踪分支不存在（新克隆没 fetch / 没有 origin）→ 跳过这一条，只提示
+    hasUpstream: ahead.ok,
+    aheadCount: ahead.count,
+    aheadList: ahead.list,
+  });
+  if (!ahead.ok) console.log('   ⚠ 取不到 origin/master（可能没 fetch）：跳过「未推送提交」检查');
+  if (!guard.ok) {
+    fail(`${guard.problems.map((p) => p.text).join('\n')}\n${guard.hint}`);
+  }
 }
 
 // ---------------- 1. 升版本 ----------------

@@ -160,11 +160,32 @@ function registerBrowserSessionIpc(deps) {
     if (!imported) {
       return fail('登录态注入失败：没有一条 cookie 被接受（原隔离设置未改动）', 'import-failed');
     }
+    /*
+     * 1.43.0：注入完**就地重载**当前页。
+     *
+     * `Network.setCookie` 只对后续请求生效；页面里已经渲染的是「未登录」的旧文档，
+     * 不重载的话用户看到的还是登录页 —— 接下来每条元素都命中不了（真实反馈：
+     * 「即使用本地 cookie 也会检验不到后面的」）。重载失败不算导入失败（cookie 已经在
+     * 浏览器里了），但要把事实带回去，让面板能提示「请手动刷新一下」。
+     */
+    let reloaded = false;
+    let reloadCode = '';
+    try {
+      const r = typeof hitSession.reloadCurrentPage === 'function'
+        ? await hitSession.reloadCurrentPage()
+        : { ok: false, code: 'no-reload' };
+      reloaded = !!(r && r.ok === true);
+      reloadCode = String((r && r.code) || '');
+    } catch (e) {
+      reloadCode = 'reload-failed';
+    }
     return {
       success: true,
       data: {
         imported,
         target: 'hit-profile',
+        reloaded,
+        ...(reloadCode && !reloaded ? { reloadCode } : {}),
         ...(skipped.length ? { skipped } : {}),
       },
     };
