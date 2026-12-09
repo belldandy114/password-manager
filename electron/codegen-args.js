@@ -208,19 +208,138 @@ function buildCodegenArgs(p) {
 }
 
 /**
+ * 录制进程的**启动宽限期**（借鉴清单 A1 第 2 点，上游 v0.57 的真机 bug 结论）。
+ *
+ * 为什么需要：`playwright codegen` 起不来时（缺浏览器内核 / 参数不对 / profile 被占），
+ * 常常是**几百毫秒内正常退出**（exit code 0）。原来只看退出码 + 产物大小，这种秒退会被
+ * 判成 `done`，UI 拿到一个 0 字节的「录制完成」—— 用户看到的是「点了录制，窗口没出来，
+ * 也没报错」。所以：**3 秒内退出，不论退出码是多少，一律判失败**。
+ */
+const CODEGEN_START_GRACE_MS = 3000;
+
+/**
+ * 失败类型的表（文案 + 「下一步照做什么」）。键是 `classifyCodegenSpawnFailure` 的 `kind`。
+ *
+ * `nextStep` 必须是**能直接执行**的一句话（上游 C4 的口径）：要么是一条命令，
+ * 要么是一个具体动作（「先关掉上次留下的 Chrome 窗口」），不写「请联系管理员」这种空话。
+ */
+const CODEGEN_FAIL_KINDS = Object.freeze({
+  'missing-browser': {
+    text: '录制窗口起不来：Playwright 的浏览器内核没装',
+    nextStep: 'npx playwright install chromium',
+  },
+  'missing-playwright': {
+    text: '录制起不来：工作目录里没有 playwright 依赖',
+    nextStep: 'npm i -D playwright',
+  },
+  'profile-locked': {
+    text: '录制起不来：这个账号的浏览器 profile 正被占用',
+    nextStep: '先关掉上次留下的 Chrome 窗口（同一站点只允许一个录制会话），再点「录制」',
+  },
+  permission: {
+    text: '录制起不来：当前账号对工作目录或浏览器目录没有写权限',
+    nextStep: '把工作目录换成当前用户有权限的位置（例如「文档」下新建的目录）后重试',
+  },
+  'no-node': {
+    text: '录制起不来：找不到可执行的 node',
+    nextStep: '装好 Node.js 后重开应用（命令行执行 node -v 能打印版本即可）',
+  },
+  'quick-exit': {
+    text: '录制进程 3 秒内就退出了（浏览器窗口没起来）',
+    nextStep: '看下方日志尾部；确认工作目录里的 playwright 与 node 版本匹配后重试',
+  },
+  'exit-nonzero': {
+    text: '录制进程异常退出',
+    nextStep: '看下方日志尾部的最后几行，按报错里的第一条处理',
+  },
+  'no-output': {
+    text: '录制结束但没有生成脚本',
+    nextStep: '重新录制一次；若产物仍为空，看下方日志尾部',
+  },
+  unknown: {
+    text: '录制进程意外结束',
+    nextStep: '看下方日志尾部；需要完整日志时点「打开日志目录」',
+  },
+});
+
+/** 尾部文本 → 失败类型，按**顺序**匹配（越具体越靠前；generic 的放最后） */
+const CODEGEN_FAIL_PATTERNS = Object.freeze([
+  ['missing-browser', /executable doesn't exist|please run the following command to download new browsers|playwright install|browserType\.launch:.*chromium/i],
+  ['missing-playwright', /cannot find module ['"]?playwright|module_not_found.*playwright|cannot find module ['"]?@playwright/i],
+  ['profile-locked', /user data directory is already in use|processsingleton|singletonlock|failed to create a process singleton|profile.*(locked|in use)/i],
+  ['permission', /\beacces\b|\beperm\b|permission denied|access is denied/i],
+  ['no-node', /\benoent\b.*node|node(\.exe)?: not found|'node' is not recognized/i],
+]);
+
+/**
+ * 子进程收尾 → 「这次为什么没起来」+ 一句可照做的下一步（纯函数，借鉴清单 A1 第 3/4 点）。
+ *
+ * 判定顺序刻意如此：
+ *   1. 先判「健康」（退出码 0 + 有产物 + 没在宽限期内退）—— 这是唯一 `ok:true` 的路径；
+ *   2. 再看尾部文本认**具体原因**（缺内核 / 缺依赖 / profile 被占 / 没权限 / 没 node）；
+ *   3. 都不认时按「宽限期内秒退」或「退出码非 0」给兜底文案。
+ *
+ * @param {{exitCode?: number|null, signal?: string|null, tail?: string, elapsedMs?: number, hasOutput?: boolean}} input
+ * @returns {{ok: boolean, kind: string, text: string, nextStep: string, quick: boolean, exitCode: number|null}}
+ */
+function classifyCodegenSpawnFailure(input) {
+  const i = input || {};
+  const exitCode = typeof i.exitCode === 'number' ? i.exitCode : null;
+  const signal = i.signal ? String(i.signal) : '';
+  const tail = String(i.tail || '');
+  const elapsed = Number(i.elapsedMs);
+  const hasElapsed = Number.isFinite(elapsed) && elapsed >= 0;
+  const quick = hasElapsed && elapsed < CODEGEN_START_GRACE_MS;
+  const hasOutput = i.hasOutput !== false;
+
+  // 1. 健康：正常退出、有产物、且不是在宽限期内「闪退」
+  if (exitCode === 0 && hasOutput && !quick) {
+    return { ok: true, kind: '', text: '', nextStep: '', quick: false, exitCode };
+  }
+
+  // 2. 认具体原因（尾部文本是 Playwright/node 自己打的，比我们的猜测可靠）
+  let kind = '';
+  for (const [name, re] of CODEGEN_FAIL_PATTERNS) {
+    if (re.test(tail)) { kind = name; break; }
+  }
+  // 3. 兜底
+  if (!kind) {
+    // 宽限期优先于「没产物」：秒退 + 空产物时，说「录制结束但没有生成脚本」会把人引偏
+    // （真实现象是浏览器窗口根本没起来）。先判 quick，再到 no-output。
+    if (quick) kind = 'quick-exit';
+    else if (exitCode === 0 && !hasOutput) kind = 'no-output';
+    // exitCode 为 null（spawn 直接抛错 / 被信号杀掉）时只有 `signal` 在场才算「异常退出」；
+    // 两者都没有就是「不知道」—— 不许把「没拿到退出码」写成「退出码非 0」。
+    else if ((exitCode !== null && exitCode !== 0) || signal) kind = 'exit-nonzero';
+    else kind = 'unknown';
+  }
+  const meta = CODEGEN_FAIL_KINDS[kind] || CODEGEN_FAIL_KINDS.unknown;
+  return { ok: false, kind, text: meta.text, nextStep: meta.nextStep, quick, exitCode };
+}
+
+/**
  * 1.39-③-13 收尾事件 → `state` 五值。
  *
  * 分工铁律（③-08a）：`code` 只表示「这次调用没办成」，`state` 只表示「会话怎么样了」。
  * 所以这里只产 `state`，且**终态不回落**（调用方据此实现 ③-09 的「终态后再查仍回终态」）。
  *
- * @param {{ cancelled?: boolean, timedOut?: boolean, exitCode?: number|null, hasOutput?: boolean }} ev
+ * 1.43.0（A1）：`exitCode === 0` 不再自动等于 `done` —— 传了 `elapsedMs` 且小于
+ * `CODEGEN_START_GRACE_MS` 时判 `failed`（「秒退」是启动失败的典型形态，见该常量注释）。
+ * 不传 `elapsedMs` 的调用方行为与 1.42 逐字相同（老单测不受影响）。
+ *
+ * @param {{ cancelled?: boolean, timedOut?: boolean, exitCode?: number|null, hasOutput?: boolean, elapsedMs?: number }} ev
  * @returns {'done'|'cancelled'|'timeout'|'failed'}
  */
 function codegenStateOf(ev) {
   const e = ev && typeof ev === 'object' ? ev : {};
   if (e.timedOut === true) return 'timeout';
   if (e.cancelled === true) return 'cancelled';
-  if (e.exitCode === 0) return e.hasOutput === false ? 'failed' : 'done';
+  if (e.exitCode === 0) {
+    if (e.hasOutput === false) return 'failed';
+    const elapsed = Number(e.elapsedMs);
+    if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed < CODEGEN_START_GRACE_MS) return 'failed';
+    return 'done';
+  }
   return 'failed';
 }
 
@@ -351,6 +470,20 @@ function codegenStatusDataOf(session) {
   if (typeof data.outputPath === 'string' && data.outputPath) out.outputPath = data.outputPath;
   // error 只在 failed 时给（③-03：一句话，不含明文与绝对路径）
   if (data.state === 'failed' && typeof s.error === 'string' && s.error) out.error = s.error;
+  // 1.43.0（A1）：失败时多带一条**可诊断**的失败对象（类型 + 退出码 + 耗时 + 日志尾部 + 下一步）。
+  // 只在 failed 时出现 —— 正常/取消/超时的回执形状与 1.42 逐字相同。
+  // `tail` 已在主进程侧限行/限字符（codegen-log 的 tailLines），不会把长堆栈整段送进 IPC。
+  if (data.state === 'failed' && s.failure && typeof s.failure === 'object') {
+    const f = s.failure;
+    out.failure = {
+      kind: String(f.kind || 'unknown'),
+      exitCode: typeof f.exitCode === 'number' ? f.exitCode : null,
+      elapsedMs: Number.isFinite(Number(f.elapsedMs)) ? Number(f.elapsedMs) : 0,
+      nextStep: String(f.nextStep || ''),
+      tail: String(f.tail || ''),
+      logPath: String(f.logPath || ''),
+    };
+  }
   return out;
 }
 
@@ -423,6 +556,9 @@ module.exports = {
   CODEGEN_GRACE_STOP_MS,
   CODEGEN_STOP_BUDGET_MS,
   CODEGEN_STATES,
+  CODEGEN_START_GRACE_MS,
+  CODEGEN_FAIL_KINDS,
+  classifyCodegenSpawnFailure,
   CODEGEN_CLOSE_SCRIPT,
   CODEGEN_ERR,
   CODEGEN_ERR_TEXT,

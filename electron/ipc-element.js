@@ -38,6 +38,7 @@ const {
   CODEGEN_GRACE_STOP_MS,
   CODEGEN_STOP_BUDGET_MS,
   buildCodegenArgs,
+  classifyCodegenSpawnFailure,
   codegenFileName,
   codegenOutDirOf,
   codegenStateOf,
@@ -48,6 +49,12 @@ const {
   splitChildLog,
   validateCodegenStart,
 } = require('./codegen-args');
+// 1.43.0（A1）：录制子进程的落盘日志（app.log 刻意不收子进程原文，见 codegen-args.CHILD_LOG_ALLOW）
+const {
+  appendCodegenLog,
+  codegenLogPathOf,
+  tailLines,
+} = require('./codegen-log');
 // 桶键 / 索引 / ensure / 迁移 / 碰撞 / 索引反推：**全部**在 store（契约 v2 §2.2 M2 裁决）。
 // 本文件只做 handler + 参数校验 + 调 store / lock / 子进程（§9.1：目录编排的两个关键字在这里 0 命中）。
 const { profileStore, originOf, aliasOf, bucketDirNameOf, isDirectBucketOf } = require('./el-profile-store');
@@ -90,6 +97,12 @@ const {
 
 /** stdout / stderr 累计上限：Playwright 的日志很吵，别让它把内存吃光 */
 const OUTPUT_CAP = 2 * 1024 * 1024;
+/**
+ * 1.43.0（A1）：内存里保留的**日志尾部**上限（16 KB）。
+ * 落盘日志是全量的，这个上限只管「回给界面 / 用来判失败类型」的那一段 ——
+ * `tailLines` 再按 20 行 / 2000 字符二次收窄，IPC 回执不会因为堆栈变长而膨胀。
+ */
+const LOG_TAIL_CAP = 16 * 1024;
 /** `el:deps` 探测 playwright 的超时（解析一个包，正常 < 1s） */
 const PROBE_TIMEOUT_MS = 8000;
 
@@ -1216,7 +1229,11 @@ function registerElementIpc(deps) {
     if (!profileDir) return { success: false, code: CODEGEN_ERR.internal, error: ERR.internal };
 
     const runId = crypto.randomUUID();
-    const outputPath = path.join(outDir, codegenFileName());
+    // ⚠️ 必须是 `let`：下面 ACL 兜底分支会把产物挪到 userData 私有目录并改写这个变量
+    // （1.43.0 真机探针抓到：原来写成 `const`，兜底分支一执行就 `TypeError: Assignment to
+    //   constant variable`，被 IPC 包成「el:codegen-start 调用失败」—— 用户看到的是
+    //   「点了录制，窗口没出来，也没报错」。凡是 ACL 收紧失败的机器都必踩，不是概率问题。）
+    let outputPath = path.join(outDir, codegenFileName());
     // ③-04：写盘 flag 'wx' 预留文件名（已存在即抛，防 TOCTOU 预置同名文件）
     try {
       fs.writeFileSync(outputPath, '', { encoding: 'utf8', flag: 'wx' });
@@ -1237,6 +1254,10 @@ function registerElementIpc(deps) {
       try { console.error('[el-codegen] ACL 兜底 code=' + aclCode); } catch { /* ignore */ }
     }
 
+    // 1.43.0（A1）：本次会话的落盘日志（`<userData>/codegen/codegen.log`）。
+    // 句柄在 start 时算一次，settle 失败时把同一个路径回给界面（「打开日志目录」直接定位）。
+    const codegenLogPath = codegenLogPathOf(userDataDir());
+
     const session = {
       runId,
       outputPath,
@@ -1255,6 +1276,11 @@ function registerElementIpc(deps) {
       startedAt: Date.now(),
       timer: null,
       releaseLock: null,
+      // 1.43.0（A1）：诊断三件 —— 日志文件、内存里的尾部、失败对象（只在 failed 时填）
+      logPath: codegenLogPath,
+      logTail: '',
+      elapsedMs: 0,
+      failure: null,
     };
 
     // 占锁：**整段会话生命周期**持锁（不做「起完就释放」—— 那会让第二个 Chrome 用同一个 user-data-dir）。
@@ -1319,9 +1345,26 @@ function registerElementIpc(deps) {
       try { browserSessionOwner.start('codegen', ownerHandle); } catch { /* 登记失败不影响录制 */ }
     }
     let stderr = '';
+    // 1.43.0（A1）：会话头只写一次（runId 前 8 位 + origin；**不写完整 URL** —— 可能带 ?code=）。
+    // 落盘的是子进程原文，`app.log` 那边仍然只放行 CHILD_LOG_ALLOW（两处口径各自成立，互不替代）。
+    appendCodegenLog(session.logPath, `==== ${new Date().toISOString()} runId=${runId.slice(0, 8)} origin=${origin} ====`, '');
+    /**
+     * 1.43.0（A1）：子进程输出 → ①内存尾部（settle 时回界面，双重限长）②落盘日志（全量）。
+     * 内存只留尾部：IPC 回执与 `error` 文案都不该带几十 KB 的堆栈。
+     */
+    const captureChildOutput = (text, isErr) => {
+      const s = String(text || '');
+      if (!s) return;
+      session.logTail = (session.logTail + s).slice(-LOG_TAIL_CAP);
+      if (isErr && stderr.length < OUTPUT_CAP) stderr += s;
+      appendCodegenLog(session.logPath, '', s);
+    };
     try {
-      child.stdout.on('data', (d) => { try { console.log('[el-codegen] ' + String(d).trim().slice(0, 300)); } catch { /* ignore */ } });
-      child.stderr.on('data', (d) => { if (stderr.length < OUTPUT_CAP) stderr += String(d); });
+      child.stdout.on('data', (d) => {
+        try { console.log('[el-codegen] ' + String(d).trim().slice(0, 300)); } catch { /* ignore */ }
+        captureChildOutput(String(d), false);
+      });
+      child.stderr.on('data', (d) => { captureChildOutput(String(d), true); });
     } catch { /* 流挂不上不影响会话 */ }
 
     /**
@@ -1338,14 +1381,40 @@ function registerElementIpc(deps) {
       if (session.timer) { clearTimeout(session.timer); session.timer = null; }
       const hasOutput = (() => { try { return fs.statSync(outputPath).size > 0; } catch { return false; } })();
       session.outputBytes = hasOutput ? (() => { try { return fs.statSync(outputPath).size; } catch { return 0; } })() : 0;
-      session.state = codegenStateOf(Object.assign({}, ev, { hasOutput }));
+      // 1.43.0（A1）：耗时是「秒退」判定的唯一依据（见 CODEGEN_START_GRACE_MS）
+      const elapsedMs = Math.max(0, Date.now() - session.startedAt);
+      session.elapsedMs = elapsedMs;
+      session.state = codegenStateOf(Object.assign({}, ev, { hasOutput, elapsedMs }));
       session.exitCode = ev && ev.exitCode != null ? ev.exitCode : null;
+      // 1.43.0（A1）：失败时给**可诊断**的一条 —— 类型 + 退出码 + 耗时 + 日志尾部 + 可照做的下一步。
+      // 只在 failed 时算：done / cancelled / timeout 的 error 口径（③-03 一句话）保持 1.42 原样。
+      if (session.state === 'failed') {
+        const verdict = classifyCodegenSpawnFailure({
+          exitCode: session.exitCode,
+          signal: ev && ev.signal ? ev.signal : null,
+          tail: session.logTail,
+          elapsedMs,
+          hasOutput,
+        });
+        session.failure = {
+          kind: verdict.kind,
+          exitCode: verdict.exitCode,
+          elapsedMs,
+          text: verdict.text,
+          nextStep: verdict.nextStep,
+          tail: tailLines(session.logTail),
+          logPath: session.logPath,
+        };
+        session.error = verdict.text;
+      }
       if (session.state !== 'done' && !session.error) session.error = summarizeChildError(stderr) || CODEGEN_ERR_TEXT[CODEGEN_ERR.spawnFailed];
       if (codegenActiveRunId === runId) codegenActiveRunId = '';
       if (ownerHandle) {
         try { browserSessionOwner.finish('codegen', ownerHandle); } catch { /* ignore */ }
       }
-      try { console.error('[el-codegen] state=' + session.state + ' runId=' + runId.slice(0, 8) + ' bytes=' + session.outputBytes); } catch { /* ignore */ }
+      try { console.error('[el-codegen] state=' + session.state + ' runId=' + runId.slice(0, 8) + ' bytes=' + session.outputBytes + ' ms=' + elapsedMs); } catch { /* ignore */ }
+      // 1.43.0（A1）：收尾写一行结论到落盘日志（时间线对齐用；不含产物内容）
+      appendCodegenLog(session.logPath, '', `==== 结束 state=${session.state} exit=${session.exitCode} ms=${elapsedMs} bytes=${session.outputBytes} ====\n`);
       // 1.40 ADR-5 ③：先落快照，**再**释放锁（顺序反了 = 试跑可能抢进来并行打开同一个 profile）
       const needSnapshot = session.state === 'done' || session.state === 'cancelled' || session.state === 'timeout';
       if (!needSnapshot) {

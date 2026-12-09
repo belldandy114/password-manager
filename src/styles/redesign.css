@@ -10626,3 +10626,42 @@ html[data-bg='image']
 html[data-bg='image'] .el-hit-suggest {
   background-color: var(--glass-inset);
 }
+
+/* ================================================================
+   1.43.0 · 录制失败的诊断块（借鉴清单 A1 / C4）
+   ----------------------------------------------------------------
+   为什么写在这里：AGENTS.md 的约定 —— 三份样式表按
+   `global.css → pages.css → redesign.css` 加载，新增一律写在末尾并注明原因。
+   为什么不用 `.dev-tag`：那是一行内的标签（单行、不可换行），而日志尾部是**多行预格式文本**，
+   用标签会把缩进与换行吃掉，Playwright 的堆栈就废了。
+   ================================================================ */
+.el-codegen-cmd {
+  font-family: var(--font-code);
+  font-size: var(--fs-xs);
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-inset);
+  /* 命令可能很长（带 --channel），允许在任意字符处折行，不撑破卡片 */
+  word-break: break-all;
+}
+.el-codegen-tail {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 168px;
+  overflow: auto;
+  font-family: var(--font-code);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  color: var(--text-2);
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  /* 预格式文本默认会阻止换行 → 长行会把面板撑出横向滚动 */
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+/* 背景图模式：与同页其它「内嵌小块」同档（--glass-inset），不叠第二层 blur */
+html[data-bg='image'] :is(.el-codegen-cmd, .el-codegen-tail) {
+  background-color: var(--glass-inset);
+}

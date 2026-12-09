@@ -59,7 +59,7 @@ import type { ElementPasteCandidate, SkippedLine, TrialWritebackRow } from '../.
 // 既有单测从本模块取 trialSettled；真源在 elementPaste/trialWriteback.ts（一处判定，两处引用）
 export { trialSettled };
 // 1.36.0（B8）：试跑结果的行类型（主进程 t20 已定稿，渲染层只消费）
-import type { ElTrialInputItem, ElTrialItem, ElCodegenState } from '../../types';
+import type { ElTrialInputItem, ElTrialItem, ElCodegenState, ElCodegenFailure } from '../../types';
 import { copyPlain } from '../../utils/clipboard';
 
 /* ================================================================
@@ -606,8 +606,12 @@ export function ElementLibTab({
     /** 后端在 ACL 异常时附带的降级信息（正常回执没有这两项） */
     aclCode?: 'codegen-acl-private' | 'codegen-acl-blocked';
     aclBlocked?: boolean;
+    /** 1.43.0（A1）：failed 时的诊断对象（退出码 / 耗时 / 日志尾部 / 下一步） */
+    failure?: ElCodegenFailure;
   };
   const [codegen, setCodegen] = useState<CodegenSession | null>(null);
+  /** 1.43.0（A1）：录制失败的诊断块（只在 `state:'failed'` 出现过；重新录制时清掉） */
+  const [codegenFailure, setCodegenFailure] = useState<ElCodegenFailure | null>(null);
   /** start / stop 请求在飞（与 `state:'running'` 分开：那一个是会话态，这一个是请求态） */
   const [codegenBusy, setCodegenBusy] = useState(false);
   /** 通道未就绪（旧版本 / 单测里没桩）：按钮禁用并说明，点了不报错（③-08 的同款降级） */
@@ -817,8 +821,16 @@ export function ElementLibTab({
         // 回执不带 runId：沿用已知的那个（刷新恢复的会话是空串）
         runId: runId, state: r.data.state, outputPath: r.data.outputPath, error: r.data.error,
         aclCode: aclRaw.aclCode, aclBlocked: aclRaw.aclBlocked,
+        // 1.43.0（A1）：失败诊断（只有 failed 时才带）
+        failure: (r.data as { failure?: ElCodegenFailure }).failure,
       };
       setCodegen(next);
+      // 1.43.0（A1）：失败时**必须**把原因摆出来 —— 1.42 之前这里什么都不显示，
+      // 用户看到的是「点了录制，窗口没出来，也没报错」。文案取主进程给的那句（已按 ③-03 去掉路径）。
+      if (next.state === 'failed') {
+        setCodegenFailure(next.failure ?? null);
+        setCodegenErr(next.error || '录制进程异常退出：原因见下方诊断。');
+      }
       if (next.state !== 'running') {
         stopPolling();
         // R10 ②：终态只处理一次（同一个会话重复到达 ⇒ 直接忽略）。
@@ -861,6 +873,8 @@ export function ElementLibTab({
     setCodegenBusy(true);
     setCodegenErr('');
     setCodegenDone(null);
+    // 1.43.0（A1）：上一轮的失败诊断不能跟到这一轮（否则新手一开录就看见旧报错）
+    setCodegenFailure(null);
     try {
       const dir = (() => { try { return localStorage.getItem(EL_WORK_DIR_KEY) || ''; } catch { return ''; } })();
       const r = await api.elCodegenStart(dir ? { url, workDir: dir } : { url });
@@ -1888,6 +1902,47 @@ export function ElementLibTab({
                   <div className="dev-banner is-error mt-8" role="alert" data-el="codegen-error">
                     <Icons.bug size={14} />
                     <div className="text-sm">{codegenErr}</div>
+                  </div>
+                )}
+
+                {/* 1.43.0（A1）：失败的**诊断块** —— 退出码 / 存活时长 / 日志尾部 / 一条能照做的下一步。
+                    与上面的错误横幅分工：横幅说「什么没成」，这里说「为什么、接下来做什么」。
+                    只在 failed 时出现（取消 / 超时不带），内容全部来自主进程判定，前端不猜。 */}
+                {codegenFailure && (
+                  <div
+                    className="dev-banner is-warn mt-8"
+                    role="status"
+                    data-el="codegen-failure"
+                    data-fail-kind={codegenFailure.kind}
+                  >
+                    <Icons.bug size={14} />
+                    <div className="text-sm">
+                      <div data-el="codegen-failure-meta">
+                        {`退出码 ${codegenFailure.exitCode == null ? '—' : codegenFailure.exitCode} · 存活 ${(Math.round(codegenFailure.elapsedMs / 100) / 10).toFixed(1)}s`}
+                      </div>
+                      {codegenFailure.nextStep && (
+                        <div className="mt-4" data-el="codegen-next-step">
+                          下一步：<code className="el-codegen-cmd">{codegenFailure.nextStep}</code>
+                        </div>
+                      )}
+                      {codegenFailure.tail && (
+                        <pre className="el-codegen-tail" data-el="codegen-tail" title={codegenFailure.logPath}>
+                          {codegenFailure.tail}
+                        </pre>
+                      )}
+                    </div>
+                    <span className="dev-banner-act">
+                      {codegenFailure.nextStep && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => { void copyPlain(codegenFailure.nextStep).then(() => addToast('已复制下一步', 'success')); }}
+                        >
+                          复制
+                        </button>
+                      )}
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCodegenFailure(null)}>收起</button>
+                    </span>
                   </div>
                 )}
 

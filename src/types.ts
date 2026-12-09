@@ -1515,9 +1515,36 @@ export interface ElCodegenStatusResult {
   steps?: number;
   /** 可选：`failed` 时才给（一句话，不含明文与绝对路径） */
   error?: string;
+  /**
+   * 1.43.0（A1）：`failed` 时的**可诊断**信息（正常 / 取消 / 超时的回执里不出现）。
+   *
+   * 为什么单开一个对象而不是把原因塞进 `error`：`error` 是给用户看的一句话（契约 ③-03
+   * 要求不含路径），而排障需要「退出码 + 耗时 + 日志尾部 + 那条能照做的命令」。
+   */
+  failure?: ElCodegenFailure;
   /** 与 `ElCodegenStartResult` 同口径：私有目录弱提示 / 彻底阻塞；正常路径不出现 */
   aclCode?: 'codegen-acl-private' | 'codegen-acl-blocked';
   aclBlocked?: boolean;
+}
+
+/**
+ * 1.43.0（A1）· 录制启动/运行失败的诊断对象。
+ *
+ * `kind` 的取值来自主进程 `classifyCodegenSpawnFailure`（封闭集，见 `CODEGEN_FAIL_KINDS`）：
+ * `missing-browser` / `missing-playwright` / `profile-locked` / `permission` / `no-node` /
+ * `quick-exit` / `exit-nonzero` / `no-output` / `unknown`。
+ */
+export interface ElCodegenFailure {
+  kind: string;
+  exitCode: number | null;
+  /** 进程存活时长（毫秒）：小于 3000 且已退出 = 「秒退」，判定为启动失败 */
+  elapsedMs: number;
+  /** 可以直接照做的一句话（命令或具体动作）；认不出原因时为空串 */
+  nextStep: string;
+  /** 日志尾部（已限 20 行 / 2000 字符） */
+  tail: string;
+  /** 完整日志文件路径（`<userData>/codegen/codegen.log`） */
+  logPath: string;
 }
 
 /**
