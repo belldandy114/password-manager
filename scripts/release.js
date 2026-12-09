@@ -26,7 +26,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync, execSync } = require('child_process');
 // B5（借鉴清单 P0）：工作区 + 未推送提交两道闸，判定真源在纯函数里（可单测）
-const { releaseGuard } = require('./lib/release-guards');
+const { releaseGuard, pushGuard } = require('./lib/release-guards');
 
 const ROOT = path.resolve(__dirname, '..');
 const argv = process.argv.slice(2);
@@ -127,9 +127,15 @@ if (!dryRun) {
     aheadCount: ahead.count,
     aheadList: ahead.list,
   });
-  if (!ahead.ok) console.log('   ⚠ 取不到 origin/master（可能没 fetch）：跳过「未推送提交」检查');
+  if (!ahead.ok) console.log('   ⚠ 取不到 origin/master（可能没 fetch）：跳过「推送已落地」核对');
   if (!guard.ok) {
     fail(`${guard.problems.map((p) => p.text).join('\n')}\n${guard.hint}`);
+  }
+  // 本地领先 origin/master 是**发版的正常状态**（本脚本自己 push）：不拦，但要留痕 ——
+  // 这里打印的清单就是这一版实际会带上的内容，发完对不上账时唯一能查的东西。
+  if (guard.include.count > 0) {
+    console.log(`   · 本版将带上 ${guard.include.count} 个本地提交（push 后核对落地）：`);
+    for (const line of guard.include.list.split('\n').filter(Boolean)) console.log(`     ${line}`);
   }
 }
 
@@ -208,6 +214,15 @@ if (dryRun) {
     }
   }
   if (!pushedOk) fail('推送失败（检查代理 http.proxy，公司网络常见 SSL_ERROR_SYSCALL）');
+
+  // B5 后半：`git push` 返回 0 不等于远端真的更新了（推错远端 / 代理吃请求 / pre-push 被跳过）。
+  // 建 tag 之前用「远端跟踪分支是否已包含 HEAD」核实一次 —— tag 指向远端不可达的提交，
+  // Release 页面上的 zip 与源码就对不上，事后极难查。
+  const landed = aheadOf('origin/master');
+  const pushed = pushGuard({ hasUpstream: landed.ok, aheadCount: landed.count, aheadList: landed.list });
+  if (pushed.skipped) console.log('   ⚠ 取不到 origin/master：跳过「推送已落地」核对');
+  if (!pushed.ok) fail(`${pushed.problems.map((p) => p.text).join('\n')}\n${pushed.hint}`);
+  if (!pushed.skipped) console.log('   远端已包含 HEAD');
 }
 const head = dryRun ? '(dry-run)' : sh('git rev-parse --short HEAD');
 console.log(`   HEAD ${head}`);
