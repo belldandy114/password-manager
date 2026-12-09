@@ -51,7 +51,14 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const EXE = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
 const PORT = Number(process.env.PM_UI_PORT || 9841);
-const PW = 'Probe#2026';
+/**
+ * 测试口令（契约 D4-8 / SEC-R3-06）：**仓库里不留任何口令字面量**。
+ * 取值与 `scripts/lib/probe-app.js` 的 `PW_INFO` 是同一份实现：`PM_PROBE_PW` → 缺省则本次运行
+ * 随机生成（只用于临时 profile，跑完随目录一起删），stdout 只打脱敏提示、不打印明文。
+ */
+const { PW, PW_INFO } = require('./lib/probe-app');
+
+console.log(PW_INFO.note);
 const OUT_BASE = process.env.PM_UI_OUT || path.join('dist', 'ui-139-openapi');
 const WANT_SNAPSHOT = process.argv.includes('--snapshot');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

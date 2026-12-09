@@ -157,8 +157,15 @@ export declare function isInsideProfile(workDir: string, target: string): boolea
 export declare function isInsidePath(base: string, target: string): boolean;
 export declare function computeBudget(timeoutMs?: unknown): ElBudget;
 
+/**
+ * 试跑入参校验。
+ *
+ * 1.41.2（评审 A-05 / R2-03）：成功分支**多一个 `warnings: string[]`** —— testid 剥失败且形似时
+ * 压的那条提示（「第 N 条：…」）。字段是**必有**的，没有告警时是 `[]`（不是 undefined、不是缺失），
+ * 渲染层据此直接渲染，不用再判空。`ipc-element.js` 的 `el:trial-run` 原样透传给界面。
+ */
 export declare function validateTrialArgs(input: unknown):
-  | { ok: true; url: string; dir: string; items: ElTrialItemPlan[]; withStyle: boolean; accountAlias: string; budget: ElBudget }
+  | { ok: true; url: string; dir: string; items: ElTrialItemPlan[]; withStyle: boolean; accountAlias: string; budget: ElBudget; warnings: string[] }
   | { ok: false; error: string };
 
 export declare function buildTrialScript(input: {

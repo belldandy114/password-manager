@@ -15,6 +15,7 @@ import { generatePageObject } from '../../utils/codegen/pageobject';
 // 1.40（方案 §3.4 位置 2）：子串匹配 kind 清单的唯一真源在生成器（与 ElementTable 共用一份）
 import { SUBSTRING_KINDS } from '../../utils/codegen/pageobject';
 import type { GeneratedFile } from '../../utils/codegen/escape';
+import type { PomElement } from '../../utils/codegen/pageobject';
 import { ElementTable } from './ElementTable';
 import type { ElementMeta } from './ElementTable';
 import { saveJavaFile, GeneratedFilesView } from './GeneratedFiles';
@@ -413,6 +414,78 @@ interface PendingSteps {
   message: string;
 }
 
+/**
+ * 生成告警列表（1.41.2 / SEC-R3-03）。
+ *
+ * 为什么单独抽成一个导出组件：`warnings` 的**正文**以前从来没到过界面
+ * （只有一句「已生成，但有 N 条告警」），于是 SEC-03 的敏感提示、K-08 的截断告警、
+ * R2-05 的保留名冲突对用户全都不存在。抽出来后「≥1 条可见 / 可关闭」能被单测直接断言，
+ * 不用起 Electron 才能证。
+ *
+ * 展示口径照 `OpenApiTab.tsx` 的既有实现：一条一句、默认展开（折叠等于把缺口藏起来）、
+ * 用 `dev-banner is-warn`（复用既有样式 token，不新造一套）。
+ */
+export function GenWarningsList({ warnings, onDismiss }: {
+  warnings: string[];
+  onDismiss: () => void;
+}) {
+  if (!warnings.length) return null;
+  return (
+    <div data-el="pom-gen-warnings" style={{ marginBottom: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+        <b className="text-sm">生成告警（{warnings.length} 条）</b>
+        <button
+          className="btn btn-ghost btn-sm"
+          onClick={onDismiss}
+          title="收起告警列表（不影响已生成的文件）"
+          data-el="pom-gen-warnings-close"
+        >
+          <Icons.close size={13} /> 收起
+        </button>
+      </div>
+      <div style={{ display: 'grid', gap: 6 }}>
+        {warnings.map((w, i) => (
+          <div className="dev-banner is-warn" key={`${i}-${w}`} data-el="pom-gen-warning-item">
+            <Icons.bug size={14} />
+            <div className="text-sm">{w}</div>
+          </div>
+        ))}
+      </div>
+      <div className="text-sm text-muted" style={{ marginTop: 6 }}>
+        告警不阻断生成：按文字里说的改完再生成一次即可。
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 元素库草稿 → 生成器入参（1.41.2 / A-03）。
+ *
+ * 为什么单独抽成一个**导出的纯函数**：它是「元素库 → 生成器」唯一的生产调用点，
+ * 而 A-03 的缺陷正是这里**没传 `el.id`** —— 生成器 `keyOf` 因此恒退化到 `name|locator`，
+ * 契约 D2-1 的「稳定锚点」在生产路径上完全空转（插入一条重名元素后，其余元素后缀整体漂移）。
+ *
+ * 抽出来之后「id 有没有透传」可以用**生产同一个函数**断言，而不是在测试里自造 id
+ * 再调生成器 —— 那种断言只能证明生成器会用它，证明不了 UI 路径给了它。
+ *
+ * 其它字段的口径保持原样：
+ * - `roleName` 只对 role 元素传（其余 kind 没有这个语义）；
+ * - `methodName` 不在此归一（归一在写端做完，生成器里还会幂等地再归一一次兜底）。
+ */
+export function pomElementsOf(draft: PomPage): PomElement[] {
+  return draft.elements.map((el) => ({
+    // A-03：稳定锚点必须透传（`cleanPageForWrite` 已保证每条元素都有 id，取用成本为零）
+    ...(el.id ? { id: el.id } : {}),
+    name: el.name.trim(),
+    locator: el.locator,
+    kind: el.kind,
+    ...(el.kind === 'role' ? { roleName: String(el.role ?? '').trim() } : {}),
+    ...(String(el.methodName ?? '').trim() ? { methodName: String(el.methodName).trim() } : {}),
+    // SEC-R3-04：备注只用于敏感片段提示（不进生成物），有值才传
+    ...(String(el.note ?? '').trim() ? { note: String(el.note ?? '') } : {}),
+  }));
+}
+
 /** 录制的名字：`录制 · 页面名 · 09-30 10:20`（≤80，`name` 的契约上限） */
 function recordingNameOf(page: PomPage, iso: string): string {
   const head = `录制 · ${(page.name || '未命名页面').trim()}`;
@@ -445,6 +518,14 @@ export function ElementLibTab({
   const [busy, setBusy] = useState(false);
   const [files, setFiles] = useState<GeneratedFile[]>([]);
   const [genErr, setGenErr] = useState('');
+  /**
+   * 1.41.2（SEC-R3-03）：生成告警**正文**（`generatePageObject` 的 `warnings: string[]`）。
+   *
+   * 以前只 `addToast('已生成，但有 N 条告警')` —— 用户看不到任何一条内容，
+   * 于是「敏感片段提示」「退化告警」「保留名冲突」全都等于没做（SEC-03 的净效果是未实现）。
+   * 现在落进面板里逐条渲染，可手动关闭（关掉只是收起，不影响已生成的文件）。
+   */
+  const [genWarnings, setGenWarnings] = useState<string[]>([]);
   const [savedAt, setSavedAt] = useState<Record<string, string>>({});
   /** 上限裁剪提示（[C-25]：不许静默丢） */
   const [trimWarn, setTrimWarn] = useState('');
@@ -1446,6 +1527,7 @@ export function ElementLibTab({
     setBusy(true);
     setGenErr('');
     setFiles([]);
+    setGenWarnings([]); // 新一轮生成先清掉上一轮的告警，避免「旧告警挂在新文件上」
     await new Promise((r) => setTimeout(r, 0));
     try {
       const res = generatePageObject({
@@ -1453,28 +1535,16 @@ export function ElementLibTab({
         packageName: 'pages',
         baseUrl: draft.baseUrl.trim(),
         pageName: draft.name.trim(),
-        elements: draft.elements.map((el) => ({
-          name: el.name.trim(),
-          locator: el.locator,
-          kind: el.kind,
-          ...(el.kind === 'role' ? { roleName: String(el.role ?? '').trim() } : {}),
-          /*
-           * 1.41.2（F2 / 台账 12 = A-03 的生成半边）：显式方法名透传。
-           *
-           * 不加归一是**故意的**：归一已在写端（弹层 → `normalizeMethodName` → `cleanPageForWrite`）
-           * 做过；生成器的 `baseNameOf` 还会**幂等地再归一一次**（`javaIdentifier(camelCase(explicit))`），
-           * 用于「库外调用 / 粘贴来的脏值」兜底（契约 D1-6 ②）。
-           * 条件展开与其它可选字段一致：没有显式名时不塞一个空串进去。
-           */
-          ...(String(el.methodName ?? '').trim() ? { methodName: String(el.methodName).trim() } : {}),
-        })),
+        elements: pomElementsOf(draft),
       });
       if (!res.ok) {
         setGenErr(res.error);
         return;
       }
       setFiles(res.files);
-      if (res.warnings.length) addToast(`已生成，但有 ${res.warnings.length} 条告警`, 'info');
+      // 1.41.2（SEC-R3-03）：告警**正文**进面板（原来只报条数，内容不可见 = SEC-03 未生效）
+      setGenWarnings(res.warnings);
+      if (res.warnings.length) addToast(`已生成，但有 ${res.warnings.length} 条告警（见下方列表）`, 'info');
       else addToast('已生成 Page Object', 'success');
     } catch (e) {
       setGenErr('生成失败：' + (e instanceof Error ? e.message : String(e)));
@@ -2340,6 +2410,12 @@ export function ElementLibTab({
                       生成只到预览为止，保存要你自己点（会弹系统保存框）。元素定位器里的引号 / 反斜杠已按 Java 规则转义。
                     </div>
                   </div>
+                  {/*
+                    1.41.2（SEC-R3-03 / SEC-R3-04 / SEC-R3-05）：告警**正文**列表，照 OpenApiTab 的既有实现。
+                    以前只有一句「已生成，但有 N 条告警」，用户看不到内容 —— 敏感片段提示、
+                    方法名退化、撞保留名三类提示全部等于没做。
+                  */}
+                  <GenWarningsList warnings={genWarnings} onDismiss={() => setGenWarnings([])} />
                   <GeneratedFilesView
                     files={files}
                     defaultSaveName={`${(draft.className || draft.name || 'Page').trim()}.java`}

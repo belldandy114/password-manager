@@ -25,6 +25,9 @@ import {
   type GenOk, type GenFail,
 } from './escape';
 import { javaComment } from './javaComment';
+// 1.41.2（A-02 / A-10）：保留名清单的**唯一真源**（与 `pomModel.validatePage` 共用一份）。
+// 以前这里是函数内的 `const RESERVED_NAMES = ['page','open']`，保存侧只好各抄一份。
+import { RESERVED_NAMES, isReservedName } from './reservedNames';
 
 /**
  * 1.40（契约 §1.3 ADR-3 决策 3 / 方案 §3.4）：**子串匹配**的 kind 清单（6 种）。
@@ -126,7 +129,18 @@ export function normalizeLocatorKind(raw: unknown): PomLocatorKind {
  * 归一放在**生成侧与试跑侧的同一口径**上（`electron/element-args.js` 有同名副本，
  * `pageobjectTestId.test.ts` 锁两边同源），这样用户怎么填都能跑通。
  */
-const TEST_ID_SELECTOR_RE = /^\[\s*data-testid\s*=\s*["']?([^"'\]]+?)["']?\s*\]$/i;
+/**
+ * testid 选择器正则的**源串**（1.41.2 / A-09：契约 D3-7 的定值就是这个导出）。
+ *
+ * 为什么要把源串单独导出：`normalizeTestId` 在仓库里是**双份实现**（本文件 + `electron/element-args.js`），
+ * parity 单测要逐字比对两边的正则源。以前 parity 靠在测试里 `readFileSync` 抓本文件的源文本，
+ * 效果等价（且更强：连「常量名被删」都拦），但属于**未登记的契约偏离** ——
+ * 读者按 D3-7 找这个导出会找不到。现在导出源串，测试直接引用：
+ * 改正则 → parity 立刻红（CJS 侧仍是读源文本，因为 `electron/` 不归本任务）。
+ */
+export const TEST_ID_SELECTOR_SOURCE = '^\\[\\s*data-testid\\s*=\\s*["\']?([^"\'\\]]+?)["\']?\\s*\\]$';
+
+const TEST_ID_SELECTOR_RE = new RegExp(TEST_ID_SELECTOR_SOURCE, 'i');
 
 export function normalizeTestId(raw: unknown): string {
   const s = String(raw ?? '').trim();
@@ -210,6 +224,14 @@ export interface PomElement {
    * 若其 key 排在同类之后则已有名字全不变，排在前则同组整体 +1（D2-4，已知代价）。
    */
   id?: string;
+  /**
+   * 1.41.2（SEC-R3-04）：元素备注（元素库的 `note`）。
+   *
+   * 只用于**敏感片段提示**（`warnSensitive`）：备注不进生成物，但它是用户粘贴进来的原话，
+   * 常在排查记录里被二次复制（禅道、缺陷单、群聊）。判据覆盖它，等于把「你连备注里都有」这句话说清。
+   * 可选、缺省不影响任何生成语义（零字节差异）。
+   */
+  note?: string;
 }
 
 /* ----------------------------------------------------------------
@@ -283,23 +305,38 @@ const CN_WORDS_SORTED: ReadonlyArray<readonly [string, string]> =
 function asciiTokens(raw: string, opts: { residualGuard?: boolean } = {}): string[] {
   const residualGuard = opts.residualGuard !== false;
   const out: string[] = [];
-  let rest = String(raw ?? '');
+  const src = String(raw ?? '');
+  let rest = src;
+  /*
+   * 1.41.2（R2-06）：扫描预算改成**与输入长度同源**，不再是一个写死的 200 次迭代。
+   *
+   * 原来 `guard++ < 200` 是**静默截断**：循环体每一轮至少消费 1 个字符
+   * （词表命中切 `cn.length`、ASCII 命中切一段、都不中切 1 个），所以「迭代次数 > 字符数」
+   * 在结构上不可能发生 —— 真正会超 200 轮的是「一长串未收录字符」，
+   * 而那时尾部还有真实语义（`······login` 里的 `login`），旧实现直接把它丢了、无告警无标记。
+   *
+   * 现在预算 = 输入长度 + 1：只要输入有限就一定能扫完，**不存在**静默丢尾部这条路径。
+   * 保留 `guard` 只是兜住「万一将来循环体被改成不消费字符」的失控形态（防呆，不是业务上限）。
+   */
+  const budget = src.length + 1;
   let guard = 0;
-  while (rest && guard++ < 200) {
+  while (rest && guard++ < budget) {
     let hit = false;
     for (const [cn, en] of CN_WORDS_SORTED) {
       if (!rest.startsWith(cn)) continue;
       /*
-       * 单字词残余判定（A-07）：`行` / `列` 这类 1 长度词只有整串就是它、
-       * 或它后面紧邻 ASCII / 数字（`行1`、`行A`）时才算真命中。
-       * 若后面还跟着未收录的汉字（`行为`、`执行`、`银行`），这个词多半是别的词的一部分 → 丢弃。
+       * 单字词残余判定（A-07；1.41.2 / R2-07 统一判据）：
+       * 1 长度的词（`行` / `列`）**只有「单字成词」才算命中** ——
+       * 后面紧跟 ASCII / 数字（`行1`、`行A`），或者它已经是串尾（整串就是「行」）。
+       *
+       * 其余一律丢：紧随汉字（`行为`、`执行`、`银行`）是更长词的一部分；
+       * 紧随**标点或空白**（`行（`、`行-`、`行 为`）同样不是词边界 —— 旧实现只拦「紧随汉字」，
+       * 于是 `行（` 吃到了 `row`，而 `行号` 里真正的 `行` 反被丢（判据两侧都不对）。
+       * 代价：`行号` / `列名` 这类复合词会退到 kind 名 —— **已接受**（宁可退化也不误吃）。
        */
       if (residualGuard && cn.length === 1) {
         const tail = rest.slice(cn.length);
-        if (tail && !/^[A-Za-z0-9$]/.test(tail)) {
-          // 走到了别的词前面（`行-`、`行 `）也算残余？—— 只把**汉字残余**当误吃
-          if (/^[\u4e00-\u9fff]/.test(tail)) continue;
-        }
+        if (tail && !/^[A-Za-z0-9$]/.test(tail)) continue;
       }
       out.push(en);
       rest = rest.slice(cn.length);
@@ -511,7 +548,20 @@ export interface BaseName {
 function baseNameOf(el: PomElement, displayName: string): BaseName {
   const explicit = String(el.methodName ?? '').trim();
   if (explicit) {
-    return { name: javaIdentifier(camelCase(explicit), 'element'), source: 'explicit' };
+    /*
+     * 1.41.2（R2-02）：显式分支**也走 `finishBase`**，不再自己拼一次标识符。
+     *
+     * 原来这里是独立 return：`javaIdentifier(camelCase(explicit), 'element')` ——
+     * 绕过了 `MAX_BASE_NAME_LEN` 截断、`truncatedFrom` 告警与 `hasLetter` 闸门，
+     * 于是库外 / 粘贴 / 老库带来的 `methodName:'###'` 被 camcleCase 的 fallback
+     * **静默**变成 `value`（与 K-01 数字劫持同型的误伤，只换了入口），
+     * 300 码元显式名生成超长方法名且零告警。
+     *
+     * 现在：① 先用 `hasLetter` 闸门看**原始串**（必须在 `camelCase` 之前 —— 后置的话
+     * fallback 已经产生了字母）；② 通过则交 `finishBase`，截断与告警走同一条既有路径。
+     * 闸门不过就**往下退一级**（元素名 → kind 语义 → kind 名），由 pass0 压一条告警说明原因。
+     */
+    if (hasLetter(explicit)) return finishBase(explicit, 'explicit');
   }
 
   // 1.41.1：`hasLetter` 闸门 —— 纯数字/纯下划线的名字（`_2`、`_1`）不比 kind 名更好，
@@ -564,32 +614,87 @@ const SECRET_KEY_RE = /\b(?:token|secret|passw(?:or)?d|api[_-]?key|access[_-]?ke
 const LONG_HEX_RE = /\b[0-9a-f]{16,}\b/i;
 
 /**
- * SEC-03：元素名 / 定位器里出现敏感片段时**压一条提示**。
+ * URL 里的 userinfo（`https://user:pass@host/x`）。
  *
- * 为什么只提示、不改写：元素名与定位器是**用户数据**，会被原样写进生成物的注释与字符串字面量。
- * 静默改写会让「我填的和生成的不一样」，而且用户没法知道该删什么；
- * 而这条链路的定位本来就是「用户自己维护一份跨项目复用的元素库」，替他把串洗掉是越权。
- * 所以口径是：**命中就明说、原串一个字不动**。
+ * 1.41.2（SEC-R3-04）：`baseUrl` 是唯一原样进 Java **字符串字面量**的页面级字段
+ * （`private static final String DEFAULT_BASE_URL = javaString(...)`），
+ * 而它此前完全不在 SEC-03 的判据里 —— 带账号口令的地址 0 告警。
+ */
+const URL_USERINFO_RE = /\/\/[^/@\s]+:[^/@\s]+@/;
+
+/** 一条敏感判据：`hit` 只用来给人看「命中了哪一类」，绝不含原文 */
+interface SensitiveHit {
+  /** 给人看的类别名（不含原文） */
+  label: string;
+  test: (s: string) => boolean;
+}
+
+const SENSITIVE_CHECKS: readonly SensitiveHit[] = [
+  { label: '含账号口令的地址（userinfo）', test: (s) => URL_USERINFO_RE.test(s) },
+  { label: 'IP 地址', test: (s) => IPV4_RE.test(s) },
+  { label: '凭据键值（token / password 等）', test: (s) => SECRET_KEY_RE.test(s) },
+  { label: '长十六进制串', test: (s) => LONG_HEX_RE.test(s) },
+];
+
+/**
+ * 1.41.2（SEC-R3-04 / SEC-R3-05）：敏感片段提示 —— **扩字段 + 文案脱敏**。
  *
- * 判据（写死在单测里）：`192.0.2.44 入口` / `a[href="/x?token=abc123"]` / 16 位十六进制
- * 三种形态各压一条含「敏感」的告警；正常名（「登录按钮」）不误报。
+ * 判据范围（SEC-R3-04）：元素侧 `name` / `locator` / `roleName` / `note`，
+ * 页面侧 `baseUrl`。为什么要连 `roleName` / `note` / `baseUrl` 一起看：
+ * 它们都会原样进生成物（`setName(...)`、注释、`DEFAULT_BASE_URL`），
+ * 只盯 name / locator 等于把三条通路留着。
+ *
+ * 文案（SEC-R3-05）：**只报「哪条元素的哪个字段命中了哪一类」**，一个字原文都不带。
+ * 原来的实现把命中串整个贴进 warnings（`：${name}`），于是同一个敏感值被复制到
+ * toast / 缺陷单 / 交付文档等二次渠道 —— 泄漏面从「生成物」扩到「沟通记录」，
+ * 比原来更糟。掩码形态（`10.*.*.*` / 前 4 位 + `…`）也不好：仍是原文的一部分。
+ *
+ * 口径仍是「只提示、不改写」：元素名与定位器是用户数据，静默洗掉会让人「填的和生成的不一样」。
  *
  * ⚠️ 注释与单测里的示例一律用 **RFC 5737 文档保留段**（`192.0.2.0/24` 等），
  * 不用 RFC 1918 的私有网段（10/8、172.16/12、192.168/16）—— 后者会被
  * `scripts/check-privacy.js` 当成真实内网地址拦住（那个门分不出「合成夹具」与「真地址」）。
  * 判据本身（`IPV4_RE`）**不区分网段**：任意 IPv4 形状都会触发，换段不影响语义。
  */
-function warnSensitive(el: PomElement, displayName: string, warnings: string[]): void {
-  const name = String(displayName ?? '');
-  const loc = String(el.locator ?? '');
-  const hits: string[] = [];
-  if (IPV4_RE.test(name) || IPV4_RE.test(loc)) hits.push('IP 地址');
-  if (SECRET_KEY_RE.test(name) || SECRET_KEY_RE.test(loc)) hits.push('凭据键值（token / password 等）');
-  if (LONG_HEX_RE.test(name) || LONG_HEX_RE.test(loc)) hits.push('长十六进制串');
-  if (!hits.length) return;
+function warnSensitive(el: PomElement, displayName: string, warnings: string[], index: number): void {
+  const fields: Array<[string, string]> = [
+    // 字段名一律用**数据模型里的名字**（name / locator / roleName / note）：
+    // 脱敏要能定位到「去改哪个字段」，而用户看到的表单标签与代码字段是一一对应的
+    ['name', String(displayName ?? '')],
+    ['locator', String(el.locator ?? '')],
+    ['roleName', String(el.roleName ?? '')],
+    ['note', String(el.note ?? '')],
+  ];
+  const labels: string[] = [];
+  const where: string[] = [];
+  for (const [field, value] of fields) {
+    if (!value) continue;
+    for (const check of SENSITIVE_CHECKS) {
+      if (!check.test(value)) continue;
+      if (!labels.includes(check.label)) labels.push(check.label);
+      const at = `第 ${index} 个元素的${field}`;
+      if (!where.includes(at)) where.push(at);
+    }
+  }
+  if (!labels.length) return;
   warnings.push(
-    `元素名或定位器里疑似含敏感信息（${hits.join('、')}）：${name || '(未命名)'}；`
+    `元素里疑似含敏感信息（${labels.join('、')}）：${where.join('、')}；`
     + '生成物会原样包含这些片段（注释与字符串字面量），请确认是否可以留在共享元素库里',
+  );
+}
+
+/**
+ * 页面级敏感提示（SEC-R3-04）：`baseUrl` 原样进 `DEFAULT_BASE_URL` 字面量，必须单独看一眼。
+ * 文案同样脱敏：只说是「页面地址（baseUrl）」，不带出地址本身。
+ */
+function warnSensitivePage(baseUrl: string, warnings: string[]): void {
+  const url = String(baseUrl ?? '');
+  if (!url) return;
+  const labels = SENSITIVE_CHECKS.filter((c) => c.test(url)).map((c) => c.label);
+  if (!labels.length) return;
+  warnings.push(
+    `页面地址里疑似含敏感信息（${labels.join('、')}）：页面 baseUrl；`
+    + '生成物会把它原样写进 DEFAULT_BASE_URL 字符串字面量，请确认是否可以留在共享元素库里',
   );
 }
 
@@ -959,6 +1064,19 @@ function locatorExpr(el: PomElement, warnings: string[], displayName: string): s
        * 注释的 `name=` 与 `tokensByKind` 的 role 分支都调同一个函数，不再各写一遍 `||`。
        */
       const name = effectiveAccessibleName(el);
+      /*
+       * R2-01：`effectiveAccessibleName` 两者都空时**不许**再拼 `setName("")`。
+       *
+       * A-11 把可访问名收口成一个函数后，role 分支的防护只剩这一处 ——
+       * 而 A-02 又把「空名预填 'element'」撤掉了（空名一路传空串），
+       * 于是 `{name:'', roleName:'', kind:'role'}` 会生成 `setName("")`：
+       * 编译能过，运行期按空名匹配，必然 0 命中（正是本函数上方注释声称要避免的形态）。
+       *
+       * 现在的口径：有效名可用就带 `setName`，否则**省略整个 options 参数**，
+       * 退化成「按角色定位」（`page.getByRole(AriaRole.BUTTON)`）—— 至少语义正确、能命中。
+       * UI 路径本来就被 `validatePage` 拦住（name / role 均必填），这条守的是纯函数边界。
+       */
+      if (!name) return `page.getByRole(${r.expr})`;
       return `page.getByRole(${r.expr}, new Page.GetByRoleOptions().setName(${javaString(name)}))`;
     }
     case 'pw': {
@@ -1072,9 +1190,11 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
   const elements = Array.isArray(input.elements) ? input.elements : [];
 
   const warnings: string[] = [];
+  /* 1.41.2（SEC-R3-04）：页面级字段（baseUrl）也要过敏感判据 —— 它原样进 DEFAULT_BASE_URL 字面量 */
+  warnSensitivePage(baseUrl, warnings);
 
   /*
-   * 1.41.2（A-05）：预占集合只剩 `page` / `open`。
+   * 1.41.2（A-02 / A-10）：预占集合只剩 `page` / `open`，且**清单来自 reservedNames.ts**。
    *
    * `page` 是构造注入的字段名（`private final Page page;`）、`open` 是本生成器自己的方法 ——
    * 元素叫这两个名字会产出重复定义，javac 直接报错，所以必须占位。
@@ -1083,7 +1203,6 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
    * 原来把 `url` 也占着，于是元素名「url」被静默改成 `url2` 并压一条「元素名重复」的**假告警** ——
    * 假告警会训练用户忽略 warnings，比不改名更坏。
    */
-  const RESERVED_NAMES = ['page', 'open'] as const;
   const used = new Set<string>(RESERVED_NAMES);
 
   /*
@@ -1120,14 +1239,39 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
     // K-08 的告警就永远不会触发（本批首跑就是这么错的）
     const b = baseNameOf(el, String(el.name ?? '').trim());
     bases[i] = b;
+    /*
+     * 1.41.2（R2-02）：显式名不含字母被闸门挡下时**必须说出来**。
+     *
+     * `baseNameOf` 是纯函数、拿不到 warnings，所以由这里判断：
+     * 「写了显式名」且「最终来源不是 explicit」⇒ 只可能是 `hasLetter` 闸门把它退掉了。
+     * 不压这条告警的话，用户填了 `###` 却只看到方法名变成了推断值，不知道自己的输入被忽略。
+     */
+    const explicitRaw = String(el.methodName ?? '').trim();
+    if (explicitRaw && bases[i].source !== 'explicit') {
+      warnings.push(
+        `显式方法名「${explicitRaw}」不含字母，已忽略并按元素名 / 定位推断命名`
+        + `（Java 标识符至少要有字母，否则会退化成 ${bases[i].name} 这种与输入无关的名字）`,
+      );
+    }
     const { name, source } = b;
     if (source !== 'explicit') continue;
     if (used.has(name)) {
-      // 显式撞已有（保留名 / 前面那条显式名）→ 加序号 + 明说是显式重复
+      // 显式撞已有（保留名 / 前面那条显式名）→ 加序号 + 说明真实原因
       let k = 2;
       while (used.has(`${name}${k}`)) k++;
       const next = `${name}${k}`;
-      warnings.push(`显式方法名重复：${name}，已改为 ${next}`);
+      /*
+       * 1.41.2（R2-05 / A-10）：撞保留名 **不是**「重复」。
+       *
+       * 元素显式命名 `open` 时页内并没有第二个 `open`，说「显式方法名重复」会让用户
+       * 跑去页内找一个不存在的元素；真实原因是它与生成器的成员名（`page` 字段 / `open()` 方法）
+       * 冲突。两条文案分开（A-05 的立论正是「假告警会训练用户忽略 warnings」，这条同型）。
+       */
+      warnings.push(
+        isReservedName(name)
+          ? `显式方法名与生成器保留名冲突：${name}，已改为 ${next}`
+          : `显式方法名重复：${name}，已改为 ${next}`,
+      );
       explicitAt.set(i, next);
       used.add(next);
     } else {
@@ -1148,8 +1292,17 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
       let k = 2;
       while (used.has(`${base}${k}`)) k++;
       methodName = `${base}${k}`;
-      // A-05：只有**推断名**被挤开时才是「元素名重复」；显式名有自己的文案
-      warnings.push(`元素名重复：${String(el.name ?? '').trim() || '(未命名)'}，已改为 ${methodName}`);
+      /*
+       * A-05：只有**推断名之间**被挤开时才是「元素名重复」；显式名有自己的文案。
+       * 1.41.2（R2-05 / A-10）：推断出来的名字撞保留名（`page` / `open`）同样不是「重复」——
+       * 说的是冲突原因，用户才知道要去改什么。
+       */
+      const shownName = String(el.name ?? '').trim() || '(未命名)';
+      warnings.push(
+        isReservedName(base)
+          ? `元素名与生成器保留名冲突：${shownName}（${base}），已改为 ${methodName}`
+          : `元素名重复：${shownName}，已改为 ${methodName}`,
+      );
     }
     names[i] = methodName;
     used.add(methodName);
@@ -1177,13 +1330,15 @@ export function generatePageObject(input: PageObjectInput): GenOk | GenFail {
      * 判据用的是**码元**（`String.length`），4 字节字符不额外多吃预算。
      */
     if (base.truncatedFrom) {
+      // 1.41.2（R2-02）：显式名现在也走 finishBase，文案要说清「是哪一边超长」
+      const fromWhat = base.source === 'explicit' ? '显式方法名' : '元素名';
       warnings.push(
-        `元素名过长（${base.truncatedFrom} 码元），方法名已截断到 ${MAX_BASE_NAME_LEN} 码元：`
-        + `${displayName.slice(0, 40)}…；建议在元素名里只保留必要语义`,
+        `${fromWhat}过长（${base.truncatedFrom} 码元），方法名已截断到 ${MAX_BASE_NAME_LEN} 码元：`
+        + `${displayName.slice(0, 40)}…；建议只保留必要语义`,
       );
     }
-    /* 1.41.2（SEC-03）：敏感片段提示 —— 只提示，**不改写**用户串（见 warnSensitive） */
-    warnSensitive(el, displayName, warnings);
+    /* 1.41.2（SEC-03 / R3-04）：敏感片段提示 —— 只提示、不改写用户串，文案已脱敏 */
+    warnSensitive(el, displayName, warnings, idx + 1);
     /*
      * 1.41.1（评审架构「方法名不可显式指定」的缓解）：
      * 用户没有「方法名」这一列可填（这是上轮裁决的结果，本轮不改模型），所以当推断退化到

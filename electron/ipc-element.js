@@ -77,6 +77,7 @@ const {
   parseAuthCheckOutput,
   profileDirOf,
   summarizeChildError,
+  testIdLookalikeWarning,
   validateAuthCheckArgs,
   validateTrialArgs,
   verdictFromProbe,
@@ -349,6 +350,48 @@ function auditDestructive(ev) {
   try {
     console.log('[el-audit] ' + JSON.stringify(buildAuditLine(ev)));
   } catch { /* 日志失败不影响业务 */ }
+}
+
+/**
+ * 1.41.2（K-04 / 评审 R2-03 + A-05）：把校验层压出来的 `warnings` 原样带到渲染层。
+ *
+ * 缺陷背景：`validateTrialArgs()` / `validateHitTestArgs()` / `normalizeAuthCriterion()` 都会
+ * push `testid 形似选择器` 这类「不拒绝但要提示」的告警，但 **IPC 边界一次都没往外传** ——
+ * 于是渲染层拿到的回执里完全没有这个字段，K-04 的「不再静默」在边界处断掉：
+ * 用户只看到 0 命中，不知道自己的 testid 其实没被剥开。
+ *
+ * 契约（A-05 的字段口径）：**字段名固定 `warnings: string[]`，无告警时是 `[]`** ——
+ * 不是 `undefined`、不是缺失。理由：`undefined`/缺失会让渲染层把「没传」和「没告警」
+ * 混成同一件事，而这两种情况的处置完全不同（前者是契约漂移，后者是正常）。
+ *
+ * @param {unknown} list 校验层的 warnings
+ * @returns {string[]} 非空字符串数组（永远不是 undefined）
+ */
+function warningsOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map((w) => String(w == null ? '' : w)).filter((w) => w.length > 0);
+}
+
+/**
+ * 体检通道的告警（A-05 同型）：`validateAuthCheckArgs` 把 criterion 归一成 `value` 时丢掉了
+ * `normalizeAuthCriterion` 压的 `warnings`（element-args.js 不在本片 inScope，不能在那里加字段），
+ * 所以这里用**同一个纯函数**（`testIdLookalikeWarning`，文案单一真源）把两条 criterion 补齐。
+ * 只补字段，不改校验强度、不改任何分支。
+ *
+ * @param {any} raw 原始入参
+ * @returns {string[]}
+ */
+function criterionWarningsOf(raw) {
+  const out = [];
+  for (const key of ['criterion', 'logoutCriterion']) {
+    const c = raw && typeof raw === 'object' ? raw[key] : null;
+    if (!c || typeof c !== 'object') continue;
+    if (String(c.kind == null ? '' : c.kind).toLowerCase() !== 'testid') continue;
+    if (typeof c.locator !== 'string') continue;
+    const w = testIdLookalikeWarning(c.locator);
+    if (w) out.push(w);
+  }
+  return out;
 }
 
 /**
@@ -828,19 +871,21 @@ function registerElementIpc(deps) {
     if (!isUnlocked()) return lockedReply();
     const raw = input && typeof input === 'object' ? input : {};
     const v = validateTrialArgs(raw);
-    if (!v.ok) return { success: false, error: v.error };
+    if (!v.ok) return { success: false, error: v.error, warnings: [] };
 
     const { dir: workDir, url, items, withStyle, budget } = v;
-    if (!fs.existsSync(workDir)) return { success: false, code: 'dir-missing', error: ERR.dirMissing };
+    // 1.41.2（R2-03）：校验层压出来的告警必须带下去（无告警时是 []，不是缺失）
+    const warnings = warningsOf(v.warnings);
+    if (!fs.existsSync(workDir)) return { success: false, code: 'dir-missing', error: ERR.dirMissing, warnings };
 
     const nodeExe = which('node');
-    if (!nodeExe) return { success: false, error: ERR.noNode };
+    if (!nodeExe) return { success: false, error: ERR.noNode, warnings };
 
     // [E1] 桶推导：origin 来自 url、别名来自用户，**渲染层不传 hash**（契约 §3.7）
     const origin = originOf(url);
-    if (!origin) return { success: false, code: 'bad-url', error: ERR.badUrl };
+    if (!origin) return { success: false, code: 'bad-url', error: ERR.badUrl, warnings };
     const accountAlias = aliasOf(raw.accountAlias);
-    if (accountAlias.length > ALIAS_MAX_LEN) return { success: false, code: 'long-alias', error: ERR.longAlias };
+    if (accountAlias.length > ALIAS_MAX_LEN) return { success: false, code: 'long-alias', error: ERR.longAlias, warnings };
     const hash = profileStore.bucketHashOf(origin, accountAlias);
 
     // 并发：桶锁（忙 → 立即 busy，不排队、不静默等待）
@@ -891,6 +936,8 @@ function registerElementIpc(deps) {
               truncatedReason: 'timeout',
               loginRequired: !!(parsed && parsed.loginRequired),
               message: '试跑未在预算内完成（已返回完成部分），可再点一次重试',
+              // 1.41.2（R2-03）：超时分支同样带 warnings（口径与成功分支一致）
+              warnings,
               ...legacyFields,
             },
           };
@@ -905,13 +952,14 @@ function registerElementIpc(deps) {
             success: false,
             code: 'no-result',
             error: reason ? `试跑失败：${redactUrlInText(reason)}` : '试跑失败：没有拿到结果（检查工作目录里是否装了 playwright）',
+            warnings,
             ...legacyFields,
           };
         }
 
         if (parsed.error) {
           try { console.error('[el-trial] 失败 code=script-error hash=' + hash); } catch { /* ignore */ }
-          return { success: false, code: 'script-error', error: `试跑失败：${redactUrlInText(String(parsed.error)).slice(0, 300)}`, ...legacyFields };
+          return { success: false, code: 'script-error', error: `试跑失败：${redactUrlInText(String(parsed.error)).slice(0, 300)}`, warnings, ...legacyFields };
         }
 
         const loginRequired = !!parsed.loginRequired;
@@ -928,18 +976,20 @@ function registerElementIpc(deps) {
               ? { message: '页面需要登录：请在弹出的窗口里登录后点「重试」' }
               : (ensured.message ? { message: ensured.message } : {})),
             ...(parsed.scriptError ? { stateDegraded: String(parsed.scriptError).slice(0, 120) } : {}),
+            // 1.41.2（K-04 / R2-03 / A-05）：**固定字段名 `warnings: string[]`**，无告警时是 `[]`
+            warnings,
             ...legacyFields,
           },
         };
       } catch (e) {
         try { console.error('[el-trial] 失败 code=internal hash=' + hash + ' detail=' + redactUrlInText(String((e && e.message) || e))); } catch { /* ignore */ }
-        return { success: false, code: 'internal', error: redactUrlInText(String((e && e.message) || e)), ...legacyFields };
+        return { success: false, code: 'internal', error: redactUrlInText(String((e && e.message) || e)), warnings, ...legacyFields };
       } finally {
         if (scriptPath) { try { fs.rmSync(scriptPath, { force: true }); } catch { /* 删不掉也不影响本次结果 */ } }
       }
     }, 'trial');
 
-    if (!lockRes.ok) return { success: false, code: 'busy', error: lockRes.error };
+    if (!lockRes.ok) return { success: false, code: 'busy', error: lockRes.error, warnings };
     return lockRes.value;
   });
 
@@ -952,7 +1002,14 @@ function registerElementIpc(deps) {
     let dirExists = false;
     try { dirExists = fs.existsSync(dirRaw); } catch { dirExists = false; }
     const v = validateAuthCheckArgs(Object.assign({}, raw, { dirExists }));
-    if (!v.ok) return { success: false, code: ERR_AUTH.badArgs, error: v.error };
+    if (!v.ok) return { success: false, code: ERR_AUTH.badArgs, error: v.error, warnings: [] };
+    /**
+     * 1.41.2（A-05 / R2-03）：体检通道也要把 `warnings` 带到渲染层。
+     * `validateAuthCheckArgs` 只回归一后的 `criterion` / `logoutCriterion`（`value`），
+     * `normalizeAuthCriterion` 压的那条 testid 形似告警在归一过程中被丢掉了，
+     * 所以这里用**同一个纯函数**补齐 —— 字段名与试跑/点验一致，无告警时是 `[]`。
+     */
+    const warnings = warningsOf(criterionWarningsOf(raw));
 
     const workDir = v.dir;
     const origin = originOf(v.url) || originOf(v.origin);
@@ -999,6 +1056,8 @@ function registerElementIpc(deps) {
           // A-09：索引损坏/已另存也随体检回执透出（原来只有 op:list 有）
           ...(extra && extra.indexCorrupt ? { indexCorrupt: true } : {}),
           ...(extra && extra.indexBackup ? { indexBackup: extra.indexBackup } : {}),
+          // 1.41.2（A-05）：固定字段名 `warnings: string[]`，无告警时是 `[]`（与试跑/点验同口径）
+          warnings,
         },
       };
     };
@@ -1034,7 +1093,7 @@ function registerElementIpc(deps) {
           try { console.error('[el-auth] 桶层失败 code=' + String(ensured.code || '') + '：' + redactUrlInText(String(ensured.error || ''))); } catch { /* 日志失败不影响回执 */ }
           return { success: false, code: 'internal', error: ERR.internal };
         }
-        return { success: false, code: outCode, error: ensured.error || ERR.internal };
+        return { success: false, code: outCode, error: ensured.error || ERR.internal, warnings };
       }
       bucketInfo.created = ensured.created === true;
       if (ensured.migratedLegacy) auditDestructive({ action: 'migrate', hash, entries: ensured.migratedEntries || 0 });

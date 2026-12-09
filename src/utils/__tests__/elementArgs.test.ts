@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   AUTH_LOGIN_RE_SOURCE,
   BUDGET,
@@ -1079,10 +1080,16 @@ describe('1.41.2 B1-b：两侧触发面 parity（8 组样本，空串/非空串�
  * ================================================================ */
 
 /**
- * 读仓库内文件（相对 `process.cwd()`，与 `pageobjectTestId.test.ts` 的 `readSrc` 同款）。
+ * 读仓库内文件。
+ *
+ * 1.41.2（评审：elementArgs 的 readRepoFile 依赖 cwd）：原来用 `path.join(process.cwd(), rel)`，
+ * 从**子目录**（或 vitest 以别的 root 启动）跑就 ENOENT —— 「断言绿不绿」不该取决于谁在哪个目录敲命令。
+ * 现在按**本测试文件的位置**定位仓库根（`import.meta.url` → 文件目录 → 上溯三级到仓库根），
+ * 与 cwd 解耦：`npx vitest run` / `cd src/utils && npx vitest run` / CI 里都是同一个根。
  * 只读源码文本，不碰 fs 写入 —— 这条断言的目的就是让「加了实现、忘了声明」当场红。
  */
-const readRepoFile = (rel: string): string => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const readRepoFile = (rel: string): string => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
 /** `.js` 侧 `module.exports = { … }` 的导出名清单（`{ a, b: c }` 取对外那个名字） */
 function jsExportNames(): string[] {
@@ -1147,5 +1154,87 @@ describe('1.41.2 B1-c：element-args.d.ts 与实现导出对齐（防「加了�
     const loc = 'div[data-testid="x"]';
     expect(testIdLookalikeWarning(loc)).toBe(TEST_ID_LOOKALIKE_MSG(loc));
     expect(testIdLookalikeWarning('captcha')).toBe('');
+  });
+});
+
+/* ================================================================
+ * 1.41.2（评审 A-05 / R2-03）：签名层 ↔ 实现层 ↔ IPC 边界三层对齐
+ * ================================================================ */
+
+/**
+ * 为什么要把「名字对齐」扩到「**返回签名**对齐」：
+ *
+ * 上面那组 B1-c 只能证「导出名两边都在」，证不了**返回体漏字段** ——
+ * 而 A-05 正是后者：`validateTrialArgs` / `validateHitTestArgs` 的实现早就回了 `warnings`，
+ * 但 `.d.ts` 的返回类型里没有它。渲染层照声明写代码时，TS 不会报错（因为字段确实"不存在"），
+ * 于是 `warnings` 在编译期被当成不存在的字段，一路静默到界面。
+ *
+ * 三条断言各锁一层：
+ *   ① 声明层：两个 `.d.ts` 的返回类型里必须有 `warnings: string[]`；
+ *   ② 实现层：直调真的回了这个字段（无告警时是 `[]`，不是 undefined / 缺失）；
+ *   ③ 边界层：IPC handler 的源码里必须真的把它带进回执（防「实现回了、边界又丢」）。
+ */
+describe('1.41.2 A-05：`.d.ts` 返回签名 + IPC 边界的 warnings（名单之外的防复发）', () => {
+  it('声明层：element-args.d.ts 的 validateTrialArgs 成功分支带 warnings: string[]', () => {
+    const ts = readRepoFile('electron/element-args.d.ts');
+    const block = /export declare function validateTrialArgs\(input: unknown\):([\s\S]*?);\r?\n/.exec(ts);
+    expect(block, 'electron/element-args.d.ts 里找不到 validateTrialArgs 的声明').not.toBeNull();
+    expect(block![1]).toContain('warnings: string[]');
+  });
+
+  it('声明层：hit-args.d.ts 的 HitValidateResult 成功分支带 warnings: string[]', () => {
+    const ts = readRepoFile('electron/hit-args.d.ts');
+    const block = /export type HitValidateResult =([\s\S]*?);\r?\n/.exec(ts);
+    expect(block, 'electron/hit-args.d.ts 里找不到 HitValidateResult 的类型声明').not.toBeNull();
+    expect(block![1]).toContain('warnings: string[]');
+  });
+
+  it('实现层：validateTrialArgs 无告警时回的是 []，不是 undefined / 缺失', () => {
+    const r = validateTrialArgs(okArgs({ items: [{ kind: 'css', locator: '#a' }] }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect('warnings' in r).toBe(true);
+    expect(Array.isArray(r.warnings)).toBe(true);
+    expect(r.warnings).toEqual([]);
+    // 形似 testid 时有且只有一条，且是「第 N 条：…」的同一口径
+    const w = validateTrialArgs(okArgs({ items: [{ kind: 'testid', locator: 'div[data-testid="x"]' }] }));
+    if (!w.ok) throw new Error('形似 testid 不该被拒绝');
+    expect(w.warnings).toHaveLength(1);
+    expect(w.warnings[0]).toContain('testid 形似选择器');
+  });
+
+  it('边界层（ipc-element.js）：试跑与体检两个通道都把 warnings 带进回执', () => {
+    const src = readRepoFile('electron/ipc-element.js');
+    // 有归一器（固定字段名 / 固定空数组口径）
+    expect(src).toMatch(/function warningsOf\(/);
+    // 试跑通道：从校验层取，并出现在回执里
+    expect(src).toContain('warningsOf(v.warnings)');
+    expect(src).toMatch(/warnings,\s*\n\s*\.\.\.legacyFields/);
+    // 体检通道：criterion 归一过程中被吞的那条要补齐
+    expect(src).toContain('criterionWarningsOf');
+  });
+
+  it('边界层（hit-session.js）：三个 op 的回执都带 warnings（无告警是 []）', () => {
+    const src = readRepoFile('electron/hit-session.js');
+    expect(src).toMatch(/function warningsOf\(/);
+    expect(src).toContain('warningsOf(v.warnings)');
+    // 失败回执也带（浏览器都没起来时用户更需要知道定位器本身有问题）
+    expect(src).toMatch(/function fail\(error, code, warnings\)/);
+    expect(src).toMatch(/return fail\(ready\.error, ready\.code, warnings\)/);
+    // 成功回执（verify / status / stop）带
+    expect(src).toMatch(/op: 'verify', hit, session: status\(\), warnings/);
+    expect(src).toMatch(/op: 'status', session: status\(\), warnings/);
+  });
+
+  it('口径一致：两处 warnings 归一器行为相同（都是「只要非空字符串」）', () => {
+    // 静态读两份源码的归一器，确认它们不是各自长出来的两套口径
+    const a = readRepoFile('electron/ipc-element.js');
+    const b = readRepoFile('electron/hit-session.js');
+    const body = (src: string) => {
+      const m = /function warningsOf\(list\) \{([\s\S]*?)\n\}/.exec(src);
+      if (!m) throw new Error('找不到 warningsOf 实现');
+      return m[1].replace(/\s+/g, ' ').trim();
+    };
+    expect(body(a)).toBe(body(b));
   });
 });

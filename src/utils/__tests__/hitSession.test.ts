@@ -552,3 +552,63 @@ describe('hit-session · SEC-02：退出路径与启动失败都必须写审计�
     expect('label' in entry).toBe(false);
   });
 });
+
+/* ================================================================
+ * 1.41.2（K-04 / R2-03 / A-05）：warnings 在 IPC 边界被透传
+ * ================================================================ */
+
+/**
+ * 为什么要有这块：`validateHitTestArgs()` 早就会压 `warnings`（testid 剥失败且形似），
+ * 但 `handle()` 只取 `v.ok / v.op / v.plan`，**把告警丢在了边界上** ——
+ * 点验面板只显示「未命中」，用户看不出自己的 testid 根本没被剥开（K-04 的「不再静默」当场断掉）。
+ *
+ * 契约口径：字段名固定 `warnings: string[]`，**无告警时是 `[]`**（不是 undefined、不是缺失）。
+ * 位置与既有回执分层一致：成功分支挂在 `data.warnings`（`data` 才是业务载荷），
+ * 失败分支没有 `data`，所以挂顶层 `warnings` —— 两条路径都保证字段存在。
+ */
+describe('hit-session · warnings 透传（固定字段名 warnings: string[]，无告警是 []）', () => {
+  beforeEach(() => {
+    configure({
+      isUnlocked: () => true,
+      findElement: () => null,
+      dataDir: process.env.TEMP || '.',
+      findBrowser: () => '',
+    });
+    _reset();
+  });
+
+  it('status op 也带 warnings 且恒为 []（形状固定，渲染层不用按 op 分支判字段）', async () => {
+    const r: any = await handle({ op: 'status' });
+    expect(r.success).toBe(true);
+    expect('warnings' in r.data).toBe(true);
+    expect(r.data.warnings).toEqual([]);
+  });
+
+  it('stop op（无会话幂等返回）同样带 warnings 且为 []', async () => {
+    const r: any = await handle({ op: 'stop' });
+    expect(r.success).toBe(true);
+    expect(r.data.warnings).toEqual([]);
+  });
+
+  it('正常入参（非形似 testid）→ warnings 是 []，不是 undefined / 不是缺失', async () => {
+    const r: any = await handle({ url: 'https://a.example', locator: '#a', kind: 'css' });
+    expect(r.success).toBe(false); // 本机没有 Chrome/Edge：失败回执也要带这个字段
+    expect('warnings' in r).toBe(true);
+    expect(Array.isArray(r.warnings)).toBe(true);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it('testid 形似 → 校验层的告警出现在回执里（浏览器都没起来也照样带出来）', async () => {
+    const r: any = await handle({ url: 'https://a.example', locator: 'div[data-testid="x"]', kind: 'testid' });
+    expect('warnings' in r).toBe(true);
+    expect(Array.isArray(r.warnings)).toBe(true);
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings[0]).toContain('testid 形似选择器');
+  });
+
+  it('入参不合法（早退分支）→ warnings 仍是 []，形状不随分支变', async () => {
+    const r: any = await handle({ url: 'file:///C:/x.html', locator: '#a', kind: 'css' });
+    expect(r.success).toBe(false);
+    expect(r.warnings).toEqual([]);
+  });
+});

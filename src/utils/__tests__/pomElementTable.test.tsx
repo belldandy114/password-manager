@@ -9,6 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { render, fireEvent } from '@testing-library/react';
 import { ElementTable, shortSourceLabel } from '../../components/codegen/ElementTable';
+import { GenWarningsList, pomElementsOf } from '../../components/codegen/ElementLibTab';
+import { generatePageObject } from '../../utils/codegen/pageobject';
 import type { PomElementRow, PomPage } from '../../components/codegen/pomModel';
 
 const row = (id: string, name: string, locator: string, kind: PomElementRow['kind'] = 'css'): PomElementRow => ({
@@ -259,9 +261,14 @@ describe('1.41.2 K-11：来源列短标签 + title 全文', () => {
     const css = fs.readFileSync(
       path.join(process.cwd(), 'src', 'styles', 'redesign.css'), 'utf8',
     );
-    // 取「来源列」那条规则体（前缀与既有 td[data-col] 规则同源，靠属性选择器提高特异性）
-    const m = /\.dev-scroll\s*>\s*\.tbl\s+tbody\s+tr:has\(select\)\s*>\s*td\[data-col='source'\]\s*\{([^}]+)\}/.exec(css);
-    expect(m, '找不到 td[data-col="source"] 的规则体').not.toBeNull();
+    /*
+     * 取「来源列」那条规则体。1.41.2（R2-11）：选择器**必须带页面作用域**
+     * `#codetools-panel-pom`，不再是一条全站级规则 ——
+     * 全站级的话，后续任何带 `<select>` 的表格复用 `data-col="source"` 都会莫名 nowrap。
+     * 前缀与既有 td[data-col] 规则同源，靠属性选择器 + ID 提高特异性。
+     */
+    const m = /#codetools-panel-pom\s+\.dev-scroll\s*>\s*\.tbl\s+tbody\s+tr:has\(select\)\s*>\s*td\[data-col='source'\]\s*\{([^}]+)\}/.exec(css);
+    expect(m, '找不到 #codetools-panel-pom 作用域下的 td[data-col="source"] 规则体').not.toBeNull();
     const body = m![1];
     expect(body).toContain('white-space: nowrap');
     expect(body).toContain('overflow: hidden');
@@ -275,5 +282,96 @@ describe('1.41.2 K-11：来源列短标签 + title 全文', () => {
     const long = shortSourceLabel('登录流程回归用例 第 12 步');
     expect(long).toBe('登录流程回归…');
     expect(long.length).toBe(7); // 6 码元 + 省略号
+  });
+});
+
+/* ================================================================
+   1.41.2（A-03）：生产调用点的 id 透传 + 排列不变性
+   ----------------------------------------------------------------
+   为什么放在这里：`pomElementsOf` 是 `ElementLibTab.generate()` 里那段 map 的
+   **原样抽取**（同一个函数被生产调用点使用），所以这条断言走的是**生产路径**，
+   不是测试自造 id —— 元素 id 全部来自页面草稿本身（`cleanPageForWrite` 保证每条都有）。
+   ================================================================ */
+
+describe('A-03：生产调用点透传 el.id（插入重名元素不再整体漂移）', () => {
+  const mk = (els: PomElementRow[]): PomPage => ({
+    id: 'pom-a03',
+    name: '登录页',
+    baseUrl: 'https://e.com/login',
+    className: 'A03Page',
+    elements: els,
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  });
+
+  const namesOf = (page: PomPage): string[] => {
+    const r = generatePageObject({
+      className: page.className || page.name,
+      baseUrl: page.baseUrl,
+      pageName: page.name,
+      elements: pomElementsOf(page),
+    });
+    if (!r.ok) throw new Error(r.error);
+    return [...r.files[0].content.matchAll(/public Locator (\w+)\(\)/g)].map((m) => m[1]);
+  };
+
+  it('pomElementsOf 把 id 传下去（不是靠 name|locator 派生 key）', () => {
+    const page = mk([row('el-1', '按钮', '#b')]);
+    expect(pomElementsOf(page)[0].id).toBe('el-1');
+  });
+
+  it('末尾追加一条同名元素（locator 码元序更靠前）→ 已有两条方法名逐字不变', () => {
+    /*
+     * 造法要点：新元素的 **locator**（`#a`）在码元序上排最前，而它的 **id**（`el-z`）排最后。
+     * - 有 id（现状）：分配序 el-a → el-c → el-z，已有两条仍是 button / button2 ✅
+     * - 无 id（旧行为）：key 退化成 `name|locator`，#a 抢走 button，#b/#c 整体后移 ❌
+     * 所以这条断言同时证明「id 传下去了」与「它真的在起作用」。
+     */
+    const before = mk([row('el-a', '按钮', '#b'), row('el-c', '按钮', '#c')]);
+    const after = mk([row('el-a', '按钮', '#b'), row('el-c', '按钮', '#c'), row('el-z', '按钮', '#a')]);
+
+    const n1 = namesOf(before);
+    const n2 = namesOf(after);
+    expect(n1).toEqual(['button', 'button2']);
+    expect(n2).toHaveLength(3);
+    expect(n2.slice(0, 2)).toEqual(n1); // 原两条一个字都没变
+    expect(new Set(n2).size).toBe(3); // 三条互不相同
+
+    // 证伪半边：把 id 抹掉（模拟 A-03 的旧生产路径）→ 原两条名字必变
+    const stripped = mk(after.elements.map(({ id: _drop, ...rest }) => rest as PomElementRow));
+    expect(namesOf(stripped).slice(0, 2)).not.toEqual(n1);
+  });
+});
+
+/* ================================================================
+   1.41.2（SEC-R3-03）：生成告警面板 —— 正文可见、可关闭
+   ----------------------------------------------------------------
+   以前渲染层只有 `addToast('已生成，但有 N 条告警')`，**正文从不到界面**，
+   于是 SEC-03 的敏感提示 / 截断告警 / 保留名冲突对用户等于没实现。
+   ================================================================ */
+
+describe('SEC-R3-03：GenWarningsList（生成告警正文）', () => {
+  it('≥1 条时逐条渲染正文（不是只报条数）', () => {
+    const onDismiss = vi.fn();
+    const ws = [
+      '元素里疑似含敏感信息（IP 地址）：第 1 个元素的 locator；生成物会原样包含这些片段…',
+      '2 个元素推断不出语义，方法名退化成定位类型名（text / title / css 等）…',
+    ];
+    const { container } = render(<GenWarningsList warnings={ws} onDismiss={onDismiss} />);
+    expect(container.querySelectorAll('[data-el="pom-gen-warning-item"]')).toHaveLength(2);
+    expect(container.textContent).toContain('2 条');
+    expect(container.textContent).toContain('疑似含敏感信息'); // 正文真的在
+    expect(container.textContent).toContain('退化成定位类型名');
+  });
+
+  it('点「收起」触发 onDismiss（关掉只是不再显示，不影响生成结果）', () => {
+    const onDismiss = vi.fn();
+    const { container } = render(<GenWarningsList warnings={['一条告警']} onDismiss={onDismiss} />);
+    fireEvent.click(container.querySelector('[data-el="pom-gen-warnings-close"]') as HTMLElement);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('0 条时不渲染（无告警不占位、不显示空列表）', () => {
+    const { container } = render(<GenWarningsList warnings={[]} onDismiss={vi.fn()} />);
+    expect(container.querySelector('[data-el="pom-gen-warnings"]')).toBeNull();
   });
 });

@@ -131,8 +131,25 @@ function safeHost(value) {
   }
 }
 
-function fail(error, code) {
-  return { success: false, error, code };
+/**
+ * 告警通道（1.41.2 K-04 / 评审 R2-03 + A-05）：**字段名固定 `warnings: string[]`**，
+ * 无告警时是 `[]`（不是 undefined、不是缺失）—— 与 `electron/ipc-element.js` 的 `warningsOf`
+ * 逐字同口径，渲染层两条通道用同一段判空逻辑。
+ *
+ * 缺陷背景：`validateHitTestArgs()` 已经会回 `warnings`（testid 剥失败且形似），
+ * 但 `handle()` 只取了 `v.ok / v.op / v.plan`，**把告警丢在了边界上** ——
+ * 点验面板只会显示「双命中 / 未命中」，用户看不出自己的 testid 根本没被剥开。
+ *
+ * @param {unknown} list 校验层的 warnings
+ * @returns {string[]} 非空字符串数组（永远不是 undefined）
+ */
+function warningsOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map((w) => String(w == null ? '' : w)).filter((w) => w.length > 0);
+}
+
+function fail(error, code, warnings) {
+  return { success: false, error, code, warnings: warningsOf(warnings) };
 }
 
 function readTextSafe(file) {
@@ -759,12 +776,24 @@ async function handle(input) {
     findElement: (pageId, elementId) => deps.findElement(pageId, elementId),
   });
   if (!v.ok) return fail(v.error, v.code);
-  if (v.op === 'status') return { success: true, data: { op: 'status', session: status() } };
-  if (v.op === 'stop') return stopSession('user');
-  return verify(v.plan);
+  /**
+   * 1.41.2（K-04 / R2-03）：把校验层的 `warnings` 带到渲染层。
+   * 三个 op **都带**（`status` / `stop` 带上但恒为 `[]`）：形状固定，渲染层不用按 op 分支判字段。
+   */
+  const warnings = warningsOf(v.warnings);
+  if (v.op === 'status') return { success: true, data: { op: 'status', session: status(), warnings } };
+  if (v.op === 'stop') {
+    const stopped = await stopSession('user');
+    if (stopped && stopped.success && stopped.data && typeof stopped.data === 'object') {
+      return { ...stopped, data: { ...stopped.data, warnings } };
+    }
+    return stopped;
+  }
+  return verify(v.plan, { warnings });
 }
 
-async function verify(plan) {
+async function verify(plan, opts = {}) {
+  const warnings = warningsOf(opts.warnings);
   const key = [plan.url, plan.kind, plan.locator, plan.roleName].join('|');
   if (inflight) {
     // 同参合并（面板连点两次是常态）；异参明确 busy，不排队
@@ -773,7 +802,7 @@ async function verify(plan) {
   }
   const promise = (async () => {
     try {
-      return await runVerify(plan);
+      return await runVerify(plan, { warnings });
     } finally {
       inflight = null;
     }
@@ -782,14 +811,16 @@ async function verify(plan) {
   return promise;
 }
 
-async function runVerify(plan) {
+async function runVerify(plan, opts = {}) {
+  const warnings = warningsOf(opts.warnings);
   const startedMs = deps.now();
   const budget = plan.budget || computeHitBudget(plan.timeoutMs);
   // op:'verify' 一旦活跃就把 idle 计时器推后；120s 是「无人点验」的阈值，不是单次 verify 的预算。
   if (session) resetIdleTimer();
 
   const ready = await ensureReady(plan.url, budget);
-  if (!ready.ok) return fail(ready.error, ready.code); // [A2-4]：不带 hit 字段
+  // 1.41.2（R2-03）：失败回执同样带 warnings —— 浏览器都没起来时，用户更需要知道定位器本身有问题
+  if (!ready.ok) return fail(ready.error, ready.code, warnings); // [A2-4]：不带 hit 字段
 
   let queried;
   try {
@@ -799,17 +830,18 @@ async function runVerify(plan) {
     if (closed) await stopSession('closed');
     return fail(
       closed ? ERR_HIT.attachFailed : e && e.code === 'CDP_TIMEOUT' ? ERR_HIT.timeout : ERR_HIT.queryFailed,
-      closed ? 'cdp-closed' : e && e.code === 'CDP_TIMEOUT' ? 'query-timeout' : 'query-failed'
+      closed ? 'cdp-closed' : e && e.code === 'CDP_TIMEOUT' ? 'query-timeout' : 'query-failed',
+      warnings
     );
   }
-  if (!queried.ok) return fail(queried.error, queried.code);
+  if (!queried.ok) return fail(queried.error, queried.code, warnings);
 
   /**
    * C-03（review-code P1）：**非法选择器不许伪装成「没命中」**。
    * 判定与文案的单一真源在 `hit-args.queryFailureOf`（纯函数，可单测），这里只负责转成回执。
    */
   const qf = queryFailureOf(queried.raw);
-  if (qf) return fail(qf.error, qf.code);
+  if (qf) return fail(qf.error, qf.code, warnings);
 
   const hit = normalizeHitFacts(queried.raw, {
     kind: plan.kind,
@@ -827,7 +859,7 @@ async function runVerify(plan) {
     session.lastHitAtMs = deps.now();
     resetIdleTimer();
   }
-  return { success: true, data: { op: 'verify', hit, session: status() } };
+  return { success: true, data: { op: 'verify', hit, session: status(), warnings } };
 }
 
 /** 会话状态（**只读**：绝不拉起浏览器、绝不导航，[A2-5]） */

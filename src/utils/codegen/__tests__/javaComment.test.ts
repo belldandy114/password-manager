@@ -91,3 +91,37 @@ describe('javaComment · 既有行为不能被破坏', () => {
     expect(preprocessed.split('*/').length).toBe(2);
   });
 });
+
+/* ================================================================
+   1.41.2（SEC-R3-11）：截断不得留下「半个转义」
+   ================================================================ */
+
+describe('SEC-R3-11：截断点落在转义序列中间时回退到安全边界', () => {
+  /** 「半个 unicode 转义」的形态：未被转义的反斜杠 + `u` + 0..3 位十六进制结尾 */
+  const HALF_ESCAPE = /(?<!\\)\\u[0-9a-fA-F]{0,3}$/;
+  /** 落单的反斜杠结尾（偶数个 `\` 是完整转义对，安全，必须保留） */
+  const LONE_TAIL = /(?<!\\)\\$/;
+
+  it('199 个 a + \\u002a\\u002f（评审给的样本）→ 尾部不是半个转义，也不是孤立反斜杠', () => {
+    const raw = 'a'.repeat(199) + '\\u002a\\u002f';
+    const out = javaComment(raw);
+    expect(out.length).toBeLessThanOrEqual(200);
+    expect(HALF_ESCAPE.test(out), `tail=${JSON.stringify(out.slice(-8))}`).toBe(false);
+    // 可达的那半边：转义把每个 `\` 变成 `\\`，截断可能切出**一个落单的反斜杠**
+    expect(LONE_TAIL.test(out), `tail=${JSON.stringify(out.slice(-8))}`).toBe(false);
+  });
+
+  it('任意 max 下都不产生半个转义（尾部落点扫一遍）', () => {
+    const raw = 'a'.repeat(6) + '\\u002a' + '\\u002f';
+    for (let max = 6; max <= raw.length + 4; max += 1) {
+      const out = javaComment(raw, max);
+      expect(HALF_ESCAPE.test(out), `max=${max} tail=${JSON.stringify(out.slice(-8))}`).toBe(false);
+      expect(LONE_TAIL.test(out), `max=${max} tail=${JSON.stringify(out.slice(-8))}`).toBe(false);
+    }
+  });
+
+  it('既有防护不回退：截断后仍不会拼出可闭合块注释的序列', () => {
+    const out = javaComment('aaaaaaaaa\\u002a\\u002f', 10);
+    expect(out.split('*/')).toHaveLength(1);
+  });
+});

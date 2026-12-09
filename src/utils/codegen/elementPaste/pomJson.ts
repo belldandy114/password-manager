@@ -18,7 +18,7 @@ import { newId } from '../../id';
 import { POM_LOCATOR_KINDS, normalizeLocatorKind } from '../pageobject';
 import type { PomLocatorKind } from '../pageobject';
 import {
-  cleanPageForWrite, MAX_PAGES, normalizePageKinds, validatePage,
+  cleanPageForWrite, MAX_PAGES, normalizeMethodName, normalizePageKinds, validatePage,
 } from '../../../components/codegen/pomModel';
 import type { PomElementRow, PomPage } from '../../../components/codegen/pomModel';
 
@@ -119,6 +119,21 @@ export function parsePomImport(text: string): PomImportResult {
       if (e.source !== undefined && !source) {
         warnings.push(`${at} 第 ${j + 1} 个元素的 source「${String(e.source)}」已忽略`);
       }
+      /*
+       * 1.41.2（A-04）：**导出/导入对称** —— 导出侧 `buildPomExport` 走 `cleanPageForWrite`，
+       * 白名单里含 `methodName`；导入侧原来按元素白名单重建对象，不读它 →
+       * 「导出元素库 JSON → 导入」静默丢掉全部显式方法名，且没有任何告警。
+       *
+       * 现在读回并过同一个 `normalizeMethodName`（与写端/弹层同一 pipeline，不新写判定）；
+       * 非法值不落键、压一条带元素定位的 warning —— 不静默，也不把脏值写进库。
+       */
+      const methodRaw = typeof e.methodName === 'string' ? e.methodName : '';
+      const method = methodRaw.trim() ? normalizeMethodName(methodRaw) : null;
+      if (methodRaw.trim() && method && !method.ok) {
+        warnings.push(
+          `${at} 第 ${j + 1} 个元素的 methodName「${methodRaw}」已忽略：${method.error}`,
+        );
+      }
       elements.push({
         ...(typeof e.id === 'string' && e.id ? { id: e.id } : { id: newId('el-') }),
         name: e.name,
@@ -129,6 +144,7 @@ export function parsePomImport(text: string): PomImportResult {
         ...(typeof e.note === 'string' ? { note: e.note } : {}),
         ...(typeof e.hitCount === 'number' ? { hitCount: e.hitCount } : {}),
         ...(typeof e.checkedAt === 'string' ? { checkedAt: e.checkedAt } : {}),
+        ...(method && method.ok && method.value ? { methodName: method.value } : {}),
       });
     }
 

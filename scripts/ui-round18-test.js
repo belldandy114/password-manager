@@ -19,7 +19,14 @@ const ROOT = path.resolve(__dirname, '..');
 const APP_DIR = path.join(ROOT, 'release', 'win-unpacked');
 const EXE = pickExe(APP_DIR);
 const PORT = 9818;
-const PW = 'Probe#2026';
+/**
+ * 测试口令（契约 D4-8 / SEC-R3-06）：**仓库里不留任何口令字面量**。
+ * 取值与 `scripts/lib/probe-app.js` 的 `PW_INFO` 是同一份实现：`PM_PROBE_PW` → 缺省则本次运行
+ * 随机生成（只用于临时 profile，跑完随目录一起删），stdout 只打脱敏提示、不打印明文。
+ */
+const { PW, PW_INFO } = require('./lib/probe-app');
+
+console.log(PW_INFO.note);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0;
@@ -164,13 +171,31 @@ async function attach(wsUrl) {
   await sleep(400);
 
   /* ---------- ③ 附件集中管理 ---------- */
-  await gotoPage('附件管理');
+  /*
+   * 1.30.1 起侧栏把「测试笔记 / 附件管理」**合并成一项「笔记与附件」**（`src/pages/NotesAttachments.tsx:7`，
+   * 侧栏文案见 `src/components/Sidebar.tsx:228`），页内用两个页签区分（测试笔记 / 附件管理）。
+   * 所以这里两跳都不能少：先点侧栏入口「笔记与附件」，再点页内的「附件管理」页签 ——
+   * 原来只点 `附件管理` 这一个侧栏项，合并后它已经不存在，`gotoPage` 找不到入口就停在「工作台」，
+   * 下面整组断言都在错的页面上跑（这就是 21 通过 / 7 失败里那 6 条的真根因，不是附件功能坏了）。
+   */
+  await gotoPage('笔记与附件');
+  const scopeTab = await ev(`(() => {
+    const t = [...document.querySelectorAll('.tabs .tab2')].find(x => /附件管理/.test(x.textContent));
+    if (t) t.click();
+    return !!t;
+  })()`);
+  await sleep(900);
   const attNav = await ev(`(() => ({
     active: [...document.querySelectorAll('.nav-item.active')].map(x => x.textContent.trim()),
+    activeTab: [...document.querySelectorAll('.tabs .tab2')]
+      .filter(x => x.getAttribute('aria-selected') === 'true' || x.classList.contains('is-active'))
+      .map(x => x.textContent.trim()),
     hasGrid: !!document.querySelector('.att-grid'),
     cards: document.querySelectorAll('.att-card').length,
   }))()`);
-  check('侧栏有「附件管理」且能进入', (attNav.active || []).some(t => t.includes('附件管理')), JSON.stringify(attNav.active));
+  // 断言意图不变：① 侧栏有该入口且点得进去；② 进去以后激活态正确（侧栏 + 页内页签两处都要对）
+  check('侧栏有「笔记与附件」入口且能进入', (attNav.active || []).some(t => t.includes('笔记与附件')), JSON.stringify(attNav.active));
+  check('进入后「附件管理」页签处于激活态', scopeTab === true && (attNav.activeTab || []).some(t => t.includes('附件管理')), JSON.stringify({ clicked: scopeTab, activeTab: attNav.activeTab }));
   check('附件卡片渲染出来', attNav.cards >= 1, JSON.stringify({ cards: attNav.cards }));
 
   const attCards = await ev(`(() => {
@@ -314,7 +339,14 @@ async function attach(wsUrl) {
   }
 
   /* ---------- ⑥ 笔记钉小窗 ---------- */
-  await gotoPage('测试笔记');
+  /*
+   * 同一个「笔记与附件」入口的两个页签（1.30.1）：③ 已经切到「附件管理」，而页签选择会被
+   * localStorage 记住（`NotesAttachments.tsx:63-77`，主入口只恢复记忆、不强制落笔记），
+   * 所以这里必须**显式切回「测试笔记」**，不能指望进页面就是笔记。
+   * 原来点的是已不存在的 `测试笔记` 侧栏项，于是停在上一页 → `.card2` 一个都找不到（第 7 条红）。
+   */
+  await gotoPage('笔记与附件');
+  await ev(`(() => { const t = [...document.querySelectorAll('.tabs .tab2')].find(x => /测试笔记/.test(x.textContent)); if (t) t.click(); return !!t; })()`);
   await sleep(1200);
   const notePin = await ev(`(() => {
     const cards = [...document.querySelectorAll('.card2')];

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { KINDS, validatePage, normalizePageKinds, cleanPageForWrite, blankPage, trimPagesForWrite, type PomPage, type PomElementRow } from './pomModel';
-import { POM_LOCATOR_KINDS } from '../../utils/codegen/pageobject';
+import { POM_LOCATOR_KINDS, normalizeTestId } from '../../utils/codegen/pageobject';
 import { COLLECTION_CAPS, trimToCaps } from '../../utils/collectionTrim';
 
 /**
@@ -345,5 +345,40 @@ describe('AR-7：归一不丢字段（保存 → reload 逐字段相等）', () 
     const saved = cleanPageForWrite(page).elements[0];
     expect(typeof saved.id).toBe('string');
     expect(String(saved.id).length).toBeGreaterThan(0);
+  });
+});
+
+/* ================================================================
+   1.41.2（R2-04 / K-16、K-17）：写端 testid 校验与
+   生成器 / 试跑 / 点验**同一条五步顺序**
+   kind 归一 → testid 归一 → 判空 → 计长（500，按归一后）→ 判「还像选择器」
+   ================================================================ */
+
+describe('1.41.2 R2-04：写端 testid 五步顺序与消费侧同源', () => {
+  it('`[data-testid=" "]` → 归一后是空串 → 保存被拦（不再假绿）', () => {
+    const el = pageWith({ kind: 'testid', locator: '[data-testid=" "]' });
+    // 前提：消费侧（生成器 / 试跑 / 点验）拿到的是空值
+    expect(normalizeTestId('[data-testid=" "]')).toBe('');
+    expect(validatePage(el, [])).toBe('第 1 个元素：testid 属性值不能为空（如 captcha）');
+  });
+
+  it('495 字符合法值写成选择器形态（原串 511）→ 保存通过（不再假红）', () => {
+    const value = 'a'.repeat(495);
+    const locator = `[data-testid="${value}"]`;
+    expect(locator.length).toBe(511); // 按原串计会误判超长
+    expect(normalizeTestId(locator).length).toBe(495);
+    expect(validatePage(pageWith({ kind: 'testid', locator }), [])).toBeNull();
+  });
+
+  it('对照组：归一后仍超过 500 → 仍然被拦（不是把长度校验整个删掉）', () => {
+    const locator = `[data-testid="${'a'.repeat(501)}"]`;
+    expect(normalizeTestId(locator).length).toBe(501);
+    expect(validatePage(pageWith({ kind: 'testid', locator }), []))
+      .toBe('第 1 个元素：定位器最多 500 个字符');
+  });
+
+  it('剥不掉的写法（别名属性 data-test-id）仍被拦（既有口径不回退）', () => {
+    expect(validatePage(pageWith({ kind: 'testid', locator: '[data-test-id="captcha"]' }), []))
+      .toBe('第 1 个元素：testid 只填属性值（如 captcha），不要填选择器；若页面用的不是 data-testid 属性，请改用 css 类型');
   });
 });

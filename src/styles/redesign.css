@@ -10266,8 +10266,14 @@ html[data-theme='dark'][data-accent='orange'] .btn-primary:hover {
 
    ⚠️ 特异性：既有规则 `.dev-scroll > .tbl tbody tr:has(select) > td[data-col]`
    是 (0,3,1)+`:has` 实参，比裸 `td[data-col="source"]` 高。所以这里复用**同一条前缀**
-   并把末段换成 `td[data-col="source"]`（多一个属性选择器）→ 必然压过它，不靠加载顺序。 */
-.dev-scroll > .tbl tbody tr:has(select) > td[data-col='source'] {
+   并把末段换成 `td[data-col="source"]`（多一个属性选择器）→ 必然压过它，不靠加载顺序。
+
+   ⚠️ 1.41.2（R2-11）：前缀**再加页面作用域** `#codetools-panel-pom`。
+   同批其它新规则（`#codetools-panel-pom .el-mn-btn`）都带这个前缀，只有这条漏了 ——
+   于是它是一条**全站级**规则：今天只有元素库用 `data-col="source"` 所以没炸，
+   但后续任何带 `<select>` 的表格复用这个 `data-col` 就会莫名 nowrap。
+   加 ID 前缀后特异性本就更高，仍压得住上面那条。 */
+#codetools-panel-pom .dev-scroll > .tbl tbody tr:has(select) > td[data-col='source'] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

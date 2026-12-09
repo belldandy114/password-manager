@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
 
-import { blankElement, cleanPageForWrite, normalizeMethodName, type PomPage } from '../pomModel';
+import {
+  RESERVED_NAMES, blankElement, cleanPageForWrite, normalizeMethodName, validatePage, type PomPage,
+} from '../pomModel';
 import { generatePageObject } from '../../../utils/codegen/pageobject';
+import { buildPomExport, parsePomImport } from '../../../utils/codegen/elementPaste';
 
 /**
  * 契约 §9 [C-110]（v18 / 裁定 J-13）：元素 `id` 的类型可选、**写入必填**，
@@ -108,7 +111,7 @@ describe('1.41.2 A-03：methodName 白名单透传（只在有值时写）', () 
     updatedAt: '2026-01-01T00:00:00.000Z',
   });
 
-  it('有值时透传（保留原值，写端不归一）', () => {
+  it('合法值原样留下（已归一的值再归一不变：幂等）', () => {
     const clean = cleanPageForWrite(draftWith2([
       { id: 'el-1', name: '账号', locator: '#account', kind: 'css', methodName: 'userName' },
     ]));
@@ -229,5 +232,234 @@ describe('1.41.2 A-03：保存后的 methodName 真的进了生成物', () => {
     expect(gen.ok).toBe(true);
     if (!gen.ok) return;
     expect(gen.files[0].content).toContain('public Locator accountInput()');
+  });
+});
+
+/* ================================================================
+   1.41.2（A-01 / 契约 D1-1、D1-4）：写端归一 —— cleanPageForWrite
+   自己调 normalizeMethodName，存的是**归一后**的值
+   ================================================================ */
+
+describe('1.41.2 A-01：写端归一后落库（不再只 trim）', () => {
+  const draft = (elements: PomPage['elements']): PomPage => ({
+    id: 'pom-1',
+    name: '登录页',
+    baseUrl: 'https://example.com/login',
+    className: '',
+    note: '',
+    elements,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  });
+
+  const writeOne = (methodName: unknown) => cleanPageForWrite(draft([
+    { id: 'el-1', name: '账号', locator: '#account', kind: 'css', methodName: methodName as string },
+  ])).elements[0];
+
+  it('AC-12② 口径：`  user_name ` → userName（不是 trim 后的原串 user_name）', () => {
+    expect(writeOne('  user_name  ').methodName).toBe('userName');
+  });
+
+  it('写端落库值 === normalizeMethodName 的 value（同一 pipeline，不是第二套）', () => {
+    for (const raw of ['  user_name  ', 'userName', 'user name', 'class', 'a-b-c']) {
+      const r = normalizeMethodName(raw);
+      expect(r.ok, `样本 ${raw} 应合法`).toBe(true);
+      expect(writeOne(raw).methodName, `raw=${raw}`).toBe(r.value);
+    }
+  });
+
+  it('非法值 #!# → 不落键（受控结果，绝不静默变成 value）', () => {
+    const el = writeOne('#!#');
+    expect('methodName' in el).toBe(false);
+    expect(el.methodName).toBeUndefined();
+    expect(normalizeMethodName('#!#').ok).toBe(false); // 前提：归一函数判它非法
+  });
+
+  it('非法值交给 validatePage 报错（写端不落键 + 保存入口被拦，两条腿都在）', () => {
+    const page = draft([
+      { id: 'el-1', name: '账号', locator: '#account', kind: 'css', methodName: '#!#' },
+    ]);
+    expect(validatePage(page, [])).toBe('第 1 个元素：方法名只能用英文标识符（字母开头，可含数字、_ 与 $）');
+    expect('methodName' in cleanPageForWrite(page).elements[0]).toBe(false);
+  });
+
+  it('归一是幂等的：连续两次写盘的值逐字相同', () => {
+    const once = cleanPageForWrite(draft([
+      { id: 'el-1', name: '账号', locator: '#account', kind: 'css', methodName: ' user_name ' },
+    ]));
+    const twice = cleanPageForWrite(once);
+    expect(twice.elements[0].methodName).toBe('userName');
+    expect(twice.elements[0].methodName).toBe(once.elements[0].methodName);
+  });
+
+  it('超长值不在写端落库（60 之上，归一函数判非法）', () => {
+    const el = writeOne('a'.repeat(61));
+    expect('methodName' in el).toBe(false);
+    expect(normalizeMethodName('a'.repeat(61)).error).toBe('方法名最多 60 个字符');
+  });
+
+  it('落库值直接进生成器时与写端显示一致（不再出现「库里 user_name / 生成物 userName」）', () => {
+    const clean = cleanPageForWrite(draft([
+      { id: 'el-1', name: '账号输入框', locator: '#account', kind: 'css', methodName: ' user_name ' },
+    ]));
+    const gen = generatePageObject({
+      className: 'LoginPage',
+      baseUrl: clean.baseUrl,
+      pageName: clean.name,
+      elements: clean.elements.map((el) => ({
+        name: el.name.trim(),
+        locator: el.locator,
+        kind: el.kind,
+        ...(el.methodName ? { methodName: el.methodName } : {}),
+      })),
+    });
+    expect(gen.ok).toBe(true);
+    if (!gen.ok) return;
+    expect(gen.files[0].content).toContain('public Locator userName()');
+  });
+});
+
+/* ================================================================
+   1.41.2（A-02 / 契约 D1-5）：validatePage 的四条 methodName 校验
+   ================================================================ */
+
+describe('1.41.2 A-02：validatePage 补齐 D1-5 四条', () => {
+  const pageWithEls = (els: PomPage['elements']): PomPage => ({
+    id: 'pom-1',
+    name: '登录页',
+    baseUrl: 'https://example.com/login',
+    className: '',
+    elements: els,
+    note: '',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  });
+
+  const one = (methodName: unknown): PomPage => pageWithEls([
+    { id: 'el-1', name: '账号', locator: '#account', kind: 'css', methodName: methodName as string },
+  ]);
+
+  it('① 非法标识符 → 逐字文案（无字母 / 纯符号）', () => {
+    for (const bad of ['#!#', '123', '###']) {
+      expect(validatePage(one(bad), []), `raw=${bad}`)
+        .toBe('第 1 个元素：方法名只能用英文标识符（字母开头，可含数字、_ 与 $）');
+    }
+  });
+
+  it('② 超长（> 60 码元）→ 逐字文案', () => {
+    expect(validatePage(one('a'.repeat(61)), [])).toBe('第 1 个元素：方法名最多 60 个字符');
+    expect(validatePage(one('a'.repeat(60)), [])).toBeNull(); // 边界：60 整合法
+  });
+
+  it('③ 同页重复（显式 vs 显式）→ 指出与第几个元素重复', () => {
+    const page = pageWithEls([
+      { id: 'el-1', name: '账号', locator: '#a', kind: 'css', methodName: 'user_name' },
+      { id: 'el-2', name: '账号2', locator: '#b', kind: 'css', methodName: 'userName' },
+    ]);
+    // 两个写法归一后是同一个标识符 → 必须报重复
+    expect(validatePage(page, [])).toBe('第 2 个元素：方法名与第 1 个元素重复（userName）');
+  });
+
+  it('③ 反例：不同方法名的同页元素不报错（不误伤）', () => {
+    const page = pageWithEls([
+      { id: 'el-1', name: '账号', locator: '#a', kind: 'css', methodName: 'userName' },
+      { id: 'el-2', name: '密码', locator: '#b', kind: 'css', methodName: 'passWord' },
+    ]);
+    expect(validatePage(page, [])).toBeNull();
+  });
+
+  it('④ 撞保留名 page → 逐字文案（保存侧就要拦，不能等生成时挤成 page2）', () => {
+    expect(validatePage(one('page'), []))
+      .toBe('第 1 个元素：方法名不能是 page / open（生成器的字段名与方法名）');
+  });
+
+  it('④ 撞保留名 open → 同一条文案（名字来自同一常量）', () => {
+    expect(RESERVED_NAMES).toEqual(['page', 'open']);
+    expect(validatePage(one('open'), []))
+      .toBe('第 1 个元素：方法名不能是 page / open（生成器的字段名与方法名）');
+  });
+
+  it('空串 / 纯空白 / undefined → 全部忽略（四条都不触发）', () => {
+    for (const blank of ['', '   ', undefined]) {
+      const page = pageWithEls([
+        { id: 'el-1', name: '账号', locator: '#a', kind: 'css', methodName: blank as string },
+        { id: 'el-2', name: '密码', locator: '#b', kind: 'css', methodName: blank as string },
+      ]);
+      expect(validatePage(page, []), `raw=${JSON.stringify(blank)}`).toBeNull();
+    }
+  });
+
+  it('撞保留名的文案与同页重复的文案是两条不同的话（语义不能混）', () => {
+    const dup = validatePage(pageWithEls([
+      { id: 'el-1', name: 'a', locator: '#a', kind: 'css', methodName: 'same' },
+      { id: 'el-2', name: 'b', locator: '#b', kind: 'css', methodName: 'same' },
+    ]), []);
+    const reserved = validatePage(one('page'), []);
+    expect(dup).not.toBe(reserved);
+    expect(dup).toContain('重复');
+    expect(reserved).toContain('不能是');
+  });
+});
+
+/* ================================================================
+   1.41.2（A-04）：导出 → 导入 → 再生成，显式方法名不丢
+   ================================================================ */
+
+describe('1.41.2 A-04：POM JSON 往返携带 methodName', () => {
+  it('buildPomExport → parsePomImport → generatePageObject 全链方法名不变', () => {
+    const page: PomPage = {
+      id: 'pom-1',
+      name: '登录页',
+      baseUrl: 'https://example.com/login',
+      className: '',
+      note: '',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      elements: [
+        { id: 'el-1', name: '账号输入框', locator: '#account', kind: 'css', methodName: 'user_name' },
+      ],
+    };
+    // 导出（走 cleanPageForWrite，值是归一后的 userName）
+    const file = buildPomExport([page], '2026-01-01T00:00:00.000Z');
+    const text = JSON.stringify(file);
+    // 导入
+    const parsed = parsePomImport(text);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.pages[0].elements[0].methodName).toBe('userName');
+    // 再生成：方法名来自显式值，不回落词表推断（账号输入框 → accountInput）
+    const gen = generatePageObject({
+      className: 'LoginPage',
+      baseUrl: parsed.pages[0].baseUrl,
+      pageName: parsed.pages[0].name,
+      elements: parsed.pages[0].elements.map((el) => ({
+        name: el.name.trim(),
+        locator: el.locator,
+        kind: el.kind,
+        ...(el.methodName ? { methodName: el.methodName } : {}),
+      })),
+    });
+    expect(gen.ok).toBe(true);
+    if (!gen.ok) return;
+    expect(gen.files[0].content).toContain('public Locator userName()');
+    expect(gen.files[0].content).not.toContain('public Locator accountInput()');
+  });
+
+  it('导入侧对非法 methodName 不炸：忽略该键并压一条 warning（不静默、也不写脏值）', () => {
+    const text = JSON.stringify({
+      format: 'pom-element-lib',
+      version: 1,
+      exportedAt: '2026-01-01T00:00:00.000Z',
+      baseUrl: 'https://example.com/login',
+      pomPages: [{
+        id: 'pom-1',
+        name: '登录页',
+        baseUrl: 'https://example.com/login',
+        elements: [{ id: 'el-1', name: '账号', locator: '#account', kind: 'css', methodName: '#!#' }],
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      }],
+    });
+    const parsed = parsePomImport(text);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.pages[0].elements[0].methodName).toBeUndefined();
+    expect(parsed.warnings.join('\n')).toContain('methodName');
   });
 });

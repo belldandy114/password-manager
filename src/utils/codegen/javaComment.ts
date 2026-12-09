@@ -34,5 +34,42 @@ export function javaComment(raw: unknown, max = 200): string {
   const s = String(raw ?? '')
     .replace(/\\/g, '\\\\')
     .replace(/\r\n|\r|\n/g, ' ');
-  return s.split('*/').join('* /').slice(0, max);
+  return safeCut(s.split('*/').join('* /'), max);
+}
+
+/**
+ * 截断到 `max`，但**不切出半个转义**（1.41.2 / SEC-R3-11）。
+ *
+ * 为什么截断之后还要再修一刀：`slice(0, max)` 会无视字符边界，直接切在转义序列中间。
+ * 两条要修的可达形态：
+ *
+ * ① **孤立反斜杠结尾**（真的会发生）：转义把每个 `\` 变成 `\\`，`max` 正好落在这一对中间时，
+ *    输出尾部留下一个落单的反斜杠 —— 它和后面拼上的 `u`（下一段文案里恰好有）就会组成
+ *    一个真正的 unicode 转义起点。退到这一对之前最稳。
+ * ② **半个 unicode 转义**（防御性）：尾部形如 `\u` + 0..3 位十六进制、且那个 `\` 未被转义
+ *    （前面有偶数个反斜杠），javac 会报 `illegal unicode escape`，生成物编译失败。
+ *
+ * 关于 ② 的说明（别被它骗了）：本函数**先转义反斜杠再截断**，而截断取的是前缀，
+ * 所以「保留 `u` 却切掉它前面的反斜杠」在结构上不可能发生；等长替换也不改变奇偶。
+ * 也就是说 ② 在当前管线下不可达 —— 这一支是**防御**（万一将来有人把转义挪到截断之后，
+ * 或者 max 的语义被改成「从尾部裁」）。单测锁的是「输出里不存在半个转义」这条不变量本身。
+ *
+ * @param s   已转义、已压平换行的注释体
+ * @param max 长度上限（码元）
+ */
+function safeCut(s: string, max: number): string {
+  let out = s.slice(0, max);
+  // ② 半个 unicode 转义：`\u` + 0..3 位十六进制结尾，且反斜杠未被转义（前面偶数个 `\`）
+  for (;;) {
+    const m = /\\u[0-9a-fA-F]{0,3}$/.exec(out);
+    if (!m) break;
+    const at = out.length - m[0].length;
+    let escaped = 0;
+    while (at - 1 - escaped >= 0 && out[at - 1 - escaped] === '\\') escaped += 1;
+    if (escaped % 2 === 1) break; // 已是被转义的字面 `\u`，安全
+    out = out.slice(0, at);
+  }
+  // ① 落单的反斜杠结尾：退掉它（转义对只可能被切成「一个」；完整的 `\\` 对必须保留）
+  if (/(?<!\\)\\$/.test(out)) out = out.slice(0, -1);
+  return out;
 }

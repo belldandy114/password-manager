@@ -14,6 +14,10 @@ import type { PomLocatorKind } from '../../utils/codegen/pageobject';
 // 1.41.2（F2 / 契约 D1-2）：methodName 的切词与标识符归一复用生成器同一套实现，
 // 不在这里写第二份 —— 否则「弹层里看到的名字」与「生成物里的名字」会分叉。
 import { camelCase, javaIdentifier } from '../../utils/codegen/escape';
+// 1.41.2（A-02 / A-10）：生成器保留名（`page` / `open`）的**唯一真源**。
+// 保存侧（本文件的 `validatePage` D1-5 第 ④ 条）与生成侧（`pageobject.ts` 的 pass0 预占）
+// 必须看同一份清单：各抄一份的话，加一个保留名就会出现「保存放行、生成时被挤成 name2」。
+import { RESERVED_NAMES, RESERVED_NAMES_TEXT, isReservedName } from '../../utils/codegen/reservedNames';
 
 /* ================================================================
    类型（与契约 §1.2 的 pomPages / PomElement 字段一一对应）
@@ -67,9 +71,11 @@ export interface PomElementRow {
    * - 有值 → 白名单透传，生成器把它当第一优先级；
    * - 空串 / 纯空白 / undefined → 等价于「回到自动推断」，**不写这个键**。
    *
-   * 为什么不在这里归一：归一是写端的职责且要用 `hasLetter` 闸门（契约 D1-2），
-   * 本字段的写入路径是 `ElementLibTab` 的弹层 —— 它在提交时就调 `normalizeMethodName`，
-   * `cleanPageForWrite` 只负责「有值就原样带过去」，避免两处各归一一次而分叉。
+   * **归一在写端（本文件的 `cleanPageForWrite`）做且只做一次**（契约 D1-1 / D1-4）：
+   * 落库的值一定是 `normalizeMethodName(...).value` 那种合法 Java 标识符
+   * （`'  user_name  '` → `'userName'`），非法值不落键、由 `validatePage` 统一报错。
+   * 弹层（`ElementTable`）也调同一个函数只是为了**即时反馈**，不是第二条归一逻辑 ——
+   * 库外入口（POM JSON 导入 / 老库 / 脚本直调）因此与界面走完全相同的口径。
    */
   methodName?: string;
 }
@@ -104,6 +110,14 @@ export const KINDS: ReadonlyArray<{ id: PomLocatorKind; label: string }> = POM_L
 
 /** kind 归一（[A0-3]）：脏值 / 缺值 / 大小写与空白差异一律当 `css`，与生成器、主进程同一函数 */
 export { normalizeLocatorKind };
+
+/**
+ * 1.41.2（A-02）：保留名清单**只再导出，不重新定义**。
+ *
+ * 真源在 `utils/codegen/reservedNames.ts`（生成侧 pass0 预占与保存侧 `validatePage` 共用），
+ * 这里导出只是让单测与 UI 能从同一处 import —— 出现第二处 `['page', 'open']` 字面量即不通过。
+ */
+export { RESERVED_NAMES };
 
 /**
  * 1.39.0（⑥-01 / ⑥-04）：定位器优先级与 baseUrl 归一**只有一份实现**（在 `utils/codegen/pageobject.ts`），
@@ -197,18 +211,72 @@ export function validatePage(draft: PomPage, all: PomPage[]): string | null {
 
   if (draft.elements.length > MAX_ELEMENTS) return `单个页面最多 ${MAX_ELEMENTS} 个元素`;
 
+  /**
+   * 本页已出现的**显式**方法名 → 它是第几个元素（1 基）。
+   *
+   * 只收显式 `methodName`：D1-5 第 ③ 条说的是「同页重复（显式 vs 显式）」——
+   * 用户没写名字的那些元素由生成器推断（`button` / `button2`…），推断撞名是既有的
+   * 「元素名重复」告警，不是保存期错误，混进来会变成「新建一页就红」。
+   */
+  const explicitMethodAt = new Map<string, number>();
+
   for (let i = 0; i < draft.elements.length; i += 1) {
     const el = draft.elements[i];
     const at = `第 ${i + 1} 个元素`;
     if (!el.name.trim()) return `${at}：名称不能为空`;
     if (el.name.trim().length > 60) return `${at}：名称最多 60 个字符`;
-    if (!el.locator.trim()) return `${at}：定位器不能为空`;
-    if (el.locator.length > 500) return `${at}：定位器最多 500 个字符`;
     // [A0-3]：脏 kind（缺失 / 空串 / 大小写 / 未收录）先归一成 `css`，再往下校验。
     // 老库里的元素因此「打开即可保存」，而不是被拦在「定位器类型无效」——
     // 归一后理论上不可能非法，下面那行保留为**防御性断言**（[A0-4] 的原话：归一后仍非法理论上不可达）。
     const kind = normalizeLocatorKind(el.kind);
     if (!KINDS.some((k) => k.id === kind)) return `${at}：定位器类型无效`;
+    /*
+     * 1.41.2（R2-04 / K-16、K-17）：testid 走与**生成器 / 试跑 / 点验**完全同一条五步顺序：
+     *
+     *   kind 归一 → testid 归一 → 判空 → 计长（500，按**归一后**的串）→ 判「还像选择器」
+     *
+     * 以前写端是「先判原串非空、再按原串计长、再归一、最后只判 `[`/`]`/`=`」，于是两条可复现偏差：
+     * ① `[data-testid=" "]` 归一后是**空串**、正则也不命中 → 保存成功（**假绿**），
+     *    而试跑/点验拿同一输入返回 `emptyLocator`；
+     * ② `[data-testid="<495 字符>"]`（原串 511）→ 写端按原串判「定位器最多 500 个字符」**拒绝**（**假红**），
+     *    而三条消费通道都按归一后的 495 通过（K-17 已把长度口径改成「计归一后的串」）。
+     *
+     * 现在 `value` 就是消费侧真正拿去用的那串：非 testid 保持原样（口径不变），
+     * testid 用它做空值 / 长度 / 形态三项判断 —— 写端与消费侧不再各有一套。
+     */
+    const isTestId = kind === 'testid';
+    const locatorValue = isTestId ? normalizeTestId(el.locator) : el.locator;
+    if (!locatorValue.trim()) {
+      return isTestId ? `${at}：testid 属性值不能为空（如 captcha）` : `${at}：定位器不能为空`;
+    }
+    if (locatorValue.length > 500) return `${at}：定位器最多 500 个字符`;
+
+    /*
+     * 1.41.2（A-02 / 契约 D1-5）：显式方法名的四条保存期校验。
+     * 顺序写死：非法标识符 → 超长 → 同页重复 → 撞保留名。
+     *
+     * 为什么必须在**保存侧**拦，而不是留给生成器改名：
+     * 弹层填 `page` 时 `normalizeMethodName('page')` 是合法的（`page` 确是合法 Java 标识符），
+     * 于是保存成功，生成时被 pass0 挤成 `page2()` 并压一条告警 —— 用户看到的是「我写 page、
+     * 生成物是 page2」，两边不一致且不可控（契约 D1-9 明确放弃这个备选）。保存时就拒绝最省事。
+     *
+     * 空串 / 纯空白 / undefined = 未指定，四条全不触发（用户清空输入框就是要回到自动推断）。
+     */
+    const rawMethod = String(el.methodName ?? '').trim();
+    if (rawMethod) {
+      const m = normalizeMethodName(rawMethod);
+      // ① 非法标识符 / ② 超长：文案由归一函数产出（同一处定义，这里不再抄一遍）
+      if (!m.ok) return `${at}：${m.error}`;
+      // ③ 同页重复（显式 vs 显式）：指出与第几个元素撞，用户才找得到另一条
+      const dupAt = explicitMethodAt.get(m.value);
+      if (dupAt) return `${at}：方法名与第 ${dupAt} 个元素重复（${m.value}）`;
+      // ④ 撞生成器保留名（`page` 字段名 / `open` 方法名）：保存侧就拦
+      if (isReservedName(m.value)) {
+        return `${at}：方法名不能是 ${RESERVED_NAMES_TEXT}（生成器的字段名与方法名）`;
+      }
+      explicitMethodAt.set(m.value, i + 1);
+    }
+
     if (kind === 'pw') {
       // 1.36.0（B6）：pw 存的是一行 JS 链，换行/控制字符会让它落库后既生成不了 Java
       // 也没法在预览表里等宽显示（文案逐字定稿，见渲染层契约 §6.1）。
@@ -226,9 +294,9 @@ export function validatePage(draft: PomPage, all: PomPage[]): string | null {
       if (!String(el.role ?? '').trim()) return `${at}：role 定位器必须填写 role 名称`;
       if (String(el.role).length > 40) return `${at}：role 名称最多 40 个字符`;
     }
-    if (kind === 'testid') {
+    if (isTestId) {
       /*
-       * 1.41.1（评审 K-02 / K-03）：testid 的**保存前**校验。
+       * 1.41.1（评审 K-02 / K-03）：testid 的**保存前**校验（第 ⑤ 步：判「还像选择器」）。
        *
        * 背景：`normalizeTestId` 会把 `[data-testid="x"]` 剥成 `x`，这没问题；
        * 但它剥不了的写法（`[data-test-id="x"]` 这种别名、`div[data-testid=x]`、值里带 `]`）
@@ -239,9 +307,7 @@ export function validatePage(draft: PomPage, all: PomPage[]): string | null {
        * 而不是等他生成完、跑完、发现不命中再回来查。
        * 判据用「归一后仍含 `[` / `]` / `=`」——真正的 testid 值不会含这三个字符。
        */
-      const rawValue = String(el.locator).trim();
-      const normalized = normalizeTestId(rawValue);
-      if (/[[\]=]/.test(normalized)) {
+      if (/[[\]=]/.test(locatorValue)) {
         return `${at}：testid 只填属性值（如 captcha），不要填选择器；若页面用的不是 data-testid 属性，请改用 css 类型`;
       }
     }
@@ -366,37 +432,48 @@ export function cleanPageForWrite(draft: PomPage): PomPage {
     baseUrl: draft.baseUrl.trim(),
     className: (draft.className || '').trim(),
     note: (draft.note || '').trim(),
-    elements: draft.elements.map((el) => ({
-      id: el.id ? String(el.id) : newId('el-'), // [C-110] ②：透传，不许写 undefined / 空串
-      name: el.name.trim(),
-      locator: el.locator, // [C-27]：定位器原样存，转义只在生成器里做
-      // t26（AR-7）：**写端也归一 kind**。以前这里写 `kind: el.kind` 原样透传，脏值（`'CSS'` /
-      // `'foo'` / `''` / undefined）会原样落库，只能等下次读出来由 `normalizeLocatorKind` 兜底 ——
-      // 同一份脏数据在库里躺着，任何直接读 vault 的地方（导出 / 备份比对 / 未来的消费者）都得再归一一次。
-      // 写端一处收口更省事，且与 [A0-3] 的口径完全一致（用同一个函数，不新写第二套判定）。
-      // 注意 `el.kind === 'role'` 那个判断仍看**原值**：脏值本来就不是 role，归一后也不会变成 role，
-      // 所以两个分支不会因为归一而错位。
-      kind: normalizeLocatorKind(el.kind),
-      ...(el.kind === 'role' ? { role: String(el.role ?? '').trim() } : {}),
-      // 1.36.0（B6）：来源必须透传（漏它 = 保存一次就把「粘贴导入 / 手工添加」洗成 `—`）。
-      // 用条件展开而不是 `source: el.source`：历史元素没有这个字段时不该多出一个永远空的键。
-      ...(el.source ? { source: el.source } : {}),
-      // 1.36.0（B8）：试跑结果同样只在**有值**时才写（`hitCount: 0` 是有效值，不能用真值判断）。
-      ...(typeof el.hitCount === 'number' ? { hitCount: el.hitCount } : {}),
-      ...(el.checkedAt ? { checkedAt: el.checkedAt } : {}),
+    elements: draft.elements.map((el) => {
       /*
-       * 1.41.2（F2 / 台账 12）：显式方法名透传 —— **只在有值时写**。
+       * 1.41.2（A-01 / 契约 D1-1 + D1-4）：**写端就归一**，落库的是合法 Java 标识符。
        *
-       * 用条件展开而不是 `methodName: el.methodName`：后者会给老元素多出一个
-       * `methodName: undefined`（序列化后是缺失，但 `'methodName' in el` 为 true），
-       * 与「可选 + 空值语义 = 未指定」冲突，也让幂等断言多出一个恒真的键。
+       * 以前这里只 `trim()` 后原样落库，归一被挪到弹层（`ElementTable` 的
+       * `normalizeMethodName`）—— 于是归一 pipeline 从 1 处变 2 处且**行为不同**：
+       * 弹层拒绝非法值，而任何**非弹层写入**（POM JSON 导入、老库、脚本/测试直调本函数）
+       * 都能把 `#!#` 这类脏值落库，生成侧再 `javaIdentifier(camelCase(x))` 把它静默变成
+       * `value()` —— 正是契约 D1-2 第 ③ 步专门论证要避免的 K-01 型误伤。
        *
-       * trim 后为空（`''` / `'   '`）同样视为「未指定」：用户清空弹层输入框就是想回到自动推断，
-       * 那个意图必须能实现（契约 D1-3：空串 = 忽略，非空但非法 = 拒绝）。
+       * 现在两条路都走同一个 `normalizeMethodName`：
+       * - `ok` 且非空 → 写**归一值**（`'  user_name  '` → `'userName'`，AC-12② 口径）；
+       * - `ok` 但为空（空串 / 纯空白 / undefined）→ 不写这个键 = 「回到自动推断」（D1-3）；
+       * - `!ok`（非法 / 超长）→ **不落键**，由 `validatePage` 在保存入口统一报错。
+       *   为什么不在写端抛：本函数是纯白名单，调用方（保存 / 导入 / 脚本）已有各自的错误出口；
+       *   写端静默丢一个非法值比把 `value` 落库安全得多，且保存路径一定会先过 `validatePage`。
        */
-      ...(String(el.methodName ?? '').trim() ? { methodName: String(el.methodName).trim() } : {}),
-      ...(el.note ? { note: el.note } : {}),
-    })),
+      const method = normalizeMethodName(el.methodName);
+      return {
+        id: el.id ? String(el.id) : newId('el-'), // [C-110] ②：透传，不许写 undefined / 空串
+        name: el.name.trim(),
+        locator: el.locator, // [C-27]：定位器原样存，转义只在生成器里做
+        // t26（AR-7）：**写端也归一 kind**。以前这里写 `kind: el.kind` 原样透传，脏值（`'CSS'` /
+        // `'foo'` / `''` / undefined）会原样落库，只能等下次读出来由 `normalizeLocatorKind` 兜底 ——
+        // 同一份脏数据在库里躺着，任何直接读 vault 的地方（导出 / 备份比对 / 未来的消费者）都得再归一一次。
+        // 写端一处收口更省事，且与 [A0-3] 的口径完全一致（用同一个函数，不新写第二套判定）。
+        // 注意 `el.kind === 'role'` 那个判断仍看**原值**：脏值本来就不是 role，归一后也不会变成 role，
+        // 所以两个分支不会因为归一而错位。
+        kind: normalizeLocatorKind(el.kind),
+        ...(el.kind === 'role' ? { role: String(el.role ?? '').trim() } : {}),
+        // 1.36.0（B6）：来源必须透传（漏它 = 保存一次就把「粘贴导入 / 手工添加」洗成 `—`）。
+        // 用条件展开而不是 `source: el.source`：历史元素没有这个字段时不该多出一个永远空的键。
+        ...(el.source ? { source: el.source } : {}),
+        // 1.36.0（B8）：试跑结果同样只在**有值**时才写（`hitCount: 0` 是有效值，不能用真值判断）。
+        ...(typeof el.hitCount === 'number' ? { hitCount: el.hitCount } : {}),
+        ...(el.checkedAt ? { checkedAt: el.checkedAt } : {}),
+        // 1.41.2（A-01）：只在归一后**有值**时写 —— 老元素不会多出一个 `methodName: undefined`
+        // （序列化后是缺失，但 `'methodName' in el` 为 true，与「可选 + 空值 = 未指定」冲突）。
+        ...(method.ok && method.value ? { methodName: method.value } : {}),
+        ...(el.note ? { note: el.note } : {}),
+      };
+    }),
     // 1.39.0（⑥-06）：等待策略是**可选**字段，只有显式 'load' 才落库（缺省不写 = 老数据字节不变）
     ...(draft.waitPolicy === 'load' ? { waitPolicy: 'load' as const } : {}),
     updatedAt: new Date().toISOString(),

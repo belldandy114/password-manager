@@ -73,9 +73,15 @@ export interface HitBudget {
   query: number;
 }
 
-/** 校验结果：错误一律返回、不抛 */
+/**
+ * 校验结果：错误一律返回、不抛。
+ *
+ * 1.41.2（评审 A-05 / R2-03）：成功分支**多一个 `warnings: string[]`** —— testid 剥失败且形似时
+ * 压的那条提示。字段**必有**，没有告警时是 `[]`（不是 undefined、不是缺失）；
+ * `hit-session.js` 的 `handle()` 三个 op 都原样带给渲染层。
+ */
 export type HitValidateResult =
-  | { ok: true; op: HitOp; plan: HitPlan | null }
+  | { ok: true; op: HitOp; plan: HitPlan | null; warnings: string[] }
   | { ok: false; error: string; code: string };
 
 /** 入参（与 src/types.ts 的 ElHitTestInput 同形；这里不 import 渲染层类型，保持单向） */

@@ -13,9 +13,20 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { generatePageObject, normalizeTestId } from '../pageobject';
+import { TEST_ID_SELECTOR_SOURCE, generatePageObject, normalizeTestId } from '../pageobject';
 import { buildTrialScript, normalizeTestId as cjsNormalizeTestId } from '../../../../electron/element-args.js';
+
+/**
+ * 1.41.2（R2-13）：源文本读取一律**按本文件位置**定位仓库根，不用 `process.cwd()`。
+ *
+ * 原来 `path.join(process.cwd(), rel)` 只在「vitest 从仓库根跑」时成立；
+ * 从子目录或 IDE 单文件跑会抛 `ENOENT`，报错指向测试自身而不是被测代码 ——
+ * 诊断成本全落在最不需要花时间的地方。`elementArgs.test.ts` 已按同一形状改过，这里对齐。
+ */
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+const readSrc = (rel: string): string => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
 describe('normalizeTestId：两种写法都剥成值', () => {
   it('值写法原样（trim）返回', () => {
@@ -99,14 +110,19 @@ describe('parity：TS 生成器与 CJS 主进程同一份语义', () => {  /*
    * 只读源码文本、不执行——两个文件都是纯文本正则定义，可机械比对。
    */
   it('正则源串逐字相同（漂移门：两边同时改错也要红）', () => {
-    const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
     const pick = (text: string, file: string) => {
       const m = /const TEST_ID_SELECTOR_RE = (\/.*?\/[a-z]*);/.exec(text);
       if (!m) throw new Error(`${file} 里找不到 TEST_ID_SELECTOR_RE 的定义`);
       return m[1];
     };
-    const tsSrc = pick(read('src/utils/codegen/pageobject.ts'), 'pageobject.ts');
-    const jsSrc = pick(read('electron/element-args.js'), 'element-args.js');
+    /*
+     * 1.41.2（A-09）：渲染层这边**不再读源码**，直接用 `pageobject.ts` 导出的
+     * `TEST_ID_SELECTOR_SOURCE`（契约 D3-7 的定值就是这个导出）。
+     * 以前靠 `readFileSync` 抓源串，效果等价但属未登记的实现偏离 ——
+     * 读者按契约找这个导出会找不到。CJS 侧仍在 `electron/`（本任务不改），只能读源文本。
+     */
+    const tsSrc = `/${TEST_ID_SELECTOR_SOURCE}/i`;
+    const jsSrc = pick(readSrc('electron/element-args.js'), 'element-args.js');
     expect(jsSrc).toBe(tsSrc);
     // 顺带把语义也钉住：只认 data-testid，不吃 data-test-id 别名（K-03）
     expect(tsSrc).toContain('data-testid');
@@ -241,7 +257,7 @@ describe('K-04 文案逐字 parity：渲染层与主进程同源（A-09 的债�
    * 做法照 A-09：**读 CJS 源文本**取 `TEST_ID_LOOKALIKE_MSG` 的函数体模板，
    * 再与渲染层对同样本产出的告警做逐字比对。
    */
-  const readSrc = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+  /* 读取基准已提到文件顶部（R2-13：不依赖 process.cwd()），这里直接用 `readSrc`。 */
 
   /** 从 CJS 源里取 `TEST_ID_LOOKALIKE_MSG` 的模板串（`${loc}` 换成样本值） */
   function cjsLookalikeMsg(): string {

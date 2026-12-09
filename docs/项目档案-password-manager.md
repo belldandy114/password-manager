@@ -23,9 +23,14 @@
 | 验收口径 | `docs/验收口径-元素库-1.41.2.md` | 30 条判定行 AC-01…AC-30 + 门清单 G-1…G-9 |
 | 交付说明 | `docs/交付-元素库-1.41.2.md` | 四段式 + 证据块 |
 | 界面门豁免表 | `scripts/ui-geometry-waiver-el-steps.md` | settled 4 条 / paste-dialog 9 条，按面取表 |
-| 证据目录 | `docs/证据-元素库-1.41.2/` | golden 1.40 对照 6 份 + probe 6 份 + 草稿 |
+| 证据目录 | `docs/证据-元素库-1.41.2/` | golden 1.40 对照 6 份 + probe 6 份 + 红绿证据（X2/X3/X4）+ 草稿（`_归档/`） |
+| 修订台账（1.41.2 评审闭环） | `docs/修订台账-元素库-1.41.2-评审闭环.md` | 三角色评审 36 条（arch 12 不通过 / code 13 / security 11）逐条处置 + 4 条裁定 |
 
 ## 三、验收凭据（gate-evidence）
+
+<!-- gate-evidence kind=revision-ledger preset=0.1.50 artifact=docs/修订台账-元素库-1.41.2-评审闭环.md red=0 yellow=0 at=2026-12-09T09:30:00+08:00 -->
+
+<!-- gate-evidence kind=redgreen-evidence preset=0.1.50 artifact=docs/证据-元素库-1.41.2/红绿证据-X2-pomModel.md red=0 yellow=0 at=2026-12-09T09:50:00+08:00 -->
 
 <!-- gate-evidence kind=delivery preset=0.1.50 artifact=docs/交付-元素库-1.41.2.md red=0 yellow=0 at=2026-12-08T18:30:00+08:00 -->
 

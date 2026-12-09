@@ -253,7 +253,7 @@ describe('A-04 / K-07：显式名先预占，后缀不跟表内位置走', () =>
     ]);
     expect(names).toEqual(['button', 'button3', 'button2']);
     expect(names).not.toContain('button22');
-    // 只有被挤开的那一条产生重复告警
+    // 只有被挤开的那一条产生重复告警（推断名之间撞名 → 「元素名重复」，与保留名无关）
     expect(warnings.filter((w) => w.includes('元素名重复'))).toHaveLength(1);
   });
 
@@ -340,7 +340,8 @@ describe('A-04 / K-07：显式名先预占，后缀不跟表内位置走', () =>
       { name: 'x', locator: '#a', kind: 'css', methodName: 'open' },
     ]);
     expect(names).toEqual(['open2']);
-    expect(warnings.join('\n')).toContain('显式方法名重复');
+    // R2-05 / A-10：撞保留名 ≠ 显式重复，已拆成独立文案（语义不能混）
+    expect(warnings.join('\n')).toContain('保留名');
     expect((content.match(/public void open\(\)/g) || [])).toHaveLength(1);
   });
 
@@ -367,7 +368,8 @@ describe('A-05：url 不再被当冲突名预占', () => {
       { name: 'open', locator: '#o', kind: 'css' },
     ]);
     expect(names).toEqual(['url', 'open2']);
-    expect(warnings.filter((w) => w.includes('元素名重复'))).toHaveLength(1);
+    // R2-05 / A-10：推断名撞保留名走「保留名」文案，不再报成「元素名重复」
+    expect(warnings.filter((w) => w.includes('保留名'))).toHaveLength(1);
   });
 });
 
@@ -581,3 +583,124 @@ describe('SEC-03：敏感片段压 warning 且不改写生成物原串', () => {
   });
 });
 
+
+/* ================================================================
+   1.41.2 补修（队长复核后新增）：R2-01 / R2-02 / R2-05 / R2-06 / R2-07 / SEC-R3-04 / SEC-R3-05
+   ================================================================ */
+
+describe('R2-02：显式 methodName 也走 finishBase（hasLetter 闸门 + 200 截断 + 截断告警）', () => {
+  it('无字母的显式名「###」不静默变成 element / value，且必须压一条告警', () => {
+    const { names, warnings } = genOf([
+      { name: '账号', locator: '#account', kind: 'css', methodName: '###' },
+    ]);
+    // 回落元素名推断（account），不是无信息量且无告警的 element / value
+    expect(names[0]).toBe('account');
+    expect(names[0]).not.toMatch(/^(element|value)$/);
+    expect(warnings.join('\n')).toContain('不含字母');
+  });
+
+  it('超长显式名（260 码元）→ 截断到 200 码元 + 一条截断告警', () => {
+    const { names, warnings } = genOf([
+      { name: '账号', locator: '#account', kind: 'css', methodName: 'a'.repeat(260) },
+    ]);
+    expect(names[0].length).toBe(200);
+    expect(warnings.join('\n')).toContain('已截断');
+  });
+});
+
+describe('R2-05 / A-10：撞保留名与「显式方法名重复」是两条不同文案', () => {
+  it('显式写保留名 open → 文案说「与生成器保留名冲突」，不说「重复」', () => {
+    const { names, warnings } = genOf([
+      { name: 'x', locator: '#a', kind: 'css', methodName: 'open' },
+    ]);
+    expect(names).toEqual(['open2']);
+    const line = warnings.find((w) => w.includes('open2')) || '';
+    expect(line).toContain('保留名');
+    expect(line).not.toContain('重复');
+  });
+
+  it('两条都显式写 dup → 才是「显式方法名重复」', () => {
+    const { warnings } = genOf([
+      { id: 'a', name: '甲', locator: '#a', kind: 'css', methodName: 'dup' },
+      { id: 'b', name: '乙', locator: '#b', kind: 'css', methodName: 'dup' },
+    ]);
+    const line = warnings.find((w) => w.includes('dup2')) || '';
+    expect(line).toContain('显式方法名重复');
+    expect(line).not.toContain('保留名');
+  });
+
+  it('推断名撞保留名 → 也说「保留名」，不说「元素名重复」', () => {
+    const { names, warnings } = genOf([{ name: 'open', locator: '#o', kind: 'css' }]);
+    expect(names).toEqual(['open2']);
+    const line = warnings.find((w) => w.includes('open2')) || '';
+    expect(line).toContain('保留名');
+    expect(line).not.toContain('元素名重复');
+  });
+});
+
+describe('R2-06：token 扫描预算不再静默丢尾部（499 字符 locator）', () => {
+  it('499 字符 locator（494 个不可识别符号 + login）→ 尾部 token 仍被取到', () => {
+    const locator = '·'.repeat(494) + 'login';
+    expect(locator.length).toBe(499); // 未超过 500 的既有上限
+    expect(one({ name: '', locator, kind: 'text' })).toBe('login');
+  });
+});
+
+describe('R2-07：单字词残余判据统一为「后续不是 ASCII/数字且不是串尾」', () => {
+  it('「行（」不得得到 row（后续是标点 → 单字不成词）', () => {
+    const { names } = genOf([{ name: '行（', locator: 'div', kind: 'css' }]);
+    expect(names[0]).not.toMatch(/^row/);
+  });
+
+  it('「行号」落 kind 名（已接受的退化：宁可退化也不误吃 row）', () => {
+    expect(one({ name: '行号', locator: 'div', kind: 'css' })).toBe('css');
+  });
+
+  it('回归：「表格行」仍是 tableRow、「行」单独仍是 row', () => {
+    expect(one({ name: '表格行', locator: 'div.x', kind: 'css' })).toBe('tableRow');
+    expect(one({ name: '行', locator: 'div.x', kind: 'css' })).toBe('row');
+  });
+});
+
+describe('R2-01：role 元素「元素名与 roleName 都为空」不得生成 setName("")', () => {
+  it('{name:"", roleName:"", kind:"role"} → 无 setName("")，仍产出 getByRole(...)', () => {
+    const { content } = genOf([{ name: '', locator: 'button', kind: 'role', roleName: '' }]);
+    expect(content).not.toContain('setName("")');
+    expect(content).toContain('page.getByRole(');
+  });
+
+  it('对照组：roleName 非空时照旧 setName(...)', () => {
+    const { content } = genOf([{ name: '登录按钮', locator: 'button', kind: 'role', roleName: '登录' }]);
+    expect(content).toContain('setName("登录")');
+  });
+});
+
+describe('SEC-R3-04 / SEC-R3-05：warnSensitive 扩字段 + 文案脱敏（不带出原文）', () => {
+  it('baseUrl 带 userinfo（https://us3r:pw@host/x）→ 压一条敏感告警，且文案不含原文片段', () => {
+    const { warnings } = genOf(
+      [{ name: '账号', locator: '#a', kind: 'css' }],
+      { baseUrl: 'https://us3r:pw@host.example.com/x' },
+    );
+    const line = warnings.find((w) => w.includes('敏感')) || '';
+    expect(line, 'baseUrl 的 userinfo 必须告警').toBeTruthy();
+    expect(line).toContain('baseUrl');
+    // SEC-R3-05：文案不得带出原文敏感片段
+    expect(line).not.toContain('us3r');
+    expect(line).not.toContain('pw@');
+  });
+
+  it('note / roleName 里的 IP 也压告警，且文案不带出地址原文', () => {
+    const { warnings } = genOf([
+      { name: '账号', locator: '#a', kind: 'css', roleName: 'r', note: '入口 192.0.2.44' },
+    ]);
+    const line = warnings.find((w) => w.includes('敏感')) || '';
+    expect(line).toBeTruthy();
+    expect(line).toContain('note');
+    expect(line).not.toContain('192.0.2.44');
+  });
+
+  it('干净输入不误报', () => {
+    const { warnings } = genOf([{ name: '登录按钮', locator: '#login', kind: 'css', note: '正常备注' }]);
+    expect(warnings.join('\n')).not.toContain('敏感');
+  });
+});
