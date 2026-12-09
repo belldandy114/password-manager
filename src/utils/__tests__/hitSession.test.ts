@@ -278,14 +278,17 @@ describe('hit-session · B-1 修复：生产接线必须给真 spawn / spawnSync
     // 外部命令超时说明：isPidAlive 内部每次 `spawnSync('tasklist')` 的 timeout=3000ms，
     // 全量并发下本机偶发 ETIMEDOUT（实测日志：STATUS null / ERR Error: spawnSync tasklist ETIMEDOUT / OUT ""）。
     // 这是环境抖动不是产品缺陷：活 pid 最多探测 3 次（≤9s），再加 1 次 999999 反例（≤3s），
-    // 最坏约 12s；用例单列 15s 超时，避免被 vitest 默认 5s 误杀。三次仍假才失败，真回归照抓。
+    // 最坏约 12s。
+    // 1.43.0 实测：全量 161 个 worker 并发时这条跑到 **20.5s** 被判超时（不是断言失败，
+    // 是 15s 的上限先到）—— 每次 spawnSync 都在和 160 个兄弟进程抢 CPU。上限放到 45s：
+    // 正常机器仍是 1~2s 返回，只有真回归（三个探测全假 / 判死失效）才会一直等到超时。
     let alive = false;
     for (let i = 0; i < 3 && !alive; i += 1) alive = isPidAlive(process.pid);
     expect(alive, 'tasklist 连续 3 次超时/查无此进程，活 pid 判活失败').toBe(true);
     // 999999 基本不可能存在；关键是它会返回 tasklist 的 INFO 提示行，
     // 而这行**不再**被当成进程名（B-2 根因）。
     expect(isPidAlive(999999)).toBe(false);
-  }, 15000);
+  }, 45000);
 });
 
 describe('hit-session · B-2 修复：stop 在 L1 之后进程已不在 → stopped:true / killed:false', () => {
