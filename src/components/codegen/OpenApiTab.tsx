@@ -11,7 +11,7 @@ import { useState, useMemo, useCallback } from 'react';
 import { Panel, Empty, Field, BusyProgress, Icons } from '../ui';
 import { ElGroup } from './elGroup';
 import { parseOpenApi } from '../../utils/openapi';
-import { generateRestAssured } from '../../utils/codegen/restassured';
+import { generateRestAssured, type AppStage } from '../../utils/codegen/restassured';
 import type { GeneratedFile } from '../../utils/codegen/escape';
 import type { OpenApiParseOk } from '../../utils/openapi';
 import type { RestAssuredInput } from '../../utils/codegen/restassured';
@@ -28,6 +28,11 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
   /** 这份文本是从哪来的（文件名 + 大小），粘贴时显示「粘贴的文本」 */
   const [source, setSource] = useState('');
   const [parsed, setParsed] = useState<OpenApiParseOk | null>(null);
+  /**
+   * A4：每个接口归属哪一段（下标 → 阶段）。缺省不写 = 主体，
+   * 所以没动过这一列时生成物与 1.45.0 逐字相同。
+   */
+  const [stages, setStages] = useState<Record<number, AppStage>>({});
   const [parseErr, setParseErr] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -67,6 +72,7 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
         return;
       }
       setParsed(res);
+      setStages({}); // 换了文档下标全变，阶段必须重置（否则会出现「某条莫名变成前置」）
       setBaseUrl((prev) => prev.trim() || res.baseUrl);
       // 类名只在用户没改过（还是默认值）时跟着标题走，改过就不动
       setClassName((prev) => (prev === 'ApiTest' || !prev.trim() ? defaultClassName(res.title) : prev));
@@ -127,7 +133,11 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
         className: className.trim() || defaultClassName(parsed.title),
         packageName: packageName.trim() || 'api',
         baseUrl: (baseUrl.trim() || parsed.baseUrl),
-        requests: parsed.requests,
+        // 只有真的改过某一条才带上 stage：不带时生成器走主体分支，与不带这个能力的版本逐字相同
+        requests: parsed.requests.map((r, i) => {
+          const st = stages[i];
+          return st && st !== 'body' ? { ...r, stage: st } : r;
+        }),
         baseTestClass,
         ...(authName.trim() ? { authHeader: { name: authName.trim(), value: authValue } } : {}),
       };
@@ -289,6 +299,7 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
                           <th scope="col">路径</th>
                           <th scope="col" style={{ width: 120 }}>分组</th>
                           <th scope="col" style={{ width: 96 }}>请求体</th>
+                          <th scope="col" style={{ width: 104 }} title="前置 → @BeforeEach；主体 → @Test；后置 → @AfterEach">阶段</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -300,6 +311,28 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
                             </td>
                             <td>{r.group}</td>
                             <td>{r.bodyType}</td>
+                            <td>
+                              <select
+                                value={stages[i] || 'body'}
+                                onChange={(e) => {
+                                  const v = e.target.value as AppStage;
+                                  setStages((prev) => {
+                                    const next = { ...prev };
+                                    // 回到主体就把这一项删掉（保持「没动过」= 不留痕迹）
+                                    if (v === 'body') delete next[i];
+                                    else next[i] = v;
+                                    return next;
+                                  });
+                                }}
+                                aria-label={`${r.method} ${pathOf(r.url, parsed.baseUrl)} 的阶段`}
+                                data-el="openapi-stage"
+                                style={{ height: 26, padding: '0 6px' }}
+                              >
+                                <option value="body">主体</option>
+                                <option value="before">前置</option>
+                                <option value="after">后置</option>
+                              </select>
+                            </td>
                           </tr>
                         ))}
                       </tbody>

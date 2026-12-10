@@ -378,3 +378,122 @@ describe('S2-03：注释体的 javaComment 共享实现', () => {
     expect(javaComment('（分组：pet）')).toBe('（分组：pet）');
   });
 });
+/* ================================================================
+ * A4（借鉴清单 P1）· 步骤分「前置 / 主体 / 后置」
+ *
+ * 上游是 TestNG（`@BeforeMethod` / `@AfterMethod(alwaysRun = true)`），
+ * 本项目生成的是 **JUnit 5**，所以落到 `@BeforeEach` / `@AfterEach`：
+ *   · 语义等价：JUnit 5 的 @AfterEach 在用例抛异常时同样执行（**不需要** alwaysRun）；
+ *   · 前置取到的响应必须存进**字段** —— 局部变量跨方法看不见，
+ *     这是上游 README 专门写过的那条坑，也是最容易漏的一步。
+ * 这一组锁的是生成物：注解齐全、顺序正确、字段真的被赋值、缺省输入零 diff。
+ * ================================================================ */
+describe('A4 · 三段式（BeforeEach / Test / AfterEach）', () => {
+  const req = (name: string, url: string, stage?: 'before' | 'body' | 'after', body = ''): ImportedRequest =>
+    ({ name, group: '', method: 'POST', url, headers: '', body, bodyType: body ? 'json' : 'none', rawContentType: body ? 'application/json' : '', ...(stage ? { stage } : {}) }) as ImportedRequest;
+
+  const gen = (requests: ImportedRequest[]) => {
+    const r = generateRestAssured({ className: 'OrderApiTest', packageName: 'api', baseUrl: 'https://e.example.com', requests });
+    expect(r.ok).toBe(true);
+    if (!r.ok) throw new Error(r.error);
+    return r.files.find((f) => f.path.endsWith('OrderApiTest.java'))!.content;
+  };
+
+  const withStages = () => gen([
+    req('login', 'https://e.example.com/api/login', 'before', '{"u":"a"}'),
+    req('createOrder', 'https://e.example.com/api/orders', 'body', '{"sku":"x"}'),
+    req('deleteOrder', 'https://e.example.com/api/orders/1', 'after'),
+  ]);
+
+  it('三个注解都在，且顺序是 BeforeEach → Test → AfterEach', () => {
+    const src = withStages();
+    expect(src).toContain('@BeforeEach');
+    expect(src).toContain('@Test');
+    expect(src).toContain('@AfterEach');
+    expect(src.indexOf('@BeforeEach')).toBeLessThan(src.indexOf('@Test'));
+    expect(src.indexOf('@Test')).toBeLessThan(src.indexOf('@AfterEach'));
+    // 方法名有序：setUpBeforeEach → testCreateOrder → tearDownAfterEach
+    expect(src.indexOf('setUpBeforeEach')).toBeLessThan(src.indexOf('testCreateOrder'));
+    expect(src.indexOf('testCreateOrder')).toBeLessThan(src.indexOf('tearDownAfterEach'));
+  });
+
+  it('前置变量提升成字段：@BeforeEach 里赋值，主体方法能直接引用', () => {
+    const src = withStages();
+    // ① 声明成字段（不是局部变量）
+    expect(src).toMatch(/private Response beforeLoginRes;/);
+    // ② @BeforeEach 里真的赋值给它
+    expect(src).toMatch(/beforeLoginRes = given\(\)/);
+    // ③ 字段声明在类里、方法外（缩进 4 空格 + 不是某个方法体的一部分）
+    const fieldLine = src.split('\n').find((l) => l.includes('private Response beforeLoginRes;'))!;
+    expect(fieldLine.startsWith('    private Response')).toBe(true);
+    // ④ 生成物里没有「方法内声明的同名局部变量」——那正是会编译不过的形态
+    expect(src).not.toMatch(/String beforeLoginRes\s*=/);
+  });
+
+  it('后置用 @AfterEach（JUnit 5 语义）且**不写** TestNG 的 alwaysRun', () => {
+    const src = withStages();
+    expect(src).toContain('public void tearDownAfterEach()');
+    // alwaysRun 是 TestNG 的注解属性：JUnit 5 写了就是编译错误
+    expect(src).not.toContain('alwaysRun');
+    // 后置方法里真的包含那条删除请求
+    const after = src.slice(src.indexOf('tearDownAfterEach'));
+    expect(after).toContain('baseUrl + "/api/orders/1"');
+  });
+
+  it('只在用得到时才 import（不写用不到的注解/类型）', () => {
+    const staged = withStages();
+    expect(staged).toContain('import org.junit.jupiter.api.BeforeEach;');
+    expect(staged).toContain('import org.junit.jupiter.api.AfterEach;');
+    expect(staged).toContain('import io.restassured.response.Response;');
+
+    // 没有前置/后置 → 一个都不许出现（否则「import 了没用到」，[C-90] 明确禁止）
+    const plain = gen([req('createOrder', 'https://e.example.com/api/orders', 'body')]);
+    expect(plain).not.toContain('BeforeEach');
+    expect(plain).not.toContain('AfterEach');
+    expect(plain).not.toContain('io.restassured.response.Response');
+  });
+
+  it('不带 stage（老调用方）→ 与 1.45.0 生成物一致：只有 @Test', () => {
+    const plain = gen([
+      req('createOrder', 'https://e.example.com/api/orders', undefined, '{"sku":"x"}'),
+    ]);
+    expect((plain.match(/@Test/g) || []).length).toBe(1);
+    expect(plain).not.toContain('@BeforeEach');
+    expect(plain).not.toContain('@AfterEach');
+  });
+
+  it('全是前置没有主体 → 明确报错（否则生成一个 0 个用例的类）', () => {
+    const r = generateRestAssured({
+      className: 'X', packageName: 'api', baseUrl: 'https://e.example.com',
+      requests: [req('login', 'https://e.example.com/api/login', 'before')],
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain('没有主体步骤');
+  });
+});
+
+/**
+ * A4 · 生产接线（静态门）
+ *
+ * 纯函数有单测 ≠ 界面上真的能选。A4 的价值全在「用户把某条接口标成前置」这一步，
+ * 所以这里钉住：下拉在、三档都在、真的把 stage 传给了生成器、换文档会重置。
+ */
+describe('A4 · 界面接线（静态门）', () => {
+  const src = fs.readFileSync(path.join(process.cwd(), 'src', 'components', 'codegen', 'OpenApiTab.tsx'), 'utf8');
+
+  it('接口表里有阶段下拉，三档齐全', () => {
+    expect(src).toContain('data-el="openapi-stage"');
+    expect(src).toContain('<option value="body">主体</option>');
+    expect(src).toContain('<option value="before">前置</option>');
+    expect(src).toContain('<option value="after">后置</option>');
+  });
+
+  it('真的把 stage 传给了生成器（不是只在界面上选着好看）', () => {
+    expect(src).toMatch(/stage: st/);
+    expect(src).toMatch(/requests: parsed\.requests\.map/);
+  });
+
+  it('重新解析文档时清空阶段（下标含义全变了，留着会张冠李戴）', () => {
+    expect(src).toContain('setStages({})');
+  });
+});

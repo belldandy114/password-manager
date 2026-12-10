@@ -27,6 +27,18 @@ import {
 import { javaComment } from './javaComment';
 import type { ImportedRequest } from '../collectionImport';
 
+/**
+ * 步骤阶段（A4）。
+ *
+ * 为什么需要三段：真实接口用例里「登录取 token」和「删测试数据」不是被测对象，
+ * 但少了它们主体跑不起来、留着又会把统计口径搞乱（一次运行多出 N 条无关请求）。
+ * 落到生成物就是 JUnit 5 的 `@BeforeEach` / `@Test` / `@AfterEach` 三处。
+ */
+export type AppStage = 'before' | 'body' | 'after';
+
+/** 带阶段的接口（`stage` 缺省 = 主体，老调用方零改动） */
+export type StagedRequest = ImportedRequest & { stage?: AppStage };
+
 export interface RestAssuredInput {
   /** 必填，经 pascalCase + javaIdentifier 归一 */
   className: string;
@@ -35,7 +47,7 @@ export interface RestAssuredInput {
   /** 必填，写进 `System.getProperty("baseUrl", ...)` 的默认值 */
   baseUrl: string;
   /** 必填，≥1 个接口 */
-  requests: ImportedRequest[];
+  requests: StagedRequest[];
   /** 缺省 true：额外产出 `BaseTest.java`（[C-91] 的两个文件） */
   baseTestClass?: boolean;
   /** 缺省无：给每个方法加一条鉴权头（值一般是 `Bearer {{token}}`） */
@@ -113,9 +125,16 @@ export function generateRestAssured(input: RestAssuredInput): GenOk | GenFail {
   const warnings: string[] = [];
 
   const usedMethods = new Set<string>();
+  const usedFields = new Set<string>();
   const plan: MethodPlan = { testBlocks: [] };
 
-  for (const req of list) {
+  /**
+   * 单条接口 → 方法名 + 语句片段。
+   *
+   * `assignTo` 只给**前置**用：`@BeforeEach` 里取的响应要留给主体方法用，必须存进字段。
+   * 主体方法不传它，语句与 1.45.0 生成物**逐字相同**（4 组 golden 锁着）。
+   */
+  const buildOne = (req: ImportedRequest, assignTo?: string) => {
     const rawName = String(req.name || `${req.method} ${req.url}`);
     const wanted = `test${pascalCase(rawName)}`;
     const { name: methodName, renamed } = uniqueName(usedMethods, javaIdentifier(wanted, 'testApi'));
@@ -134,7 +153,7 @@ export function generateRestAssured(input: RestAssuredInput): GenOk | GenFail {
     if (!pathPart) pathPart = '/';
 
     const lines: string[] = [];
-    lines.push('        given()');
+    lines.push(assignTo ? `        ${assignTo} = given()` : '        given()');
 
     /* 请求头：authHeader 优先（放最前，读代码时一眼看到鉴权），然后文档里的头 */
     const headerPairs: Array<[string, string]> = [];
@@ -179,26 +198,112 @@ export function generateRestAssured(input: RestAssuredInput): GenOk | GenFail {
 
     const bodyLines = req.body ? [`        String body = ${javaString(req.body)};`, ''] : [];
 
+    return { req, rawName, methodName, pathPart, lines, bodyLines };
+  };
+
+  /**
+   * 三段分组的唯一判据：`stage` 缺省 = 主体。
+   * 老调用方（不带 stage）走主体分支，生成物与 1.45.0 逐字相同 —— 这条有 golden 锁。
+   */
+  const stageOf = (req: ImportedRequest): AppStage => {
+    const st = (req as ImportedRequest & { stage?: AppStage }).stage;
+    return st === 'before' || st === 'after' ? st : 'body';
+  };
+
+  const bodyOnes: ReturnType<typeof buildOne>[] = [];
+  const beforeOnes: Array<{ one: ReturnType<typeof buildOne>; field: string }> = [];
+  const afterOnes: Array<ReturnType<typeof buildOne>> = [];
+
+  for (const req of list) {
+    const stage = stageOf(req);
+    if (stage === 'before') {
+      // 字段名先定：buildOne 需要它作为赋值目标
+      const base = javaIdentifier(`before${pascalCase(String(req.name || 'before'))}Res`, 'beforeRes');
+      const field = uniqueName(usedFields, base).name;
+      beforeOnes.push({ one: buildOne(req, field), field });
+    } else if (stage === 'after') {
+      afterOnes.push(buildOne(req));
+    } else {
+      bodyOnes.push(buildOne(req));
+    }
+  }
+
+  /**
+   * 一条主体都没有：生成的类里没有 @Test（JUnit 不会执行任何用例），
+   * 这种「看着生成了、跑起来 0 个测试」的结果比直接报错更难发现。
+   */
+  if (list.length && bodyOnes.length === 0) {
+    return { ok: false, error: '没有主体步骤：至少留一个接口为「主体」，否则生成的类里没有 @Test' };
+  }
+
+  for (const one of bodyOnes) {
     plan.testBlocks.push(
       [
         // S2-03（第 2 轮评审）：注释体里 method / path / group 都是**外部输入** → 一律过共享的 javaComment。
         // 格式一字不改（多余空格/换行会让 4 组 golden 全红）：干净输入返回原串，所以 golden 零 diff。
-        `    /** ${javaComment(String(req.method || 'GET').toUpperCase())} ${javaComment(pathPart)}${req.group ? `（分组：${javaComment(req.group)}）` : ''} */`,
+        `    /** ${javaComment(String(one.req.method || 'GET').toUpperCase())} ${javaComment(one.pathPart)}${one.req.group ? `（分组：${javaComment(one.req.group)}）` : ''} */`,
         '    @Test',
-        `    public void ${methodName}() {`,
-        ...bodyLines,
-        ...lines,
+        `    public void ${one.methodName}() {`,
+        ...one.bodyLines,
+        ...one.lines,
         '    }',
       ].join('\n'),
     );
   }
+
+  /* ---- 前置 / 后置（A4，2026-12-10） ---- */
+  const beforeBlock = beforeOnes.length
+    ? [
+      '    /**',
+      '     * 前置：登录 / 取 token / 造数据。',
+      '     *',
+      '     * <p>每个用例执行前都会跑一次（JUnit 5 的 @BeforeEach 语义）。',
+      '     * 响应存进了<b>字段</b>（类顶部的 before*Res），所以主体方法可以直接取用；',
+      '     * 局部变量跨方法看不见 —— 这是把值提成字段的唯一原因。',
+      '     */',
+      '    @BeforeEach',
+      '    public void setUpBeforeEach() {',
+      ...beforeOnes.flatMap(({ one }) => [one.bodyLines.length ? one.bodyLines.join('\n') : '', ...one.lines].filter(Boolean)),
+      '    }',
+    ].join('\n')
+    : '';
+
+  const afterBlock = afterOnes.length
+    ? [
+      '    /**',
+      '     * 后置：删数据 / 登出。',
+      '     *',
+      '     * <p>JUnit 5 的 @AfterEach <b>在用例抛异常时同样执行</b>：这是框架本身的行为，',
+      '     * 不需要 TestNG 那种「异常也执行」的额外开关。',
+      '     */',
+      '    @AfterEach',
+      '    public void tearDownAfterEach() {',
+      ...afterOnes.flatMap((one) => [one.bodyLines.length ? one.bodyLines.join('\n') : '', ...one.lines].filter(Boolean)),
+      '    }',
+    ].join('\n')
+    : '';
+
+  const fieldBlock = beforeOnes.length
+    ? [
+      '    /**',
+      '     * 前置响应（@BeforeEach 里赋值）。主体方法可直接取用，例如：',
+      '     * <pre>String token = beforeLoginRes.jsonPath().getString("data.token");</pre>',
+      '     */',
+      ...beforeOnes.map(({ field }) => `    private Response ${field};`),
+      '',
+    ].join('\n')
+    : '';
 
   /* ---- 类文件 ---- */
   const classLines: string[] = [
     `package ${pkg};`,
     '',
     ...(useBase ? [] : ['import io.restassured.RestAssured;', 'import org.junit.jupiter.api.BeforeAll;']),
+    // A4：只在真的有前置/后置时才引这两个注解，避免「import 了没用到」（[C-90] 要求）
+    ...(afterOnes.length ? ['import org.junit.jupiter.api.AfterEach;'] : []),
+    ...(beforeOnes.length ? ['import org.junit.jupiter.api.BeforeEach;'] : []),
     'import org.junit.jupiter.api.Test;',
+    ...(beforeOnes.length ? ['import io.restassured.response.Response;'] : []),
     '',
     'import static io.restassured.RestAssured.given;',
     'import static org.hamcrest.Matchers.emptyOrNullString;',
@@ -227,7 +332,11 @@ export function generateRestAssured(input: RestAssuredInput): GenOk | GenFail {
     );
   }
 
+  // 字段 → 前置 → 主体 → 后置：与 JUnit 的执行顺序一致，读代码时从上往下就是一次运行
+  if (fieldBlock) classLines.push(fieldBlock);
+  if (beforeBlock) classLines.push(beforeBlock, '');
   classLines.push(plan.testBlocks.join('\n\n'));
+  if (afterBlock) classLines.push('', afterBlock);
   classLines.push('}', '');
 
   const files: Array<{ path: string; content: string }> = [];
