@@ -357,28 +357,21 @@ function main() {
     process.exit(1);
   }
 
-  // 4.2 打包产物自检：防「asar 里是旧 CSS」「又混进废弃的子应用产物」这两类历史事故
-  console.log(`\n${CYAN}▶ 打包产物自检${RESET}`);
-  try {
-    const asar = require('@electron/asar');
-    const asarPath = path.join(OUT_DIR, 'win-unpacked', 'resources', 'app.asar');
-    if (!fs.existsSync(asarPath)) throw new Error('app.asar 不存在');
-    const entries = asar.listPackage(asarPath).map(p => String(p).replace(/\\/g, '/'));
-    const distCss = fs.readdirSync(path.join(ROOT, 'dist', 'assets')).filter(f => f.endsWith('.css')).sort();
-    const packedCss = entries
-      .filter(p => p.includes('dist/assets/') && p.endsWith('.css'))
-      .map(p => path.basename(p)).sort();
-    if (JSON.stringify(distCss) !== JSON.stringify(packedCss)) {
-      throw new Error(`CSS 不一致：dist=[${distCss}] asar=[${packedCss}]`);
+  // 4.2 打包产物自检（B2：进包清单校验，实现在 scripts/check-asar.js，单点维护）
+  //     覆盖：关键文件在不在 / electron 源文件是否全进包 / dist 双向对齐 /
+  //           关键文件逐字节 hash / package.json 语义 / build.files 逐项命中 / 不该进包的
+  //     历史事故都是这一步能当场抓住的：asar 里是旧 CSS、dist 累积 860 个文件全进包。
+  console.log(`\n${CYAN}▶ 打包产物自检（进包清单）${RESET}`);
+  {
+    const chk = spawnSync(process.execPath, [
+      path.join(__dirname, 'check-asar.js'),
+      '--asar', path.join(OUT_DIR, 'win-unpacked', 'resources', 'app.asar'),
+    ], { cwd: ROOT, stdio: 'inherit' });
+    if (chk.status !== 0) {
+      console.error(`${RED}✗ 进包清单校验失败（exit ${chk.status}），已中止${RESET}`);
+      patchElectronDist('remove');
+      process.exit(chk.status || 1);
     }
-    // 1.24.2 起测试数据生成器是主应用里的 React 页面，dist-tdg 不再进包。
-    // 这里反向断言：一旦哪天又把旧子应用产物打回来，构建当场失败。
-    if (entries.some(p => p.includes('dist-tdg/'))) throw new Error('asar 里仍含已废弃的 dist-tdg');
-    console.log(`${GREEN}✓ CSS hash 一致 / 无废弃子应用产物${RESET}`);
-  } catch (e) {
-    console.error(`${RED}✗ 打包产物自检失败: ${e.message}${RESET}`);
-    patchElectronDist('remove');
-    process.exit(1);
   }
 
   // 4.3 打包版端到端冒烟：真实 IPC 走一遍核心流程（解锁 → 增删改查 → 回收站 → 设置 → 锁定）。

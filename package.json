@@ -33,6 +33,7 @@
     "verify:packaged-csv": "node scripts/verify-packaged-csv.js",
     "check": "node scripts/preflight.js",
     "check:pack": "node scripts/preflight.js --pack",
+    "check:asar": "node scripts/check-asar.js",
     "hooks:install": "node scripts/install-hooks.js",
     "pack:asar": "node scripts/pack-asar.js",
     "test:coverage": "vitest run --coverage",
@@ -59,7 +60,8 @@
       "!node_modules/pinyin-pro/**",
       "!node_modules/uuid/**",
       "!node_modules/js-yaml/**",
-      "!node_modules/7zip-bin/**"
+      "!node_modules/7zip-bin/**",
+      "!electron/**/__tests__/**"
     ],
     "asarUnpack": [
       "图标.ico",
