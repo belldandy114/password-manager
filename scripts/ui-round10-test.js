@@ -15,6 +15,7 @@
 const { spawn } = require('child_process');
 const { pickExe } = require('./pick-exe');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 
@@ -23,8 +24,35 @@ const APP_DIR = path.join(ROOT, 'release', 'win-unpacked');
 const PACKED = pickExe(APP_DIR);
 const usePacked = fs.existsSync(PACKED) && process.env.USE_PACKED === '1';
 const EXE = usePacked ? PACKED : path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
-const PORT = 9811;
+// 端口不能写死（2026-12-10 踩到）：上一轮被杀的 Electron 会把监听 socket 留给仍活着的子进程，
+// 进程表里查不到、端口却一直 LISTEN。写死 9811 时新实例绑不上 devtools，
+// 而测试连上去只会被内核接受、永远等不到 HTTP 响应 —— 不发版直接挂 40 分钟。
+// 改成「从 9811 起找一个真能 bind 的端口」，同一台机器可以并跑多轮。
+const PORT_BASE = Number(process.env.PM_R10_PORT || 9812);
+/**
+ * 端口是否已被占用。
+ * ⚠️ 不能用「能不能 bind」来判断（2026-12-10 实测）：Windows 上 Node 默认带 SO_REUSEADDR，
+ * 对一个仍被别的 socket 监听的端口 bind 依然会成功，于是 9811 明明被幽灵监听占着却被判成「空闲」。
+ * 反过来做主动连接探测：连得上就说明有人在听（哪怕是死进程留下的 socket），直接跳过。
+ */
+const portBusy = (port) => new Promise((resolve) => {
+  const sock = net.connect({ host: '127.0.0.1', port });
+  const done = (busy) => { try { sock.destroy(); } catch { /* 忽略 */ } resolve(busy); };
+  sock.setTimeout(400);
+  sock.once('connect', () => done(true));
+  sock.once('timeout', () => done(true));          // 连上不吭声也算占用（幽灵 socket 就是这种）
+  sock.once('error', () => done(false));           // ECONNREFUSED → 真空闲
+});
+/** 从 start 起找第一个没人监听的端口 */
+const pickPort = async (start) => {
+  for (let port = start; port < start + 40; port++) {
+    if (!(await portBusy(port))) return port;
+  }
+  throw new Error(`找不到空闲调试端口（从 ${start} 起试了 40 个）`);
+};
 const PW = 'Round10#2026';
+/** 单条 CDP 命令的超时：超过就抛错，绝不让脚本无声挂住 */
+const CDP_TIMEOUT = Number(process.env.PM_R10_CDP_TIMEOUT || 20000);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0;
@@ -117,27 +145,53 @@ setTimeout(() => { process.stdout.write('done\\n'); process.exit(0); }, 30000);
   delete env.ELECTRON_RUN_AS_NODE;
   const cwd = usePacked ? APP_DIR : ROOT;
   const args = usePacked ? [] : ['.'];
+  const PORT = await pickPort(PORT_BASE);
+  if (PORT !== PORT_BASE) console.log(`  （端口 ${PORT_BASE} 被占用，改用 ${PORT}）`);
   const app = spawn(EXE, [...args, '--no-sandbox', `--remote-debugging-port=${PORT}`, `--user-data-dir=${ud}`], {
     env, cwd, windowsHide: true,
   });
+  // 必须读走 stdout/stderr：一是不读会把管道写满让子进程卡住，
+  // 二是「devtools 端口绑不上」这类失败只在 stderr 里说（Cannot start http server for devtools），
+  // 不收集就只剩一句「应用未启动」，查不出是端口问题还是应用崩了。
+  let appErr = '';
+  const keepErr = (d) => { appErr = (appErr + d.toString()).slice(-4000); };
+  if (app.stdout) app.stdout.on('data', keepErr);
+  if (app.stderr) app.stderr.on('data', keepErr);
+  // 任何异常退出都要把应用带走：留一个孤儿子进程就会占着调试端口，毒害下一轮（本轮就是这么挂的）
+  const killApp = () => { try { app.kill(); } catch { /* 已退出 */ } };
+  process.on('exit', killApp);
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { killApp(); process.exit(1); });
 
   let target = null;
   for (let i = 0; i < 60; i++) {
     try {
-      const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
+      // 必须有超时：端口被死进程的 socket 占着时，内核会接受连接但永远不回 HTTP，没有超时就是无限挂起
+      const res = await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2000) });
+      const list = await res.json();
       target = list.find((t) => t.type === 'page' && !String(t.url || '').startsWith('devtools://'));
       if (target) break;
     } catch { /* 等待 */ }
     await sleep(400);
   }
-  if (!target) { console.log('FAIL 应用未启动'); app.kill(); process.exit(1); }
+  if (!target) {
+    console.log(`FAIL 应用未启动（调试端口 ${PORT} 拿不到页面）`);
+    const tail = appErr.trim().split('\n').filter((l) => l.trim()).slice(-6).join('\n    ');
+    if (tail) console.log('  应用输出：\n    ' + tail);
+    killApp();
+    process.exit(1);
+  }
 
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   let seq = 0;
   const pending = new Map();
-  const send = (method, params = {}) => new Promise((res) => {
+  // 每条命令都带超时：页面卡住 / 主进程忙时给明确报错，而不是让整轮回归无声挂住
+  const send = (method, params = {}, timeout = CDP_TIMEOUT) => new Promise((res, rej) => {
     const id = ++seq;
-    pending.set(id, res);
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      rej(new Error(`CDP 超时（${timeout}ms）：${method}`));
+    }, timeout);
+    pending.set(id, (r) => { clearTimeout(timer); res(r); });
     ws.send(JSON.stringify({ id, method, params }));
   });
   ws.onmessage = (evt) => {
@@ -151,7 +205,8 @@ setTimeout(() => { process.stdout.write('done\\n'); process.exit(0); }, 30000);
   await sleep(1800);
 
   const ev = async (expr) => {
-    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+    // 页面里的 jmeterRun 等 IPC 可能等子进程，给更宽的预算，但仍然是有限的
+    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, CDP_TIMEOUT * 3);
     if (r.exceptionDetails) console.log('EX', String(r.exceptionDetails.exception?.description || '').slice(0, 200));
     return r.result?.value;
   };

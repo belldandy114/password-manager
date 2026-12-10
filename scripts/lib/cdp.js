@@ -52,12 +52,18 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * 读 /json/list，返回调试目标列表。应用还没起来（端口未监听）时返回空数组，不抛错。
+ *
+ * 必须带超时（2026-12-10 踩到）：端口被「进程已死、socket 句柄仍被占用」的幽灵监听占住时，
+ * 内核会完成三次握手、却永远不回 HTTP —— 裸 fetch 会一直挂着，整轮回归无声卡死 40 分钟。
  * @param {number} port 远程调试端口
+ * @param {{timeout?: number}} [opts] 单次请求超时（默认 3000ms）
  * @returns {Promise<Array<{id?: string, type: string, title?: string, url: string, webSocketDebuggerUrl?: string}>>}
  */
-async function listTargets(port) {
+async function listTargets(port, opts = {}) {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+    const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
+      signal: AbortSignal.timeout(opts.timeout || 3000),
+    });
     const list = await res.json();
     return Array.isArray(list) ? list : [];
   } catch {
