@@ -356,7 +356,7 @@ function registerJmxLibIpc(deps) {
   });
 
   /** 从模板新建一个最小可跑的 HTTP 脚本 */
-  ipcMain.handle('jmxlib:create-template', async (_event, { rel, name, url, method, threads, loops } = {}) => {
+  ipcMain.handle('jmxlib:create-template', async (_event, { rel, name, url, method, threads, loops, rampUpSec, syncTimer } = {}) => {
     try {
       const cfg = readConfig();
       if (!cfg.root) return { success: false, error: '还没有设置脚本库目录' };
@@ -365,7 +365,12 @@ function registerJmxLibIpc(deps) {
       const { target: dir, error } = resolveInside(cfg.root, rel);
       if (error) return { success: false, error };
       if (!fs.existsSync(dir)) return { success: false, error: '目标目录不存在' };
-      const built = buildJmxTemplate({ name, url, method, threads, loops });
+      // 1.45.0（A2）：场景预设带来的两个参数（白名单式透传，undefined 保持老行为）
+      const built = buildJmxTemplate({
+        name, url, method, threads, loops,
+        rampUpSec: rampUpSec === undefined || rampUpSec === null ? undefined : Number(rampUpSec),
+        syncTimer: syncTimer === true,
+      });
       if (!built.ok) return { success: false, error: built.error };
 
       const checked = safeName(name || `${built.domain}${(built.path || '').replace(/[\\/?&=]+/g, '-')}` || '新建脚本');

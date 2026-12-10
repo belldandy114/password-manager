@@ -2047,7 +2047,7 @@ export interface ElectronAPI {
   jmxlibChooseRoot: () => Promise<{ success: boolean; data?: { root: string }; error?: string; canceled?: boolean }>;
   jmxlibDefaultOut: () => Promise<{ success: boolean; data?: { outDir: string }; error?: string }>;
   jmxlibPickDir: () => Promise<{ success: boolean; data?: { dir: string }; error?: string; canceled?: boolean }>;
-  jmxlibCreateTemplate: (rel: string, payload: { name?: string; url: string; method?: string; threads?: number; loops?: number }) =>
+  jmxlibCreateTemplate: (rel: string, payload: { name?: string; url: string; method?: string; threads?: number; loops?: number; rampUpSec?: number; syncTimer?: boolean }) =>
     Promise<{ success: boolean; data?: { name: string; rel: string }; error?: string }>;
   jmxlibList: (rel: string) => Promise<{ success: boolean; data?: JmxLibListing; error?: string }>;
   jmxlibPickFiles: () => Promise<{ success: boolean; data?: string[]; error?: string; canceled?: boolean }>;

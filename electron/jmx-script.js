@@ -114,11 +114,47 @@ function xmlEscape(s) {
     .replace(/"/g, '&quot;');
 }
 
+/** Ramp-Up 上限（秒）：再长就不该用「压测」这个词了，多半是定时任务 */
+const RAMP_UP_MAX_SEC = 3600;
+
+/** 整数范围校验（null = 不合法），与 intInRange 同口径但允许 0 下界 */
+function intInRangeAllowZero(v, max) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0 || n > max) return null;
+  return n;
+}
+
+/**
+ * 集合点（JMeter 原生 `SyncTimer`）的 XML 片段（借鉴清单 A2）。
+ *
+ * 为什么用 SyncTimer 而不是「等 N 个线程」的 Sleep：Sleep 只能"等一会儿"，
+ * 攒不齐也照样发；SyncTimer 是 JMeter 内置的屏障 —— 攒够 groupSize 个线程才一起放行，
+ * 这才是「同一毫秒」的准确语义。
+ *
+ * ⚠️ `groupSize` 写的是**线程数的默认值**（数字，不是 `${__P(threads)}`）：
+ * JMeter 的 intProp 不做属性展开。所以如果运行时用 `-Jthreads=` 改小线程数，
+ * 集合点会等不齐而一直阻塞（timeoutInMs=0 表示无限等）。界面上改线程数时必须同时改它，
+ * 这条约束由 `src/utils/perf/presets.ts` 与界面提示一起保证。
+ *
+ * @param {number} groupSize 线程数
+ * @returns {string}
+ */
+function syncTimerXml(groupSize) {
+  const n = Math.max(1, Math.min(Math.floor(Number(groupSize) || 1), 100000));
+  return `        <SyncTimer guiclass="TestBeanGUI" testclass="SyncTimer" testname="集合点" enabled="true">
+          <intProp name="groupSize">${n}</intProp>
+          <longProp name="timeoutInMs">0</longProp>
+        </SyncTimer>
+        <hashTree/>
+`;
+}
+
 /**
  * 生成一个最小可跑的 HTTP 压测脚本。
  * 线程/循环写成 `${__P(threads,默认)}`，这样界面上临时覆盖才会生效。
  *
- * @param {{ name?: string, url: string, method?: string, threads?: number, loops?: number }} opts
+ * @param {{ name?: string, url: string, method?: string, threads?: number, loops?: number,
+ *           rampUpSec?: number, syncTimer?: boolean }} opts
  * @returns {{ ok: boolean, error?: string, xml?: string, domain?: string, path?: string }}
  */
 function buildJmxTemplate(opts) {
@@ -134,6 +170,10 @@ function buildJmxTemplate(opts) {
   const method = String((opts && opts.method) || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET';
   const threads = Math.max(1, Math.min(Number(opts && opts.threads) || 10, 100000));
   const loops = Math.max(1, Math.min(Number(opts && opts.loops) || 1, 100000));
+  // 1.45.0（A2）：Ramp-Up 与集合点由「场景预设」决定；缺省保持老行为（1 秒、不开集合点）
+  const rampUpSec = intInRangeAllowZero(opts && opts.rampUpSec != null ? opts.rampUpSec : 1, RAMP_UP_MAX_SEC);
+  if (rampUpSec === null) return { ok: false, error: `Ramp-Up 必须是 0〜${RAMP_UP_MAX_SEC} 的整数秒` };
+  const useSync = !!(opts && opts.syncTimer);
   const name = xmlEscape((opts && opts.name) || `${u.hostname}${u.pathname}`);
 
   const port = u.port || (u.protocol === 'https:' ? '443' : '80');
@@ -160,13 +200,13 @@ function buildJmxTemplate(opts) {
           <stringProp name="LoopController.loops">\${__P(loops,${loops})}</stringProp>
         </elementProp>
         <stringProp name="ThreadGroup.num_threads">\${__P(threads,${threads})}</stringProp>
-        <stringProp name="ThreadGroup.ramp_time">1</stringProp>
+        <stringProp name="ThreadGroup.ramp_time">${rampUpSec}</stringProp>
         <boolProp name="ThreadGroup.scheduler">false</boolProp>
         <stringProp name="ThreadGroup.duration"></stringProp>
         <stringProp name="ThreadGroup.delay"></stringProp>
       </ThreadGroup>
       <hashTree>
-        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="${xmlEscape(`${method} ${u.pathname || '/'}`)}" enabled="true">
+${useSync ? syncTimerXml(threads) : ''}        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="${xmlEscape(`${method} ${u.pathname || '/'}`)}" enabled="true">
           <elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments" testname="用户参数" enabled="true">
             <collectionProp name="Arguments.arguments"/>
           </elementProp>
@@ -324,9 +364,10 @@ ${indent}  <hashTree/>
  *
  * @param {{ name?: string, interfaces: {name?: string, method?: string, url: string, headers?: string, body?: string}[],
  *           threads?: number, loops?: number, thinkTimeMs?: number, csvFile?: string,
- *           csvVars?: {name: string, column: string}[], assertCode?: string }} plan
+ *           csvVars?: {name: string, column: string}[], assertCode?: string,
+ *           rampUpSec?: number, syncTimer?: boolean }} plan
  * @returns {{ ok: true, xml: string, name: string, interfaces: number, csvFileName: string }
- *          | { ok: false, reason: 'no-interface'|'too-many-interfaces'|'threads-out-of-range'|'think-time-out-of-range'|'bad-url'|'bad-csv-var'|'bad-assert-code', detail?: string }}
+ *          | { ok: false, reason: 'no-interface'|'too-many-interfaces'|'threads-out-of-range'|'think-time-out-of-range'|'bad-url'|'bad-csv-var'|'bad-assert-code'|'ramp-up-out-of-range', detail?: string }}
  */
 function buildJmxFromPlan(plan) {
   const p = plan && typeof plan === 'object' ? plan : {};
@@ -340,6 +381,11 @@ function buildJmxFromPlan(plan) {
 
   const thinkTimeMs = intInRange(p.thinkTimeMs == null ? 0 : p.thinkTimeMs, THINK_TIME_RANGE);
   if (thinkTimeMs === null) return { ok: false, reason: 'think-time-out-of-range' };
+
+  // 1.45.0（A2）：Ramp-Up / 集合点。缺省保持 1 秒、不开集合点（与 1.44 生成物逐字相同）
+  const rampUpSec = intInRangeAllowZero(p.rampUpSec == null ? 1 : p.rampUpSec, RAMP_UP_MAX_SEC);
+  if (rampUpSec === null) return { ok: false, reason: 'ramp-up-out-of-range' };
+  const useSync = p.syncTimer === true;
 
   const assertCode = p.assertCode == null || p.assertCode === '' ? '200' : String(p.assertCode);
   if (!/^\d{3}$/.test(assertCode)) return { ok: false, reason: 'bad-assert-code' };
@@ -413,13 +459,13 @@ function buildJmxFromPlan(plan) {
           <stringProp name="LoopController.loops">\${__P(loops,${loops})}</stringProp>
         </elementProp>
         <stringProp name="ThreadGroup.num_threads">\${__P(threads,${threads})}</stringProp>
-        <stringProp name="ThreadGroup.ramp_time">1</stringProp>
+        <stringProp name="ThreadGroup.ramp_time">${rampUpSec}</stringProp>
         <boolProp name="ThreadGroup.scheduler">false</boolProp>
         <stringProp name="ThreadGroup.duration"></stringProp>
         <stringProp name="ThreadGroup.delay"></stringProp>
       </ThreadGroup>
       <hashTree>
-${csvXml}${samplers}
+${useSync ? syncTimerXml(threads) : ''}${csvXml}${samplers}
       </hashTree>
     </hashTree>
   </hashTree>

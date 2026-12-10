@@ -1,4 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  PERF_PRESETS, applyPreset, presetNotice, presetById,
+} from '../utils/perf/presets';
+import type { PerfPresetId } from '../utils/perf/presets';
 import type { JmxInspectResult, JmxLibDir, JmxLibFile, JmxLibListing, JmxLibMeta, JmxRun } from '../types';
 import { Icons, IconBtn, SearchBox, Empty } from './ui';
 import { Modal } from './Modal';
@@ -32,7 +36,7 @@ export function JmxLibrary({ onPick, refreshKey = 0 }: Props) {
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'warn' | 'bad'; text: string } | null>(null);
-  const [dlg, setDlg] = useState<{ kind: 'mkdir' | 'mkdir-in' | 'rename' | 'settings' | 'new-script'; rel?: string; value?: string; meta?: JmxLibMeta; form?: { url: string; method: string; threads: string; loops: string } } | null>(null);
+  const [dlg, setDlg] = useState<{ kind: 'mkdir' | 'mkdir-in' | 'rename' | 'settings' | 'new-script'; rel?: string; value?: string; meta?: JmxLibMeta; form?: { url: string; method: string; threads: string; loops: string; preset: PerfPresetId; rampUpSec: string; syncTimer: boolean } } | null>(null);
   const [settingsInfo, setSettingsInfo] = useState<JmxInspectResult | null>(null);
 
   const loadRoot = useCallback(async () => {
@@ -127,6 +131,9 @@ export function JmxLibrary({ onPick, refreshKey = 0 }: Props) {
       method: f.method,
       threads: f.threads ? Number(f.threads) : undefined,
       loops: f.loops ? Number(f.loops) : undefined,
+      // 1.45.0（A2）：场景预设决定 Ramp-Up 与集合点
+      rampUpSec: f.rampUpSec === '' ? undefined : Number(f.rampUpSec),
+      syncTimer: f.syncTimer === true,
     });
     if (!r.success) { setNotice({ tone: 'bad', text: r.error || '新建失败' }); return; }
     setDlg(null);
@@ -238,7 +245,7 @@ export function JmxLibrary({ onPick, refreshKey = 0 }: Props) {
         </button>
         <button
           className="btn btn-primary btn-sm"
-          onClick={() => setDlg({ kind: 'new-script', value: '', form: { url: '', method: 'GET', threads: '10', loops: '1' } })}
+          onClick={() => setDlg({ kind: 'new-script', value: '', form: { url: '', method: 'GET', threads: '10', loops: '1', preset: 'custom', rampUpSec: '1', syncTimer: false } })}
           title="按模板生成一个最小可跑的 HTTP 脚本"
         >
           <Icons.plus size={13} /> 新建脚本
@@ -410,6 +417,67 @@ export function JmxLibrary({ onPick, refreshKey = 0 }: Props) {
               aria-label="默认循环"
             />
           </div>
+        </div>
+        <div className="jmxlib-form-row">
+          <div className="form-group">
+            <label>场景预设</label>
+            <select
+              value={dlg?.form?.preset || 'custom'}
+              onChange={(e) => {
+                const id = e.target.value as PerfPresetId;
+                const f = dlg?.form;
+                if (!f) return;
+                // 1.45.0（A2）：套预设时把**被覆盖的字段**明确说出来 ——
+                // 上游那条坑（看起来没生效、其实是旧字段没被覆盖）就是没说这一句造成的
+                const { values, changes } = applyPreset(id, {
+                  threads: Number(f.threads) || 10,
+                  rampUpSec: Number(f.rampUpSec) || 0,
+                  loops: Number(f.loops) || 1,
+                  syncTimer: f.syncTimer === true,
+                });
+                setDlg((prev) => (prev ? {
+                  ...prev,
+                  form: { ...prev.form!, preset: id, rampUpSec: String(values.rampUpSec), syncTimer: values.syncTimer },
+                } : prev));
+                setNotice({ tone: 'ok', text: presetNotice(id, changes) });
+              }}
+              aria-label="场景预设"
+            >
+              {PERF_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </div>
+          <div className="form-group">
+            <label>Ramp-Up（秒）</label>
+            <input
+              value={dlg?.form?.rampUpSec || ''}
+              onChange={(e) => setDlg((prev) => (prev ? {
+                ...prev,
+                // 手改 Ramp-Up 就等于离开预设（否则界面显示「瞬时冲击」但值是 5 秒）
+                form: { ...prev.form!, rampUpSec: e.target.value, preset: 'custom' },
+              } : prev))}
+              inputMode="numeric"
+              placeholder="1"
+              aria-label="Ramp-Up（秒）"
+            />
+          </div>
+        </div>
+        <div className="form-group">
+          <label className="jmxlib-check">
+            <input
+              type="checkbox"
+              checked={dlg?.form?.syncTimer === true}
+              onChange={(e) => setDlg((prev) => (prev ? {
+                ...prev,
+                form: { ...prev.form!, syncTimer: e.target.checked, preset: 'custom' },
+              } : prev))}
+              aria-label="集合点"
+            />
+            {' '}集合点（SyncTimer，groupSize = 线程数）
+          </label>
+        </div>
+        <div className="input-hint">
+          {presetById((dlg?.form?.preset || 'custom') as PerfPresetId).desc}。
+          {dlg?.form?.syncTimer ? '已开集合点：运行时若用 -Jthreads 改线程数，groupSize 不会跟着变，要同步改脚本或用界面上的默认线程数。' : ''}
         </div>
         <div className="input-hint">
           模板里线程/循环写成 <code>{'${__P(threads,10)}'}</code> 形式，运行页填的数字才会真正覆盖。

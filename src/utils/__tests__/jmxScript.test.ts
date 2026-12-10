@@ -367,3 +367,68 @@ describe('S-02：method 白名单（防 JSR223 注入）', () => {
     }
   });
 });
+/* ================================================================
+ * A2（借鉴清单 P0）· 集合点（SyncTimer）与 Ramp-Up
+ *
+ * 上游的坑写在注释里：瞬时冲击 = 集合点（groupSize=线程数、timeout=0）+ **Ramp-Up 归 0**。
+ * 只开集合点不把 Ramp-Up 归零，线程是"按秒陆续到齐"的，攒不齐就永远走不到同一毫秒。
+ * ----------------------------------------------------------------
+ * 这一组锁的是**生成物**（golden 断言 XML 片段），不是内部实现：
+ * 改坏了 JMeter 会照跑，只是测出来的不是"瞬时冲击"，肉眼很难发现。
+ * ================================================================ */
+describe('A2 · 集合点与 Ramp-Up（1.45.0）', () => {
+  const tpl = (extra: Record<string, unknown> = {}) =>
+    buildJmxTemplate({ url: 'https://example.com/api/login', threads: 200, loops: 1, ...extra });
+
+  it('瞬时冲击：ramp_time=0 + SyncTimer(groupSize=线程数, timeout=0)', () => {
+    const r = tpl({ rampUpSec: 0, syncTimer: true });
+    expect(r.ok).toBe(true);
+    expect(r.xml).toContain('name="ThreadGroup.ramp_time">0<');
+    expect(r.xml).toContain('testclass="SyncTimer"');
+    expect(r.xml).toContain('name="groupSize">200<');
+    expect(r.xml).toContain('name="timeoutInMs">0<');
+    // 集合点必须在采样器之前：线程一进线程组就先攒齐，再发请求
+    expect(r.xml.indexOf('<SyncTimer')).toBeLessThan(r.xml.indexOf('<HTTPSamplerProxy'));
+  });
+
+  it('缺省（不传 rampUpSec / syncTimer）→ 与 1.44 生成物一致：1 秒、无集合点', () => {
+    const r = tpl();
+    expect(r.xml).toContain('name="ThreadGroup.ramp_time">1<');
+    expect(r.xml).not.toContain('SyncTimer');
+  });
+
+  it('groupSize 跟着线程数走（改线程数不用手改脚本）', () => {
+    expect(tpl({ threads: 7, rampUpSec: 0, syncTimer: true }).xml).toContain('name="groupSize">7<');
+  });
+
+  it('爬坡：ramp_time=60、无集合点', () => {
+    const r = tpl({ rampUpSec: 60, syncTimer: false });
+    expect(r.xml).toContain('name="ThreadGroup.ramp_time">60<');
+    expect(r.xml).not.toContain('SyncTimer');
+  });
+
+  it('Ramp-Up 非法（负数 / 超 3600 / 小数）→ 明确报错，不生成半份脚本', () => {
+    for (const bad of [-1, 4000, 1.5]) {
+      const r = tpl({ rampUpSec: bad });
+      expect(r.ok).toBe(false);
+      expect(String(r.error)).toContain('Ramp-Up');
+    }
+  });
+
+  it('批量脚本同样支持：buildJmxFromPlan 也带 SyncTimer 与 ramp_time', () => {
+    const r = buildJmxFromPlan({ interfaces: [{ url: 'https://example.com/a' }], threads: 50, loops: 1, rampUpSec: 0, syncTimer: true });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.xml).toContain('name="ThreadGroup.ramp_time">0<');
+      expect(r.xml).toContain('name="groupSize">50<');
+      // 生成物必须仍能通过结构检查（多一个 SyncTimer 不该破坏 hashTree 配对）
+      expect(inspectJmx(r.xml).ok).toBe(true);
+    }
+  });
+
+  it('批量脚本：Ramp-Up 越界 → reason=ramp-up-out-of-range', () => {
+    const r = buildJmxFromPlan({ interfaces: [{ url: 'https://example.com/a' }], threads: 10, loops: 1, rampUpSec: 9999 });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toBe('ramp-up-out-of-range');
+  });
+});

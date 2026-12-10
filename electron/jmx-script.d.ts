@@ -29,6 +29,10 @@ export interface JmxTemplateOptions {
   method?: string;
   threads?: number;
   loops?: number;
+  /** Ramp-Up（秒，0〜3600）：0 = 一次性起跑（瞬时冲击必须为 0） */
+  rampUpSec?: number;
+  /** 集合点（JMeter 原生 SyncTimer）：groupSize 取线程数、timeout 0（无限等） */
+  syncTimer?: boolean;
 }
 export interface JmxTemplateResult {
   ok: boolean;
