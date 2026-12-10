@@ -40,6 +40,17 @@ export default defineConfig({
     // 既有工具层测试仍在 node 环境；组件测试文件用 @vitest-environment jsdom 单独声明
     environment: 'node',
     pool: 'forks',
+    /**
+     * 关掉「模块级磁盘缓存」（Vitest 5 的 `fsModuleCache`，默认开）。
+     *
+     * 为什么关：它每轮会在 `node_modules/.vitest-cache.tmp-<ts>-<rand>` 建一份新缓存，
+     * 结束时把旧目录**整目录删除**（实测 482~590 个文件）。本机与 CI 的安全策略对
+     * 「一次性删除 >50 个文件」要求二次确认 → vitest 抛
+     * `SAFE_DELETE_BULK_CONFIRM_REQUIRED` 并中止，整轮测试被判失败（用例本身全绿）。
+     * 2026-12-09 / 12-10 两次发版都卡在这里，不是概率问题。
+     * 代价：冷启动少一点 transform 复用（全量 ~2 分钟量级的跑法里感知不到）。
+     */
+    fsModuleCache: false,
     // 45 个测试文件默认会同时拉起几十个 fork，在开发机/CI 负载高时个别 worker
     // 起不来，报 "Timeout waiting for worker to respond"，整轮被判失败（测试其实全绿）。
     // Vitest 4+ 用顶层 maxWorkers 限制并发度，换确定性：整套测试只跑一两秒，慢点无所谓。
