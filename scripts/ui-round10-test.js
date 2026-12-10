@@ -12,7 +12,7 @@
  *   4) report 模式的报告目录是新建的空目录（JMeter -o 的硬要求）；
  *   5) stop：长时间任务能被杀掉并回报结束。
  */
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { pickExe } = require('./pick-exe');
 const fs = require('fs');
 const net = require('net');
@@ -157,8 +157,18 @@ setTimeout(() => { process.stdout.write('done\\n'); process.exit(0); }, 30000);
   const keepErr = (d) => { appErr = (appErr + d.toString()).slice(-4000); };
   if (app.stdout) app.stdout.on('data', keepErr);
   if (app.stderr) app.stderr.on('data', keepErr);
-  // 任何异常退出都要把应用带走：留一个孤儿子进程就会占着调试端口，毒害下一轮（本轮就是这么挂的）
-  const killApp = () => { try { app.kill(); } catch { /* 已退出 */ } };
+  // 任何异常退出都要把应用带走，且要连**进程树**一起杀：Electron 的 GPU/utility 子进程会继承主进程的
+  // devtools 监听 socket，只 kill 主进程时子进程可能比它活得久，socket 就被带走了。
+  // ⚠️ 即使这样，本机实测仍会偶发「进程全没了、端口连得上但没人应答」的残留（句柄被别处继承，
+  //    进程表里查不到）。所以端口选择**不能**依赖「杀干净」，必须靠 pickPort 的 connect 探测跳过。
+  const killApp = () => {
+    try {
+      if (process.platform === 'win32') {
+        spawnSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      }
+    } catch { /* 进程已退出 */ }
+    try { app.kill(); } catch { /* 已退出 */ }
+  };
   process.on('exit', killApp);
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { killApp(); process.exit(1); });
 
