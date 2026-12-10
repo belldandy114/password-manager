@@ -99,6 +99,9 @@ function runGate() {
   // 声明要拦住；同名但声明不同的冲突不拦（那本来就是本项目换肤手段，需人工确认）。
   step('CSS 级联死声明检查', process.execPath, ['scripts/css-cascade-audit.js', 'assert']);
   step('静态债预算 (check:debt)', process.execPath, ['scripts/check-debt-budget.js']);
+  // B4：文档事实巡检 —— 文档里写了标记的数字（`<!-- fact:css-rules: 3614 -->`）
+  // 必须与源码统计一致。只认标记，不猜句子，所以不会对叙述性数字误报。
+  step('文档事实巡检 (check:docfacts)', process.execPath, ['scripts/check-doc-facts.js']);
   console.log('\n静态门禁全部通过');
 }
 

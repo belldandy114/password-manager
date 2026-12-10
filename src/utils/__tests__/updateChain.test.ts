@@ -28,7 +28,7 @@ describe('B1 · 代理来源：https 优先于 http，优先于 all', () => {
 });
 
 describe('B1 · curl -w 输出解析', () => {
-  const line = (o: Record<string, string>) => CURL_FORMAT.replace(/%\{(\w+)\}/g, (_, k) => o[k] ?? '0');
+  const line = (o: Record<string, string>) => CURL_FORMAT.replace(/%\{(\w+)\}/g, (_m: string, k: string) => o[k] ?? '0');
 
   it('正常一行：8 个字段都读出来', () => {
     const out = line({ http_code: '200', time_namelookup: '0.008', time_connect: '0.110', time_appconnect: '0.292', time_starttransfer: '0.642', time_total: '0.643', num_redirects: '1', url_effective: 'https://x/y' });

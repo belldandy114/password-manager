@@ -117,7 +117,8 @@ Key security properties:
 - Encryption changes must be carefully reviewed; vault data loss is unrecoverable
 - CSS uses a CSS custom property theme system — always use `var(--*)` instead of hardcoded colors
 - ⚠️ 三份样式表按 `global.css → pages.css → redesign.css` 顺序加载，同名选择器重复很多
-  （2026-11-09 实测：规则 2,386 条 / 选择器 2,029 个，**重复 263 个 = 声明冲突 253 + 完全重复 10**）。
+  （2026-12-10 实测：规则 3,614 条 <!-- fact:css-rules: 3614 --> / 选择器 3,291 个
+  <!-- fact:css-selectors: 3291 -->，**重复 257 个 = 声明冲突 257 + 完全重复 0**）。
   按钮变形那次就是后加载的密度规则覆盖了前面的样式。
   新增/修复样式一律写在 `redesign.css` 末尾并注明原因，不要靠改前面的文件「猜」优先级。
 - `node scripts/check-css-dup.js`（已进 `npm run check`）会把重复分成两类：

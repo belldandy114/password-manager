@@ -170,6 +170,9 @@ if (skipTests) {
     ['冒烟', 'npm run smoke'],
     ['IPC 契约', 'npm run check:ipc'],
     ['完整性', 'npm run check:integrity'],
+    // B3：门禁自测（造坏样本断言门禁会红）。放在这里而不是 preflight：
+    // 本机首次 spawn 有一次性沙箱开销（实测 ~10s），发版跑一次足够，不必每次 push 都付。
+    ['门禁自测', 'npm run check:selftest'],
     ['CSV 打包校验', 'node scripts/verify-packaged-csv.js'],
     ['综合回归 r9', 'node scripts/ui-round9-test.js'],
     ['压力测试 r10', 'node scripts/ui-round10-test.js'],

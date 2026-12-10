@@ -37,7 +37,9 @@
     "pack:asar": "node scripts/pack-asar.js",
     "test:coverage": "vitest run --coverage",
     "check:debt": "node scripts/check-debt-budget.js",
-    "probe:update": "node scripts/probe-update-chain.js"
+    "probe:update": "node scripts/probe-update-chain.js",
+    "check:selftest": "node scripts/check-selftest.js",
+    "check:docfacts": "node scripts/check-doc-facts.js"
   },
   "build": {
     "appId": "com.passwordmanager.app",
