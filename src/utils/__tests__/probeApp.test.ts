@@ -181,7 +181,13 @@ describe('SEC-R3-09 killApp：pid 不是「我起的那个 electron」就只报�
     expect(r.killed).toBe(false);
     expect(String(r.why)).toContain('electron.exe');
     // 证明真的没杀：这个 pid 现在还在（tasklist 查得到名字）
-    expect(tasklistName(pid)).not.toBe('');
+    //
+    // ⚠️ 为什么要重试：`tasklist` 在本机**间歇性**超时并返回空串（实测全量并发时命中，
+    // 单跑 40 秒里出现 1 次），那是环境抖动不是「进程被杀了」。断言不变 ——
+    // 连查 3 次都查不到名字才判失败；真被杀了三次都查不到。
+    let name = '';
+    for (let i = 0; i < 3 && !name; i += 1) name = tasklistName(pid);
+    expect(name).not.toBe('');
   }, 30000);
 
   it('进程名对但命令行不含本次临时 --user-data-dir → 同样 refused', async () => {
