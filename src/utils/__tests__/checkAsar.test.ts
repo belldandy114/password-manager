@@ -80,6 +80,11 @@ const FULL = {
   'dist/assets/a.js': '// a\n',
 };
 
+/**
+ * 每条用例都要 spawn **两个** node 进程（打包迷你 asar + 跑校验脚本），冷启动各约 1s。
+ * 全仓 169 个测试文件并发时，默认 5s 会被压穿（2026-12-10 发版实测 timeout），
+ * 所以每条都显式给 30s —— 这是等待子进程，不是断言放宽。
+ */
 describe('B2 · check-asar：该绿的绿', () => {
   it('包内容与磁盘完全一致 → 退出码 0', () => {
     const repo = makeRepo();
@@ -106,7 +111,7 @@ describe('B2 · check-asar：该红的具体红', () => {
     } finally {
       repo.cleanup();
     }
-  });
+  }, 30000);
 
   it('关键文件内容与源码不一致（打了旧产物）→ 红', () => {
     const repo = makeRepo();
@@ -118,7 +123,7 @@ describe('B2 · check-asar：该红的具体红', () => {
     } finally {
       repo.cleanup();
     }
-  });
+  }, 30000);
 
   it('asar 里多出一个磁盘上已不存在的 dist 文件 → 红（旧产物）', () => {
     const repo = makeRepo();
@@ -129,7 +134,7 @@ describe('B2 · check-asar：该红的具体红', () => {
     } finally {
       repo.cleanup();
     }
-  });
+  }, 30000);
 
   it('包内 package.json 版本与源码漂移 → 红', () => {
     const repo = makeRepo();
@@ -141,7 +146,7 @@ describe('B2 · check-asar：该红的具体红', () => {
     } finally {
       repo.cleanup();
     }
-  });
+  }, 30000);
 
   it('源码被塞进包里（src/ 或 .ts）→ 红', () => {
     const repo = makeRepo();
