@@ -14,23 +14,26 @@
 
 真正值得动手的是 **7 条**，另有 **7 条**明确不借鉴（附证伪形态）。
 
+> **状态（截至 1.47.0）：表内条目已全部有结论** —— 12 条落地，2 条明确不做（A6 / B6），
+> 1 条只做到取数（A5，报表等接口库）。每条「不做」都写了理由，别再重新捡起来讨论一遍。
+
 | 编号 | 主题 | 上游证据 | 本项目现状 | 结论 | 优先级 |
 |---|---|---|---|---|---|
-| A1 | 录制器启动失败诊断 | `electron/ipc/ipc-sniff.js` `startCodegen` | `el:codegen-start` 单路径，失败只回 `spawn-failed` | **借鉴（裁剪 3 点）** | P0 |
-| A2 | 压测场景预设 + 集合点 | `shared/jmxPresets.js`（v0.76.3） | `PerfTest` 无预设 / 无 `SyncTimer` | **借鉴** | P0 |
-| A3 | 测试数据 → JMeter 脚本一趟交完 | commit `b4eb599`（v0.76.3） | `DataGenerator` 与 `PerfTest` 未打通 | **借鉴** | P1 |
-| A4 | 步骤分「前置/主体/后置」+ `@BeforeMethod` | README §433；commit `d34838a` | `grep BeforeMethod` = 0 | **借鉴（仅 Java）** | P1 |
-| A5 | 覆盖率取数规则包 | `scan-rules.js` 5 条 `cov-*` | 19 条规则全在 `audit` 包 | 选借（有真实需求再做） | P2 |
-| A6 | Allure 结果解析 | `electron/allure.js`（15 KB） | 1.36.0 已下线 `allure:parse` | 暂不 | P2 |
-| B1 | 更新链路探针 | `scripts/probe-update-chain.cjs` | 无同类脚本 | **借鉴** | P0 |
-| B2 | asar 进包清单校验 | `verify:asar` / `artifacts.cjs` | `pack-asar.js` 只打包 | 选借 | P1 |
-| B3 | 门禁脚本的自测 | `scripts/test-selfcheck.cjs` | 6 个 `check-*`，无一个被测 | **借鉴** | P1 |
-| B4 | 文档事实巡检 | commit `b033b22` | 文档内数字多，无断言 | **借鉴** | P1 |
-| B5 | 发布前拦「未推送提交」 | `scripts/release.cjs`（`8b599c6`） | `release.js` 直接 `git push origin master` | **借鉴（低成本）** | P0 |
-| B6 | 上限集中管理 | `electron/limits.js`（v0.74.8） | 上限分散在 `collectionTrim` / `MAX_*` | 选借（不排期） | P2 |
-| C1 | 「只说事实，不判对错」 | README §300（产品口径） | 文案已接近，但**无守卫** | 加守卫 | P0 |
+| A1 | 录制器启动失败诊断 | `electron/ipc/ipc-sniff.js` `startCodegen` | `el:codegen-start` 单路径，失败只回 `spawn-failed` | **已落地 1.44.0**（诊断 9 类 + `codegen.log`） | P0 |
+| A2 | 压测场景预设 + 集合点 | `shared/jmxPresets.js`（v0.76.3） | `PerfTest` 无预设 / 无 `SyncTimer` | **已落地 1.45.0**（三档预设 + `rampUpSec` + `SyncTimer`） | P0 |
+| A3 | 测试数据 → JMeter 脚本一趟交完 | commit `b4eb599`（v0.76.3） | `DataGenerator` 与 `PerfTest` 未打通 | **已落地 1.46.0**（数据集 → JMX 一趟交完） | P1 |
+| A4 | 步骤分「前置/主体/后置」+ `@BeforeMethod` | README §433；commit `d34838a` | `grep BeforeMethod` = 0 | **已落地 1.46.0**（`@BeforeEach` / `@Test` / `@AfterEach`） | P1 |
+| A5 | 覆盖率取数规则包 | `scan-rules.js` 5 条 `cov-*` | 19 条规则全在 `audit` 包 | **取数已落地 1.47.0**，报表等接口库 | P2 |
+| A6 | Allure 结果解析 | `electron/allure.js`（15 KB） | 1.36.0 已下线 `allure:parse` | **不做**（无恢复计划） | P2 |
+| B1 | 更新链路探针 | `scripts/probe-update-chain.cjs` | 无同类脚本 | **已落地 1.45.0**（`probe:update`） | P0 |
+| B2 | asar 进包清单校验 | `verify:asar` / `artifacts.cjs` | `pack-asar.js` 只打包 | **已落地 1.46.0**（`check:asar`） | P1 |
+| B3 | 门禁脚本的自测 | `scripts/test-selfcheck.cjs` | 6 个 `check-*`，无一个被测 | **已落地 1.45.0**（`check:selftest`） | P1 |
+| B4 | 文档事实巡检 | commit `b033b22` | 文档内数字多，无断言 | **已落地 1.45.0**（`check:docfacts`） | P1 |
+| B5 | 发布前拦「未推送提交」 | `scripts/release.cjs`（`8b599c6`） | `release.js` 直接 `git push origin master` | **已落地 1.43.0**（`releaseGuard` / `pushGuard`） | P0 |
+| B6 | 上限集中管理 | `electron/limits.js`（v0.74.8） | 上限分散在 `collectionTrim` / `MAX_*` | **不做**（已有 `MAX_*` + `collectionTrim`） | P2 |
+| C1 | 「只说事实，不判对错」 | README §300（产品口径） | 文案已接近，但**无守卫** | **已落地 1.43.0**（`hitCopyFacts.test.ts`） | P0 |
 | C2 | 认不出的行逐条列原因 | README §380 | 已有 `SkippedLine` | **已达成**，防回归 | — |
-| C3 | 命中多个时给定位建议 | README（v0.66） | `HitTestPanel` 无建议 | **借鉴（改成 pw 链建议）** | P1 |
+| C3 | 命中多个时给定位建议 | README（v0.66） | `HitTestPanel` 无建议 | **已落地 1.43.0**（`hitSuggestion.ts`） | P1 |
 | C4 | 失败时给「可照做的下一步」 | README §403 | 通用文案 | 并入 A1 | P0 |
 
 ---
@@ -158,7 +161,28 @@
 
 触发条件：要做「接口覆盖率」（接口库里哪些接口没有被任何脚本/用例引用）。届时按上游 5 类样本抽路径，与 `ApiClient` 的接口库比对，输出「未被引用」清单。**只借取数规则，不借上游的报表 UI。**
 
-**验收**：`scan:rules` 返回两包；5 类样本各一条单测；抽不出路径的文件进 `skipped` 并给原因。
+**1.47.0 已落地（只做到「取数」）**
+
+| 交付物 | 说明 |
+|---|---|
+| `electron/api-path-extract.js` | 五类取数（`spring` / `restassured` / `python` / `doturl` / `literal`）+ 注释抹除 + 绝对 URL 削成路径 + 动态拼接留静态前缀 + skipped 四原因 |
+| `scripts/scan-api-paths.js` | `node scripts/scan-api-paths.js <目录> [--json]`，目录/产物守卫直接复用 `scan-collect.js`，不另写一套 |
+| `src/utils/__tests__/apiPathExtract.test.ts` | 五类样本各一条正例；注释、MIME 串、文档、超长行各一条反例 |
+
+**没做的部分，与为什么**
+
+- **不产出 finding**：本模块只出事实（代码里出现过哪些路径），不出结论（hit / 严重度）。
+  混进体检明细会让「命中」这个词失义 —— `scan-rules.js` 与它的分工写在模块头注释里。
+- **不加 `scan:rules` 包、不加 IPC 通道**：没有 UI 消费方时加通道就是死代码。
+  取数能力先用 CLI 提供；接口库落地后，包定义与通道一起加。
+- **不做覆盖率百分比**：没有可比对的对象（`ApiClient` 只有请求历史，不是接口库）。
+  硬做一个数字就是编的。
+
+**验收对照**
+
+- 5 类样本各一条单测 —— **已达成**
+- 抽不出路径的文件进 `skipped` 并给原因 —— **已达成**（`no-path` / `ext` / `too-large` / `bad-text`）
+- `scan:rules` 返回两包 —— **未做**（理由见上）
 
 ---
 

@@ -227,3 +227,23 @@ npx vitest run src/utils/__tests__/csv.test.ts   # 单跑一个
 初始化密码 → 解锁 → 增删改查 → 回收站 → 设置 → 密码生成 → 锁定，13 条）。失败即中止，不会产出安装包；
 排查构建本身的问题时用 `SKIP_SMOKE=1 npm run dist` 跳过。为什么放在这里而不是 `ci-gate.js`：
 门禁在打包前跑，那时还没有 win-unpacked；而「打包产物能不能跑」只有产物出来才能验。
+
+### 接口路径取数（1.47.0，借鉴清单 A5）
+
+`node scripts/scan-api-paths.js <目录> [--json] [--max-files N]` —— 从源码里抽接口路径，只出**事实**：
+
+| 规则 | 认的写法 |
+|---|---|
+| `spring` | `@GetMapping("/x")`、`@RequestMapping(value = "/x")`、`@PostMapping(path = "/x")` |
+| `restassured` | `.get("/x")` `.post("/x")` …（含 `given()` 链） |
+| `python` | `requests.get("…")`、`session.post("…")`、`requests.request("GET", "…")` |
+| `doturl` | `.url("/x")` |
+| `literal` | 裸路径字面量 `"/api/xxx"`（兜底，要求 ≥2 段） |
+
+纯函数在 `electron/api-path-extract.js`（不 require fs / electron），单测
+`src/utils/__tests__/apiPathExtract.test.ts`（五类样本各一条正例 + 误报控制反例）。
+目录/产物守卫直接复用 `electron/scan-collect.js` 的 `SKIP_DIRS` 与 `isArtifactPath`，不另写一套。
+
+**为什么没有 UI、没有 `scan:rules` 包**：覆盖率要有**可比对的对象**（接口库），而 `ApiClient`
+是请求发送器、只有历史记录。没有比对目标时做百分比就是编数字，所以先只提供取数能力，
+包定义与通道等接口库落地时一起加 —— 规则和口径到时不用再动。
