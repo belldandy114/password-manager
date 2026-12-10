@@ -94,3 +94,25 @@ describe('pushGuard · push 之后（核实已落地）', () => {
     expect(pushGuard({ hasUpstream: true, aheadCount: Number.NaN }).ok).toBe(true);
   });
 });
+
+/**
+ * 作用域静态门（1.44.0 发版实况）：
+ * `aheadOf` 原来写在 `if (!dryRun) {}` 块里，push 成功后第 5 步引用它 →
+ * `ReferenceError: aheadOf is not defined`。结果是「代码推上去了、Release 没建」，
+ * 只能手工补三步。这条断言把「必须定义在模块作用域」钉住。
+ */
+describe('release.js · aheadOf 必须在模块作用域（1.44.0 回归）', () => {
+  const src = require('fs').readFileSync(require('path').resolve(__dirname, '../../../scripts/release.js'), 'utf8');
+
+  it('声明在行首（= 模块顶层），不是缩进在某个块里', () => {
+    expect(src).toMatch(/^const aheadOf = \(ref\) => \{/m);
+    // 注意：这里只能用 [ \t] 而不是 \s —— `\s` 会吃掉换行，任何空行后的顶格声明都会被误判成缩进
+    expect(src).not.toMatch(/^[ \t]+const aheadOf = /m);
+  });
+
+  it('两个使用点都在：发版前的脏检查、push 后的落地核对', () => {
+    const hits = src.match(/aheadOf\('origin\/master'\)/g) || [];
+    expect(hits.length).toBeGreaterThanOrEqual(2);
+    expect(src).toContain('const pushed = pushGuard(');
+  });
+});

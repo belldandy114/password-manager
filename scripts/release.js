@@ -109,15 +109,23 @@ if (dryRun) console.log('模式：dry-run（只打印，不执行）');
 
 // 工作区必须干净 + 不许有未推送提交（B5）
 // 两句判定的真源在 scripts/lib/release-guards.js（纯函数，单测锁着），这里只负责取 git 的事实。
+/**
+ * `git rev-list --count origin/master..HEAD`：远端跟踪分支不存在时不是 0，而是「查不了」。
+ *
+ * ⚠️ 必须定义在模块作用域：发版前（第 0 步）与 push 之后（第 5 步）都要用。
+ * 1.44.0 发版实况：原来它写在 `if (!dryRun) {}` 块内，第 5 步引用时抛
+ * `ReferenceError: aheadOf is not defined` —— 而且**是在 push 成功之后**崩的，
+ * 结果「代码推上去了、Release 没建」，只能手工补后三步。
+ */
+const aheadOf = (ref) => {
+  try {
+    return { ok: true, count: Number(sh(`git rev-list --count ${ref}..HEAD`)) || 0, list: sh(`git log ${ref}..HEAD --oneline`).slice(0, 2000) };
+  } catch {
+    return { ok: false, count: 0, list: '' };
+  }
+};
+
 if (!dryRun) {
-  /** `git rev-list --count origin/master..HEAD`：远端跟踪分支不存在时不是 0，而是「查不了」 */
-  const aheadOf = (ref) => {
-    try {
-      return { ok: true, count: Number(sh(`git rev-list --count ${ref}..HEAD`)) || 0, list: sh(`git log ${ref}..HEAD --oneline`).slice(0, 2000) };
-    } catch {
-      return { ok: false, count: 0, list: '' };
-    }
-  };
   const ahead = aheadOf('origin/master');
   const guard = releaseGuard({
     dirty: sh('git status --porcelain'),
