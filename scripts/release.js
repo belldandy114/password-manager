@@ -263,14 +263,35 @@ if (dryRun) {
   }
   if (!runId) fail('没找到 tag 对应的 CI run，请手动检查 Actions');
   console.log(`   run ${runId}`);
+  // 查询 CI 状态是**读**操作，失败了不能把整轮发版判成失败：
+  // 2026-12-10 实况是 Release 已经建好、附件已传完，最后 `gh run view` 撞上 GitHub 502
+  // （Bad Gateway），脚本直接抛异常退出 —— 于是「发成功的一次」在日志里看上去是失败。
+  // 所以这里：单次查询重试 3 次；仍查不到就明确说「查不到」并继续后面的核对步骤。
+  let ciDone = false;
+  let ciUnreachable = false;
   for (let i = 0; i < 120; i++) {
-    const st = JSON.parse(sh(`gh run view ${runId} --json status,conclusion`));
+    let st = null;
+    for (let attempt = 0; attempt < 4 && !st; attempt++) {
+      try {
+        st = JSON.parse(sh(`gh run view ${runId} --json status,conclusion`));
+      } catch {
+        if (attempt < 3) sleepSync(5000);
+      }
+    }
+    if (!st) { ciUnreachable = true; break; }
     if (st.status === 'completed') {
+      ciDone = true;
       if (st.conclusion !== 'success') fail(`CI 失败（${st.conclusion}），先修再发`);
       console.log('   CI 成功');
       break;
     }
     sleepSync(10000);
+  }
+  if (ciUnreachable) {
+    console.log('   ⚠ GitHub API 连不上，本次查不到 CI 状态（发版动作已全部完成）');
+    console.log(`     自己看一眼：gh run view ${runId} --web`);
+  } else if (!ciDone) {
+    console.log(`   ⚠ CI 20 分钟内没跑完，未阻塞发版；稍后确认：gh run view ${runId} --web`);
   }
 }
 
