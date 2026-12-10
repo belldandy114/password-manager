@@ -273,6 +273,25 @@ export function DataGenerator({ onNavigate }: { onNavigate: (page: string) => vo
   /** 手机号后 N 位（身份证的放在 idCard.lastDigits，两个类型共用一个结果列） */
   const [phoneLastDigits, setPhoneLastDigits] = useState(4);
 
+  /* ================================================================
+     A3（借鉴清单 P1）· 测试数据 → 压测脚本：CSV + JMX 一次交完
+     ----------------------------------------------------------------
+     以前要三步：数据页导出 CSV（自己选个地方）→ 打开压测页 → 记路径手改 JMX。
+     中间最容易错的是「CSV 放哪」和「JMX 里写相对还是绝对」：写绝对路径换台机器就断，
+     写相对路径又要求两个文件必须在同一目录。这里把两件事绑成一次操作，
+     目录由脚本库决定，JMX 里只出现文件名。
+     ================================================================ */
+  const [perfUrl, setPerfUrl] = useState('');
+  const [perfThreads, setPerfThreads] = useState(10);
+  const [perfBody, setPerfBody] = useState('');
+  /** 脚本库里的目标文件夹（'' = 根目录）；下拉范围来自 jmxlib:list */
+  const [perfFolder, setPerfFolder] = useState('');
+  const [perfFolders, setPerfFolders] = useState<{ rel: string; name: string }[]>([]);
+  const [perfRoot, setPerfRoot] = useState('');
+  const [perfBusy, setPerfBusy] = useState(false);
+  const [perfDone, setPerfDone] = useState(0);
+  const [perfMsg, setPerfMsg] = useState('');
+
   /* ---- 1.25.0：SQL 导出的表名 / 列名（只对 SQL 格式生效） ---- */
   const [sqlTable, setSqlTable] = useState('test_data');
   const [sqlColumn, setSqlColumn] = useState('value');
@@ -295,6 +314,22 @@ export function DataGenerator({ onNavigate }: { onNavigate: (page: string) => vo
   }, []);
 
   useEffect(() => { void loadDatasets(); }, [loadDatasets]);
+
+  /** 脚本库在哪 + 有哪些一级目录：没有库时 perfFolders 为空，面板里会直接说明原因 */
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const r = await window.electronAPI.jmxlibList('');
+        if (!alive || !r.success || !r.data || !r.data.configured) return;
+        setPerfRoot(r.data.root);
+        setPerfFolders((r.data.dirs || []).map((d) => ({ rel: d.rel, name: d.name })));
+      } catch {
+        /* 读不到就保持空：生成时会回明确的错误，不在这里弹 */
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
 
   /**
    * 离开页面时收掉还在写的 writer：不 abort 的话 `.part` 会留在用户目录里，
@@ -583,6 +618,84 @@ export function DataGenerator({ onNavigate }: { onNavigate: (page: string) => vo
       return;
     }
     setStreamMsg(res.error || '导出失败');
+  };
+
+  /**
+   * A3：一次操作产出「CSV + 引用它的 JMX」。
+   *
+   * 三步走（对应主进程两条通道 + 一个流式写入器）：
+   *   ① `jmxlibReserveDataset`：在脚本库目标目录里**预留**一个不存在的 CSV 名（不建文件）；
+   *   ② `streamExport`：按大批量导出的口径把数据流式写成 CSV（复用分批 / 取消 / 原子 rename）；
+   *   ③ `jmxlibCreateFromDataset`：读回这份 CSV 校验列与行，再生成只引用**文件名**的 JMX。
+   *
+   * 为什么不用「先把 CSV 存到临时目录再让主进程复制」：多一次全量复制，
+   * 而且失败时临时文件没人收。现在要么两样都在，要么一样都不留。
+   */
+  const runPerfPipeline = async () => {
+    if (perfBusy) return;
+    const url = perfUrl.trim();
+    if (!/^https?:\/\//i.test(url)) {
+      setPerfMsg('先填一个 http(s) 的目标接口地址');
+      return;
+    }
+    const total = clampStreamRows(streamRows);
+    // 列名与单次导出、批量导出完全一致：JMeter 变量名由主进程按表头统一映射
+    const columns = streamHasLastN ? ['序号', '数据类型', '内容', '后N位'] : ['序号', '数据类型', '内容'];
+
+    setPerfBusy(true);
+    setPerfMsg('');
+    setPerfDone(0);
+    try {
+      const name = `压测数据-${localDay()}`;
+      const rv = await window.electronAPI.jmxlibReserveDataset({ rel: perfFolder, name, columns });
+      if (!rv.success || !rv.data) {
+        setPerfMsg(rv.error || '脚本库不可用，先去「压力测试 → 脚本库」选个目录');
+        return;
+      }
+      const { dir, csvName, vars } = rv.data;
+      const sep = dir.includes('\\') ? '\\' : '/';
+      cancelSignalRef.current.canceled = false;
+      const res = await streamExport({
+        savePath: `${dir}${sep}${csvName}`,
+        total,
+        format: 'csv',
+        baseConfig: buildConfig(),
+        dedupe,
+        hasLastN: streamHasLastN,
+        signal: cancelSignalRef.current,
+        onProgress: (d) => setPerfDone(d),
+        onWriter: (id) => { writerRef.current = id; },
+      });
+      if (!res.ok) {
+        setPerfMsg('canceled' in res ? '已取消：没有落下任何文件' : (res.error || '写 CSV 失败'));
+        return;
+      }
+
+      // 有请求体才用 POST：GET 带 body 在 JMeter 里会被忽略，反而让人以为参数没生效
+      const body = perfBody.trim();
+      const created = await window.electronAPI.jmxlibCreateFromDataset({
+        rel: perfFolder,
+        name,
+        url,
+        method: body ? 'POST' : 'GET',
+        ...(body ? { body } : {}),
+        threads: Number(perfThreads) || 10,
+        loops: 1,
+        rampUpSec: 1,
+        csvName,
+      });
+      if (!created.success || !created.data) {
+        setPerfMsg(created.error || '生成脚本失败');
+        return;
+      }
+      const bean = vars.map((v) => `\${${v.name}}`).join(' ');
+      setPerfMsg(`已就绪：${created.data.name} + ${csvName}（${created.data.csv.rows.toLocaleString('en-US')} 行）。可用变量：${bean}`);
+      addToast('压测脚本与数据已进脚本库', 'success');
+    } catch (e) {
+      setPerfMsg('生成失败：' + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setPerfBusy(false);
+    }
   };
 
   /**
@@ -1143,6 +1256,110 @@ export function DataGenerator({ onNavigate }: { onNavigate: (page: string) => vo
                   <div className="text-sm">{streamMsg}</div>
                 </div>
               )}
+            </Panel>
+
+            {/* A3（借鉴清单 P1）：数据 → 压测脚本一次交完。
+                单独一张面板而不是塞进上面两个导出里：它的产物落进**脚本库**（不是用户随手选的位置），
+                而且必须同时说明「JMX 里是相对路径」这件事，混在导出下拉里说不清。 */}
+            <Panel
+              title="生成压测脚本（CSV + JMX 一次交完）"
+              meta={perfBusy ? '写入中…' : undefined}
+            >
+              <div className="tool-inline" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+                <div className="tool-field" style={{ flex: '1 1 320px', minWidth: 260 }}>
+                  <label htmlFor="tdg-perf-url">目标接口地址</label>
+                  <input
+                    id="tdg-perf-url"
+                    value={perfUrl}
+                    disabled={perfBusy}
+                    onChange={(e) => setPerfUrl(e.target.value)}
+                    placeholder="https://example.com/api/login"
+                    spellCheck={false}
+                    aria-label="压测目标接口地址"
+                  />
+                </div>
+                <div className="tool-field" style={{ minWidth: 96 }}>
+                  <label htmlFor="tdg-perf-threads">线程数</label>
+                  <input
+                    id="tdg-perf-threads"
+                    type="number"
+                    min={1}
+                    max={100000}
+                    value={perfThreads}
+                    disabled={perfBusy}
+                    onChange={(e) => setPerfThreads(Math.max(1, Math.min(100000, Number(e.target.value) || 1)))}
+                    aria-label="压测线程数"
+                  />
+                </div>
+                <div className="tool-field" style={{ minWidth: 150 }}>
+                  <label htmlFor="tdg-perf-folder">脚本库位置</label>
+                  <select
+                    id="tdg-perf-folder"
+                    value={perfFolder}
+                    disabled={perfBusy || !perfRoot}
+                    onChange={(e) => setPerfFolder(e.target.value)}
+                    aria-label="脚本库位置"
+                  >
+                    <option value="">根目录</option>
+                    {perfFolders.map((d) => <option key={d.rel} value={d.rel}>{d.name}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              <div className="tool-field" style={{ marginBottom: 8 }}>
+                <label htmlFor="tdg-perf-body">请求体（可选，可引用变量）</label>
+                <input
+                  id="tdg-perf-body"
+                  value={perfBody}
+                  disabled={perfBusy}
+                  onChange={(e) => setPerfBody(e.target.value)}
+                  placeholder='例如 {"idNo":"${value}"}'
+                  spellCheck={false}
+                  aria-label="压测请求体模板"
+                />
+              </div>
+
+              <div className="tool-inline" style={{ gap: 8, alignItems: 'center' }}>
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void runPerfPipeline()}
+                  disabled={perfBusy || !perfRoot || !perfUrl.trim()}
+                  title={perfRoot ? '在脚本库里生成同名的 .csv 与 .jmx' : '还没有设置脚本库目录'}
+                >
+                  {perfBusy ? '正在生成…' : `生成 ${clampStreamRows(streamRows).toLocaleString('en-US')} 行数据 + 脚本`}
+                </button>
+                <span className="text-sm text-muted">
+                  行数取上面「目标行数」；表头会自动映射成 JMeter 变量
+                </span>
+              </div>
+
+              {perfBusy && (
+                <>
+                  <div className="text-sm" style={{ marginTop: 6 }} role="status" aria-live="polite">
+                    已写 {perfDone.toLocaleString('en-US')} / {clampStreamRows(streamRows).toLocaleString('en-US')} 行
+                  </div>
+                  <BusyProgress active label="正在写 CSV 并生成 JMX…" />
+                </>
+              )}
+
+              {!perfRoot && (
+                <div className="dev-banner is-warn" style={{ marginTop: 8 }} role="status">
+                  <Icons.bug size={14} />
+                  <div className="text-sm">还没有设置脚本库目录：先去「压力测试 → 脚本库」选一个目录，这里才有地方落脚本。</div>
+                </div>
+              )}
+
+              {perfMsg && (
+                <div className="dev-banner is-info" style={{ marginTop: 8 }} role="status" data-el="tdg-perf-msg">
+                  <Icons.check size={14} />
+                  <div className="text-sm">{perfMsg}</div>
+                </div>
+              )}
+
+              <div className="input-hint" style={{ marginTop: 8 }}>
+                CSV 与 JMX 写在<b>同一个目录</b>，JMX 的 CSVDataSet 只写文件名（相对路径）——
+                挪文件夹、换机器都不会变成绝对路径死链。填了请求体就用 POST，否则用 GET。
+              </div>
             </Panel>
           </div>
         </div>

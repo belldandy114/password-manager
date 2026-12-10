@@ -294,6 +294,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   jmxlibValidate: (rel) => ipcRenderer.invoke('jmxlib:validate', { rel }),
   jmxlibMarkRun: (rel, payload) => ipcRenderer.invoke('jmxlib:mark-run', { rel, ...payload }),
   jmxlibCreateBatch: (rel, plan) => ipcRenderer.invoke('jmxlib:create-batch', { rel, plan }),
+  /* A3：测试数据 → 压测脚本（CSV + JMX 一次交完）。两条成对使用：
+   * reserve 只分配一个此刻不存在的文件名（不建文件），渲染层用 tdg:write-* 流式写进去，
+   * 再由 create-from-dataset 读回校验并生成引用它的 JMX（CSV 只写文件名 = 相对路径）。 */
+  jmxlibReserveDataset: (payload) => ipcRenderer.invoke('jmxlib:reserve-dataset', payload),
+  jmxlibCreateFromDataset: (payload) => ipcRenderer.invoke('jmxlib:create-from-dataset', payload),
   onCasesChanged: (cb) => {
     const h = () => cb();
     ipcRenderer.on('cases:changed', h);

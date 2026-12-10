@@ -14,6 +14,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { safeName, resolveInside, uniqueName, MAX_FOLDER_DEPTH } = require('./cases-paths');
 const { inspectJmx, isJmxName, buildJmxTemplate, buildJmxFromPlan, validateCsvTable } = require('./jmx-script');
+const { csvVarsFor } = require('./jmx-dataset');
 const { parseCsv } = require('./csv');
 const { decodeTextBuffer } = require('./text-encoding');
 
@@ -587,8 +588,141 @@ function registerJmxLibIpc(deps) {
       return { success: false, error: e.message };
     }
   });
+
+  /* ================================================================
+     A3（借鉴清单 P1）· 测试数据 → 压测脚本：一次交完 CSV + JMX
+     ----------------------------------------------------------------
+     为什么是两条通道而不是一条：
+       CSV 可能有几十万行，走 IPC 一次性传数组会卡住渲染进程；而现有的
+       `tdg:write-*` 写入器本来就是流式的（分批 append + 原子 rename）。
+       所以拆成「① 预留文件名 → ② 渲染层流式写 CSV → ③ 主进程建 JMX」：
+         · ① 只分配一个**此刻不存在**的文件名（占位不建文件，取消就什么都不留）；
+         · ③ 读回那个 CSV 做校验（列/行/大小），再生成引用它的 JMX。
+     这样 CSV 与 JMX 一定在**同一个目录**，JMX 里写的是**文件名**（相对路径），
+     换机器/挪文件夹都不会变成绝对路径死链（验收口径）。
+     ================================================================ */
+
+  /**
+   * ① 预留数据集文件名（不建文件）。
+   *
+   * `columns` 只为回传变量映射（界面要显示 `${value}` 这类可用变量），不写盘。
+   */
+  ipcMain.handle('jmxlib:reserve-dataset', async (_event, { rel, name, columns } = {}) => {
+    try {
+      const cfg = readConfig();
+      if (!cfg.root) return { success: false, error: '还没有设置脚本库目录' };
+      const depth = String(rel || '').split('/').filter(Boolean).length;
+      if (depth >= MAX_FOLDER_DEPTH) return { success: false, error: '最多两级：请在根目录或一级目录新建脚本' };
+      const { target: dir, error } = resolveInside(cfg.root, rel);
+      if (error) return { success: false, error };
+      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return { success: false, error: '目标目录不存在' };
+
+      const base = safeName(String(name || '').trim() || '压测数据');
+      if (base.error) return { success: false, error: base.error };
+      const stem = String(base.name).replace(/\.csv$/i, '');
+      const csvName = uniqueName(fs.readdirSync(dir), `${stem}.csv`);
+      const vars = csvVarsFor(Array.isArray(columns) ? columns : []);
+      return { success: true, data: { dir, csvName, vars } };
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  });
+
+  /**
+   * ③ 用刚写好的 CSV 生成 JMX（CSV 必须已在 `dir` 里）。
+   *
+   * 校验顺序与 `create-batch` 一致：CSV 存在 → 大小 → parseCsv → 列/行 → 建 XML →
+   * inspectJmx → 原子写。任一步失败 → 删掉本次的 CSV（它已经没有任何引用者了），
+   * 保证「一次操作要么两样都在，要么一样都不留」。
+   */
+  ipcMain.handle('jmxlib:create-from-dataset', async (_event, { rel, name, method, url, threads, loops, rampUpSec, syncTimer, csvName, body } = {}) => {
+    const cleanups = [];
+    const rollback = () => {
+      for (const f of cleanups.splice(0).reverse()) {
+        try { fs.unlinkSync(f); } catch { /* 已经不在了 */ }
+      }
+    };
+    try {
+      const cfg = readConfig();
+      if (!cfg.root) return { success: false, error: '还没有设置脚本库目录' };
+      const depth = String(rel || '').split('/').filter(Boolean).length;
+      if (depth >= MAX_FOLDER_DEPTH) return { success: false, error: '最多两级：请在根目录或一级目录新建脚本' };
+      const { target: dir, error } = resolveInside(cfg.root, rel);
+      if (error) return { success: false, error };
+      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return { success: false, error: '目标目录不存在' };
+
+      // CSV 名必须是**纯文件名**：带分隔符就跳出脚本库目录了
+      const csvSafe = String(csvName || '').trim();
+      if (!csvSafe || /[\\/]/.test(csvSafe) || csvSafe.includes('..')) {
+        return { success: false, error: '数据集文件名不合法' };
+      }
+      const csvPath = path.join(dir, csvSafe);
+      if (!fs.existsSync(csvPath) || !fs.statSync(csvPath).isFile()) {
+        return { success: false, error: `数据集没有落盘：${csvSafe}` };
+      }
+      const csvSize = fs.statSync(csvPath).size;
+      if (csvSize > MAX_CSV_BYTES) return { success: false, error: 'CSV 太大（> 50 MB）' };
+      let table;
+      try {
+        table = parseCsv(decodeTextBuffer(fs.readFileSync(csvPath)).text);
+      } catch (e) {
+        return { success: false, error: `CSV 无法解析：${e.message}` };
+      }
+      const header = Array.isArray(table[0]) ? table[0].map((h) => String(h).trim()) : [];
+      if (!header.length) return { success: false, error: 'CSV 没有表头' };
+      const vars = csvVarsFor(header);
+      const v = validateCsvTable(table, vars);
+      if (!v.ok) return { success: false, error: v.reason === 'missing-column' ? `CSV 缺少列：${v.detail}` : 'CSV 没有数据行' };
+      if (v.rows > MAX_CSV_ROWS) return { success: false, error: 'CSV 太大（> 50 MB）' };
+
+      const built = buildJmxFromPlan({
+        name: String(name || '').trim() || '压测脚本',
+        interfaces: [{ url, method: method || 'GET', ...(body ? { body: String(body) } : {}) }],
+        // 缺省给 10 / 1：buildJmxFromPlan 对 threads / loops 是**必填范围校验**（不给就回 out-of-range），
+        // 界面可以留空，但在这一层必须补成默认值，否则「没填线程数」会被报成「超出范围」
+        threads: threads === undefined || threads === null || threads === '' ? 10 : Number(threads),
+        loops: loops === undefined || loops === null || loops === '' ? 1 : Number(loops),
+        rampUpSec: rampUpSec === undefined || rampUpSec === null || rampUpSec === '' ? undefined : Number(rampUpSec),
+        syncTimer: syncTimer === true,
+        // 只给文件名：buildJmxFromPlan 取 basename 写进 <CSVDataSet>，相对路径天然成立
+        csvFile: csvSafe,
+        csvVars: vars,
+      });
+      if (!built.ok) return { success: false, error: (PLAN_ERROR_TEXT[built.reason] || (() => '参数不合法'))(built.detail) };
+      const checked = inspectJmx(built.xml);
+      if (!checked.ok) return { success: false, error: `生成的 JMX 未通过结构检查：${checked.error}` };
+
+      const checkedName = safeName(String(name || '').trim() || built.name || '压测脚本');
+      if (checkedName.error) return { success: false, error: checkedName.error };
+      const withExt = isJmxName(checkedName.name) ? checkedName.name : `${checkedName.name}.jmx`;
+      const jmxName = uniqueName(fs.readdirSync(dir), withExt);
+      const jmxTarget = path.join(dir, jmxName);
+      const tmp = `${jmxTarget}.tmp`;
+      try {
+        fs.writeFileSync(tmp, built.xml, 'utf8');
+        cleanups.push(tmp);
+        fs.renameSync(tmp, jmxTarget);
+        cleanups.splice(cleanups.indexOf(tmp), 1);
+      } catch (e) {
+        rollback();
+        return { success: false, error: `磁盘写入失败：${e.message}` };
+      }
+
+      const relOut = path.relative(cfg.root, jmxTarget).split(path.sep).join('/');
+      return {
+        success: true,
+        data: {
+          rel: relOut,
+          name: jmxName,
+          path: jmxTarget,
+          csv: { name: csvSafe, path: csvPath, rows: v.rows, columns: header },
+          vars,
+          bytes: Buffer.byteLength(built.xml, 'utf8'),
+        },
+      };
+    } catch (e) {
+      rollback();
+      return { success: false, error: e.message };
+    }
+  });
 }
-
-
-
-

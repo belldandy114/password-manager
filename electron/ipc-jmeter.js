@@ -11,6 +11,7 @@
  */
 
 const fs = require('fs');
+const { datasetRefsOf, checkDatasets, datasetWarningOf } = require('./jmx-dataset');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
 const { ipcMain, dialog, shell, app } = require('electron');
@@ -195,7 +196,13 @@ async function detectJava(settingsJavaHome) {
  * 但界面上填了值会让人以为生效了 —— 所以先在界面上说清楚。
  */
 function inspectScript(jmxPath) {
-  const out = { supportsThreads: false, supportsLoops: false, ok: false, error: "" };
+  const out = {
+    supportsThreads: false, supportsLoops: false, ok: false, error: "",
+    /* A3（借鉴清单 P1）：脚本引用的外部数据文件在不在。
+     * JMeter 对缺失的数据文件**不会在启动时提前报错**，而是把参数当空值跑完 ——
+     * 报表全是 200、看起来很正常，实际一个参数都没带上。所以要在选脚本时就说清楚。 */
+    datasets: [], datasetWarning: "",
+  };
   try {
     const st = fs.statSync(jmxPath);
     // 只读前 4MB：正常 jmx 远小于此，避免极大文件拖慢界面
@@ -207,6 +214,9 @@ function inspectScript(jmxPath) {
     const text = buf.toString("utf8");
     out.supportsThreads = /__P\(\s*threads\b/i.test(text) || /\$\{__threads\b/i.test(text);
     out.supportsLoops = /__P\(\s*loops\b/i.test(text) || /\$\{__loops\b/i.test(text);
+    const ds = checkDatasets(jmxPath, datasetRefsOf(text));
+    out.datasets = ds.items;
+    out.datasetWarning = datasetWarningOf(ds.items);
     out.ok = true;
   } catch (e) {
     out.error = e.message;

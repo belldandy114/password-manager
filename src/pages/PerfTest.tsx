@@ -52,6 +52,12 @@ export function PerfTest() {
   const [extraArgs, setExtraArgs] = useState('');
   // 脚本是否支持 -J 覆盖：不支持时禁用输入并说明，避免「填了但没生效」
   const [caps, setCaps] = useState<{ supportsThreads: boolean; supportsLoops: boolean } | null>(null);
+  /**
+   * A3：脚本引用的 CSV 数据文件缺失时的提示（空串 = 没问题）。
+   * 为什么必须拦在「开始」之前：JMeter 对缺失的数据文件**不报错**，
+   * 会把 `${value}` 当空串跑完全程 —— 报表有数字、结果全废，比直接失败更难发现。
+   */
+  const [datasetWarn, setDatasetWarn] = useState('');
   // 运行历史（最近在前）：压测要看多轮趋势，跑完就丢太可惜
   const [history, setHistory] = useState<JmeterHistoryRecord[]>([]);
 
@@ -164,13 +170,26 @@ export function PerfTest() {
     await detect();
   };
 
+  /**
+   * 读脚本能力 + 数据集引用。两处调用（手选 / 脚本库点选）必须走同一条，
+   * 否则「从库里点选的脚本缺 CSV」就没人提示了。
+   */
+  const applyInspect = async (p: string) => {
+    const ins = await window.electronAPI.jmeterInspectScript(p);
+    if (!ins.success || !ins.data) {
+      setDatasetWarn(ins.error || '无法读取脚本');
+      return;
+    }
+    setCaps({ supportsThreads: !!ins.data.supportsThreads, supportsLoops: !!ins.data.supportsLoops });
+    setDatasetWarn(ins.data.datasetWarning || '');
+  };
+
   const pickScript = async () => {
     const r = await window.electronAPI.jmeterPickScript();
     if (r.canceled) return;
     if (!r.success || !r.data) { addToast(r.error || '选择失败', 'error'); return; }
     setJmxPath(r.data.jmxPath);
-    const ins = await window.electronAPI.jmeterInspectScript(r.data.jmxPath);
-    if (ins.success && ins.data) setCaps({ supportsThreads: !!ins.data.supportsThreads, supportsLoops: !!ins.data.supportsLoops });
+    await applyInspect(r.data.jmxPath);
     await window.electronAPI.jmeterRemember({ jmxPath: r.data.jmxPath });
   };
 
@@ -182,8 +201,7 @@ export function PerfTest() {
     if (meta.outDir) setOutDir(meta.outDir);
     setThreads(meta.threads ? String(meta.threads) : '');
     setLoops(meta.loops ? String(meta.loops) : '');
-    const ins = await window.electronAPI.jmeterInspectScript(absPath);
-    if (ins.success && ins.data) setCaps({ supportsThreads: !!ins.data.supportsThreads, supportsLoops: !!ins.data.supportsLoops });
+    await applyInspect(absPath);
     // 参数面板：脚本声明了哪些 ${__P(...)}，就从库里取上次填的值
     const val = await window.electronAPI.jmxlibValidate(rel);
     if (val.success && val.data) {
@@ -210,6 +228,8 @@ export function PerfTest() {
   const start = async () => {
     if (!jmeterPath) { addToast('请先选择 jmeter.bat', 'error'); return; }
     if (!jmxPath) { addToast('请先选择 .jmx 脚本', 'error'); return; }
+    // 数据文件缺失时**不起进程**：让 JMeter 跑完再发现「参数全空」的成本高得多
+    if (datasetWarn) { addToast(datasetWarn, 'error'); return; }
     // 输出目录为空时用默认目录兜底（点脚本不再改它，这里必须能自己起来）
     let dir = outDir;
     if (!dir) {
@@ -394,6 +414,13 @@ export function PerfTest() {
                     <button className="btn btn-secondary btn-sm" onClick={pickScript}>选择</button>
                   </div>
                 </Field>
+
+                {datasetWarn && (
+                  <div className="dev-banner is-warn" role="alert" data-el="perf-dataset-warn">
+                    <Icons.clock size={14} />
+                    <div className="text-sm">{datasetWarn}</div>
+                  </div>
+                )}
 
                 <Field label="输出目录" hint="结果文件与报告都写到这里">
                   <div className="perf-pick">

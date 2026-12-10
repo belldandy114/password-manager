@@ -1,5 +1,5 @@
 import type { JtlAnalyzeResult } from '../electron/jmeter-args';
-import type { JmxPlan } from '../electron/jmx-script';
+import type { JmxPlan, JmxCsvVar } from '../electron/jmx-script';
 
 /** 脚本库「接口集合 → 批量 .jmx」的落盘结果（契约 §2.7） */
 export interface JmxCreateBatchResult {
@@ -2064,6 +2064,39 @@ export interface ElectronAPI {
   jmxlibMarkRun: (rel: string, payload: { ok: boolean; reportDir?: string; durationMs?: number; threads?: number; loops?: number; stats?: { samples: number; errors: number; errorPct: number; avg: number } | null }) =>
     Promise<{ success: boolean; error?: string }>;
   jmxlibCreateBatch: (rel: string, plan: JmxPlan) => Promise<{ success: boolean; data?: JmxCreateBatchResult; error?: string }>;
+  /**
+   * A3：预留数据集文件名（不建文件）。`vars` 是表头 → JMeter 变量名的映射，
+   * 界面照着它提示用户「请求体里写 ${value}」，与真正写进 JMX 的是同一份计算结果。
+   */
+  jmxlibReserveDataset: (payload: { rel: string; name: string; columns?: string[] }) => Promise<{
+    success: boolean;
+    data?: { dir: string; csvName: string; vars: JmxCsvVar[] };
+    error?: string;
+  }>;
+  /** A3：用刚写好的 CSV 生成 JMX；CSV 必须已在脚本库同一目录里（只引用文件名）。 */
+  jmxlibCreateFromDataset: (payload: {
+    rel: string;
+    name: string;
+    url: string;
+    method?: string;
+    body?: string;
+    threads?: number;
+    loops?: number;
+    rampUpSec?: number;
+    syncTimer?: boolean;
+    csvName: string;
+  }) => Promise<{
+    success: boolean;
+    data?: {
+      rel: string;
+      name: string;
+      path: string;
+      csv: { name: string; path: string; rows: number; columns: string[] };
+      vars: JmxCsvVar[];
+      bytes: number;
+    };
+    error?: string;
+  }>;
   casesPreview: (rel: string) => Promise<{ success: boolean; data?: CasesPreview; error?: string }>;
   casesSearch: (q: string, limit?: number) =>
     Promise<{ success: boolean; data?: { hits: CasesSearchHit[] }; error?: string }>;
@@ -2125,7 +2158,23 @@ export interface ElectronAPI {
   jmeterPickScript: () => Promise<{ success: boolean; data?: { jmxPath: string; name: string }; error?: string; canceled?: boolean }>;
   jmeterPickJavaHome: () => Promise<{ success: boolean; data?: { javaHome: string; version: string }; error?: string; canceled?: boolean }>;
   /** 预检 .jmx 是否支持 -J 覆盖线程数/循环次数 */
-  jmeterInspectScript: (jmxPath: string) => Promise<{ success: boolean; data?: { supportsThreads: boolean; supportsLoops: boolean; ok: boolean; error?: string }; error?: string }>;
+  /**
+   * 读脚本能力 + **引用的数据文件是否还在**（A3）。
+   * `datasetWarning` 非空时界面必须拦住「开始」：JMeter 对缺失的数据文件不报错，
+   * 会把 `${var}` 当空值跑完全程，报表看着正常、结果全废。
+   */
+  jmeterInspectScript: (jmxPath: string) => Promise<{
+    success: boolean;
+    data?: {
+      supportsThreads: boolean;
+      supportsLoops: boolean;
+      ok: boolean;
+      error?: string;
+      datasets?: { file: string; absolute: string; relative: boolean; exists: boolean }[];
+      datasetWarning?: string;
+    };
+    error?: string;
+  }>;
   /** JMeter 运行历史（最近的在前） */
   /* ---- 在线代码调试（本机执行） ---- */
   codelabDetect: () => Promise<{ success: boolean; data?: CodelabDetect }>;
