@@ -42,12 +42,22 @@ const {
   codegenFileName,
   codegenOutDirOf,
   codegenStateOf,
-  resolvePlaywrightCli,
   readCodegenArtifact,
   codegenStatusDataOf,
   codegenStartGate,
   splitChildLog,
   validateCodegenStart,
+  CODEGEN_FAIL_KINDS,
+  // 1.48 · 录制引擎增强（契约 §10 纯函数层）
+  resolveRecorderCandidates,
+  pickEngine,
+  channelOrderOf,
+  pickChannel,
+  graceMsByVia,
+  aggregateRecorderFailure,
+  buildSpawnInvocation,
+  assertNoCmdMeta,
+  formatEngineLogLine,
 } = require('./codegen-args');
 // 1.43.0（A1）：录制子进程的落盘日志（app.log 刻意不收子进程原文，见 codegen-args.CHILD_LOG_ALLOW）
 const {
@@ -1181,9 +1191,10 @@ function registerElementIpc(deps) {
     const v = validateCodegenStart(input);
     if (!v.ok) return { success: false, code: v.code, error: v.error };
 
-    // ③-08：环境缺项**一次子进程都不起**
+    // ⚠️ 1.48（§3.4 · arch P2）：`no-node` 判定**下移**到 node 两级候选失败之后 ——
+    // 只装 Java+m2、无 node 的机器必须能走到 jar 级（恰是 A1 要解决的人群）。
+    // 所以这里**不再** `if (!nodeExe) return no-node`；nodeExe 为空只表示 node 两级不可用，jar 仍可能起。
     const nodeExe = which('node');
-    if (!nodeExe) return { success: false, code: CODEGEN_ERR.noNode, error: CODEGEN_ERR_TEXT[CODEGEN_ERR.noNode] };
 
     const origin = originOf(v.url);
     if (!origin) return { success: false, code: CODEGEN_ERR.badUrl, error: CODEGEN_ERR_TEXT[CODEGEN_ERR.badUrl] };
@@ -1200,9 +1211,6 @@ function registerElementIpc(deps) {
 
     const outDir = codegenOutDirOf({ workDir: v.workDir, fallbackRoot: userDataDir(), isDir: isRealDir });
     if (!outDir) return { success: false, code: CODEGEN_ERR.internal, error: ERR.internal };
-
-    const cliPath = resolveCliFor(v.workDir || outDir);
-    if (!cliPath) return { success: false, code: CODEGEN_ERR.noPlaywright, error: CODEGEN_ERR_TEXT[CODEGEN_ERR.noPlaywright] };
 
     // ③-04：产物目录必须先建（codegen 自己不会 mkdir，实测「输出目录不存在 → exit 1」）
     try {
@@ -1310,23 +1318,203 @@ function registerElementIpc(deps) {
       return { success: false, code: CODEGEN_ERR.internal, error: ERR.internal };
     }
 
-    let child = null;
-    let ownerHandle = null;
-    try {
-      child = spawn(nodeExe, buildCodegenArgs({ cliPath, channel: resolveChannel(), outputPath, url: v.url, profileDir }), {
+    // ================= 1.48 引擎三级回退 + channel 顺序回退 + plain 兜底（§3 / §4） =================
+    // 候选构造：node-local → node-global → jar（jar 依赖 javaExe，不依赖 node；§3.4）
+    const existsFn = (p) => { try { return fs.existsSync(p) === true; } catch { return false; } };
+    const candidates = resolveRecorderCandidates({
+      workDir: v.workDir || outDir,
+      home: homeDirOf(),
+      javaExe: resolveJavaExe(deps),
+      projectDir: projectDirOf(deps),
+      exists: existsFn,
+      readFile: (p, enc) => fs.readFileSync(p, enc || 'utf8'),
+      readdir: (p) => { try { return fs.readdirSync(p); } catch { return []; } },
+      resolve: (id, opts) => require.resolve(id, opts),
+      globalRoot: npmGlobalRoot(),
+    });
+    const prefer = channelPreferOf(deps);
+    const channelOrder = channelOrderOf(prefer, hasBrowserFn);
+
+    let stderr = '';
+
+    // 每个候选级的一次 spawn 尝试：起进程 → 等宽限期。
+    //   宽限期内退出（不论 exit code）→ 该 attempt fail（子进程句柄丢弃，owner 注销）；
+    //   过了宽限期仍在跑 → alive（保留 child，作为胜出子进程，由下面的 handler 接管）。
+    // 返回 `{verdict:'alive'|'fail', child, exitCode, elapsedMs, failedChild?}`。
+    const spawnAttempt = (cand, channel) => new Promise((resolve) => {
+      const graceMs = graceMsByVia(cand.via);
+      // 组装可执行 + argv（node 走 node <cli.js>；jar 走 java -cp <jar> com.microsoft.playwright.CLI …）
+      const codegenArgv = buildCodegenArgs({
+        cliPath: cand.via === 'jar' ? 'com.microsoft.playwright.CLI' : cand.cliPath,
+        channel,
+        outputPath,
+        url: v.url,
+        profileDir,
+      });
+      let exe;
+      let argv;
+      if (cand.via === 'jar') {
+        // java -Dfile.encoding=UTF-8 -cp <jar-cp> com.microsoft.playwright.CLI codegen …（直接起 JVM）
+        exe = resolveJavaExe(deps);
+        argv = ['-Dfile.encoding=UTF-8', '-cp', cand.jarClasspath, ...codegenArgv];
+      } else {
+        exe = nodeExe;
+        argv = codegenArgv;
+      }
+      // §5.4 / R-09：plain（node.exe/java.exe，shell:false + argv 数组直起）**不拦 URL 里的 & %**
+      //   —— 它们只是 argv 元素、不经任何 shell，非注入面（修 R-09 误拦）。
+      //   仅当 buildSpawnInvocation 命中 .cmd/.bat（经 cmd.exe /d /s /c 直拼一条命令行）时，
+      //   才用 assertNoCmdMeta 校验 cmd 分隔符（& | ^ < > " %）——那才是真正的注入面，不放宽防护。
+      //   buildSpawnInvocation 只调一次（单次包装，.cmd 保留 windowsVerbatimArguments:true）。
+      const inv = buildSpawnInvocation(exe, argv);
+      if (inv.windowsVerbatimArguments) {
+        const meta = assertNoCmdMeta([exe, ...argv, String(v.url || '')]);
+        if (!meta.ok) {
+          try { console.error('[el-codegen] .cmd 参数含 cmd 元字符，拒绝 spawn via=' + cand.via + ' char=' + meta.char); } catch { /* ignore */ }
+          settled = true;
+          resolve({ verdict: 'fail', child: null, exitCode: null, elapsedMs: 0 });
+          return;
+        }
+      }
+      const spawnOpts = {
         cwd: v.workDir && isRealDir(v.workDir) ? v.workDir : outDir,
         windowsHide: true,
         shell: false,
         stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    } catch (e) {
+      };
+      if (inv.windowsVerbatimArguments) spawnOpts.windowsVerbatimArguments = true;
+
+      const startedAt = Date.now();
+      let attemptChild = null;
+      // C-05：用「共享 cell」承接该 attempt 的全部输出（含 startup 后到胜出重绑之间的输出），
+      // 胜出后把这个 cell 原样移交，不丢窗口内输出。
+      const stderrCell = { text: '' };
+      let settled = false;
+      let graceTimer = null;
+      const finishFail = (exitCode) => {
+        if (settled) return;
+        settled = true;
+        if (graceTimer) { clearTimeout(graceTimer); graceTimer = null; }
+        // 换级：临时子进程句柄丢弃、从 owner 注销，不残留（§8）
+        if (attemptChild && Number(attemptChild.pid) > 0) { try { killTree(attemptChild.pid); } catch { /* ignore */ } }
+        // A-06：[engine] 行 kind 取**真实归类**（单级 classify，不含 no-recorder），不再写死 quick-exit。
+        const classify = classifyCodegenSpawnFailure({
+          exitCode: typeof exitCode === 'number' ? exitCode : null,
+          signal: null,
+          tail: stderrCell.text,
+          elapsedMs: Date.now() - startedAt,
+          hasOutput: false,
+        });
+        try { console.error(formatEngineLogLine({ via: cand.via, phase: 'exit', exitCode, elapsedMs: Date.now() - startedAt, kind: classify.kind })); } catch { /* ignore */ }
+        resolve({ verdict: 'fail', child: null, exitCode: typeof exitCode === 'number' ? exitCode : null, elapsedMs: Date.now() - startedAt });
+      };
+      try {
+        attemptChild = spawn(inv.file, inv.args, spawnOpts);
+      } catch (e) {
+        // spawn 本身抛（命令行过长/权限）：该候选级 fail；若所有候选都这样由上层聚合
+        try { stderrCell.text += String((e && e.message) || e); } catch { /* ignore */ }
+        try { console.error(formatEngineLogLine({ via: cand.via, phase: 'spawn', exitCode: -1, elapsedMs: 0, kind: 'quick-exit' })); } catch { /* ignore */ }
+        settled = true;
+        resolve({ verdict: 'fail', child: null, exitCode: null, elapsedMs: 0 });
+        return;
+      }
+      // 临时输出收集（失败分支要留 tail 供 classify 用；胜出后由 handler 接管并从同一 cell 续收，不丢窗口输出）
+      const appendCell = (s) => { stderrCell.text += String(s); if (stderrCell.text.length > LOG_TAIL_CAP) stderrCell.text = stderrCell.text.slice(-LOG_TAIL_CAP); };
+      const tmpOut = (d) => appendCell(d);
+      const tmpErr = (d) => appendCell(d);
+      attemptChild.stdout.on('data', tmpOut);
+      attemptChild.stderr.on('data', tmpErr);
+      const onErr = (e) => { try { appendCell(String((e && e.message) || e)); } catch { /* ignore */ } finishFail(null); };
+      const onClose = (code) => finishFail(code);
+      attemptChild.on('error', onErr);
+      attemptChild.on('close', onClose);
+      graceTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        if (graceTimer) { graceTimer = null; }
+        try { console.error(formatEngineLogLine({ via: cand.via, phase: 'spawn', exitCode: -1, elapsedMs: Date.now() - startedAt, kind: 'no-output' })); } catch { /* ignore */ }
+        // C-06：alive 后显式摘除 close/error 监听（不再归 finishFail 管），把「胜出后不再被杀」写成物证。
+        try { attemptChild.removeListener('error', onErr); } catch { /* ignore */ }
+        try { attemptChild.removeListener('close', onClose); } catch { /* ignore */ }
+        // C-05：把「共享 cell」原样移交，胜出后由 handler 从同一容器续收，不丢 startup 后输出。
+        resolve({ verdict: 'alive', child: attemptChild, exitCode: null, elapsedMs: Date.now() - startedAt, stderrCell, tmpOut, tmpErr, attemptChildRef: attemptChild });
+      }, graceMs);
+      if (graceTimer && typeof graceTimer.unref === 'function') graceTimer.unref();
+    });
+
+    // 每个候选的 probe：先按 channel 顺序试，全败再 plain（不带 channel）兜底（§4.3）。
+    // 为了把「胜出的 child」从 pickEngine 的 probe 里带出来，用外部引用接住最近一次 alive 的 child。
+    let chosenChannel = '';
+    const winRef = { child: null, lastAlive: null, stderrBin: '', stderrCell: null, tmpOut: null, tmpErr: null, tmpChild: null };
+    const engineRes = await pickEngine(candidates, async (cand) => {
+      // 逐 channel 尝试 + plain 兜底全走纯函数 pickChannel（C-03：plain 也进可测面）。
+      const res = await pickChannel(
+        channelOrder,
+        async (ch) => {
+          const r = await spawnAttempt(cand, ch);
+          if (r.verdict === 'alive') { winRef.lastAlive = r.child; winRef.child = r.child; winRef.stderrCell = r.stderrCell; winRef.stderrBin = (r.stderrCell && r.stderrCell.text) || ''; winRef.tmpOut = r.tmpOut; winRef.tmpErr = r.tmpErr; winRef.tmpChild = r.attemptChildRef; chosenChannel = ch; }
+          return r.verdict;
+        },
+        async () => {
+          // plain 兜底：不带 --channel，退 Playwright 自带 chromium
+          const r = await spawnAttempt(cand, '');
+          if (r.verdict === 'alive') { winRef.lastAlive = r.child; winRef.child = r.child; winRef.stderrCell = r.stderrCell; winRef.stderrBin = (r.stderrCell && r.stderrCell.text) || ''; winRef.tmpOut = r.tmpOut; winRef.tmpErr = r.tmpErr; winRef.tmpChild = r.attemptChildRef; chosenChannel = ''; }
+          return r.verdict;
+        },
+      );
+      return res.won ? 'alive' : 'fail';
+    });
+
+    let child = winRef.child;
+    let ownerHandle = null;
+
+    if (!engineRes.won || !child) {
+      // ---- 全败：按 §3.4 分流 code ----
+      // node 完全缺席且 jar 不可用（连 javaExe 都没有）→ no-node；否则 → no-playwright + failure.kind='no-recorder'
+      // 注意：hasJarCandidate 现在也含 jar 诊断项（javaExe 在、但 jar 不成套），故「有 java 但 jar 不通」会正确
+      // 落到 no-playwright 而不是 no-node（§3.4：jar 依赖 java 不依赖 node）。
+      const hasJarCandidate = candidates.some((c) => c.via === 'jar');
       session.state = 'failed';
-      session.error = summarizeChildError(String((e && e.message) || e)) || CODEGEN_ERR_TEXT[CODEGEN_ERR.spawnFailed];
       codegenActiveRunId = '';
+      // 空候选集（连 node 源都没有、jar 也不可用）也归「有 node 或 jar 可用但全败」→ 优先 no-node 语义
+      if (!nodeExe && !hasJarCandidate) {
+        session.error = CODEGEN_ERR_TEXT[CODEGEN_ERR.noNode];
+        try { console.error('[el-codegen] 全败 code=no-node（node 缺席且 jar 不可用）'); } catch { /* ignore */ }
+        releaseCodegenLock();
+        trimCodegenSessions();
+        return { success: false, code: CODEGEN_ERR.noNode, error: CODEGEN_ERR_TEXT[CODEGEN_ERR.noNode] };
+      }
+      const agg = aggregateRecorderFailure(engineRes.results);
+      session.failure = {
+        kind: 'no-recorder',
+        exitCode: null,
+        elapsedMs: Date.now() - session.startedAt,
+        text: CODEGEN_FAIL_KINDS['no-recorder'] ? CODEGEN_FAIL_KINDS['no-recorder'].text : '没找到可用的录制引擎',
+        nextStep: agg.nextStep,
+        tail: tailLines(session.logTail),
+        logPath: session.logPath,
+      };
+      session.error = session.failure.text;
+      try { console.error('[el-codegen] 全败 code=no-playwright kind=no-recorder'); } catch { /* ignore */ }
       releaseCodegenLock();
       trimCodegenSessions();
-      return { success: false, code: CODEGEN_ERR.spawnFailed, error: CODEGEN_ERR_TEXT[CODEGEN_ERR.spawnFailed] };
+      return { success: false, code: CODEGEN_ERR.noPlaywright, error: CODEGEN_ERR_TEXT[CODEGEN_ERR.noPlaywright] };
     }
+
+    // ---- 胜出：写 session.via / session.channel（§3.7：胜出后立即写）----
+    session.via = String(engineRes.won.via || '');
+    session.channel = chosenChannel || '';
+    // 宽限期探测期间已耗掉的时间不算录制时长：从胜出这一刻重启计时（宽限期判定已在此前完成）
+    session.startedAt = Date.now();
+    // C-05：胜出前 startup 期输出都在 winRef.stderrBin（共享 cell），先并入内存尾部，再补一次落盘日志
+    // （temp 监听只收集不落盘，胜出后由下面 capture 接管并持续落盘）。
+    if (winRef.stderrBin) {
+      session.logTail = String(winRef.stderrBin).slice(-LOG_TAIL_CAP);
+      if (winRef.stderrBin) { try { appendCodegenLog(session.logPath, '', String(winRef.stderrBin)); } catch { /* ignore */ } }
+    }
+    // 摘掉胜出子进程上的临时 stdout/stderr 监听，改由下面的 captureChildOutput 统一接管（同一 cell 继续累积）。
+    try { if (winRef.tmpChild && winRef.tmpOut) winRef.tmpChild.stdout.removeListener('data', winRef.tmpOut); } catch { /* ignore */ }
+    try { if (winRef.tmpChild && winRef.tmpErr) winRef.tmpChild.stderr.removeListener('data', winRef.tmpErr); } catch { /* ignore */ }
 
     session.child = child;
     // 1.39 / S2.1：录制子进程也进统一 owner，供 el:browser-session 与 lock/quit 收尾。
@@ -1344,10 +1532,18 @@ function registerElementIpc(deps) {
       };
       try { browserSessionOwner.start('codegen', ownerHandle); } catch { /* 登记失败不影响录制 */ }
     }
-    let stderr = '';
     // 1.43.0（A1）：会话头只写一次（runId 前 8 位 + origin；**不写完整 URL** —— 可能带 ?code=）。
     // 落盘的是子进程原文，`app.log` 那边仍然只放行 CHILD_LOG_ALLOW（两处口径各自成立，互不替代）。
-    appendCodegenLog(session.logPath, `==== ${new Date().toISOString()} runId=${runId.slice(0, 8)} origin=${origin} ====`, '');
+    appendCodegenLog(session.logPath, `==== ${new Date().toISOString()} runId=${runId.slice(0, 8)} origin=${origin} via=${session.via} channel=${session.channel} ====`, '');
+    // SEC-01 / A-01（§6 security P2）：codegen.log 收子进程**全量原文**（含 fill 键入值 / SSO ?code=），
+    // 与录制产物同等敏感 → 首建后立刻把 ACL 收到「仅本人」。收紧失败**仅告警不阻断**录制（logPath 恒有值）。
+    if (session.logPath) {
+      try {
+        if (!tightenCodegenFileAcl(session.logPath)) {
+          try { console.error('[el-codegen] codegen.log ACL 收紧失败（仅告警，不阻断录制） runId=' + runId.slice(0, 8)); } catch { /* ignore */ }
+        }
+      } catch { /* 收紧异常不影响录制 */ }
+    }
     /**
      * 1.43.0（A1）：子进程输出 → ①内存尾部（settle 时回界面，双重限长）②落盘日志（全量）。
      * 内存只留尾部：IPC 回执与 `error` 文案都不该带几十 KB 的堆栈。
@@ -1582,18 +1778,60 @@ function npmGlobalRoot() {
   return '';
 }
 
+/* ================================================================== *
+ * 1.48 · 录制引擎增强的编排小工具（§3.2 / §3.4 / §4）
+ * ================================================================== */
+
+/** 读设置（main 未注入 loadSettings 时返回空对象 —— 不影响 node/m2 直读两条主路） */
+function settingsOf(deps) {
+  const d = deps && typeof deps === 'object' ? deps : {};
+  try {
+    if (typeof d.loadSettings === 'function') return d.loadSettings() || {};
+  } catch { /* ignore */ }
+  return {};
+}
+
 /**
- * 解析 playwright CLI（①②③ 三级，见 `codegen-args.js` 的 `resolvePlaywrightCli`）。
- * `require.resolve` **只解析路径、不加载库** —— 不违反「主进程不 require('playwright')」的边界。
+ * §3.2 java 可执行解析：`settings.javaHome ? <javaHome>/bin/java(.exe) : which('java')`。
+ * 只读探测；失败即空串（jar 级直接从候选剔除，不报第 9 码）。
  */
-function resolveCliFor(workDir) {
-  const exists = (p) => { try { return fs.existsSync(p) === true; } catch { return false; } };
-  return resolvePlaywrightCli({
-    workDir,
-    globalRoot: npmGlobalRoot(),
-    exists,
-    resolve: (id, opts) => require.resolve(id, opts),
-  });
+function resolveJavaExe(deps) {
+  const settings = settingsOf(deps);
+  const javaHome = String(settings.javaHome || '').trim();
+  if (javaHome) {
+    const exe = process.platform === 'win32'
+      ? path.join(javaHome, 'bin', 'java.exe')
+      : path.join(javaHome, 'bin', 'java');
+    try { if (fs.existsSync(exe)) return exe; } catch { /* 落到 which */ }
+  }
+  return which('java') || '';
+}
+
+/** 用户主目录（纯用 OS API，绝不读「真实设置里的绝对路径」到回执；仅用于拼 .m2） */
+function homeDirOf() {
+  try { return String(os.homedir() || ''); } catch { return ''; }
+}
+
+/** 项目代码目录（设置里的 projectDir；缺省空串 → jar 级只走 m2 直读） */
+function projectDirOf(deps) {
+  const settings = settingsOf(deps);
+  return String(settings.projectDir || '').trim();
+}
+
+/**
+ * §4 channel 偏好：从设置里读 prefer（auto/chrome/edge），缺省 auto。
+ * `hasBrowser` 复用本仓 `findBrowser`（Q3：不新写第二种 UserChoice 读法）。
+ */
+function channelPreferOf(deps) {
+  const settings = settingsOf(deps);
+  const raw = String(settings.codegenChannel || settings.browser || '').trim().toLowerCase();
+  if (raw === 'chrome' || raw === 'edge') return raw;
+  return 'auto';
+}
+
+/** 本仓 findBrowser 作 hasBrowser 注入 */
+function hasBrowserFn(id) {
+  try { return !!findBrowser(id); } catch { return false; }
 }
 
 /**

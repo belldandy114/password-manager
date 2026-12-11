@@ -1525,6 +1525,25 @@ export interface ElCodegenStatusResult {
   /** 与 `ElCodegenStartResult` 同口径：私有目录弱提示 / 彻底阻塞；正常路径不出现 */
   aclCode?: 'codegen-acl-private' | 'codegen-acl-blocked';
   aclBlocked?: boolean;
+  /**
+   * 1.48.0（录制引擎增强）：**实际选中的录制引擎**。
+   *
+   * 取值：`'node-local'`（工作目录本地 playwright 包）| `'node-global'`（全局 node 包）
+   * | `'jar'`（本机 m2 / Maven 项目里的 Playwright jar，走 java -cp 直起）。
+   *
+   * 口径：`running` / `done` **恒有**（引擎没探到时给空串 `''`，绝不给 undefined 让调用方猜）；
+   * `failed` / `cancelled` / `timeout` **不带**（这些态谈「用哪个引擎录」没意义）。
+   * 无此值（旧版本回执 / 字段缺失）≡ 1.48 之前：界面不展示引擎徽标。
+   */
+  via?: string;
+  /**
+   * 1.48.0（录制引擎增强）：**实际使用的浏览器来源**。
+   *
+   * 取值：`'chrome'` | `'msedge'` | `''`（plain / 内置 chromium，无系统浏览器）。
+   *
+   * 口径同 `via`：`running` / `done` 恒有（无则空串），`failed` 等终态不带；缺失 ≡ 1.48 之前。
+   */
+  channel?: string;
 }
 
 /**

@@ -77,10 +77,14 @@ export declare function stampOf(date?: Date): string;
  *
  * 1.40 ADR-5 ①：`profileDir` 非空时加 `--user-data-dir <桶目录>`（录制与试跑/体检共用登录态）；
  * 为空时**整条省略**，输出与 1.39 逐字相同（便于回滚）。
+ *
+ * 1.48 契约 §5.1：新增可选 `target`（缺省 `'javascript'`）。`'javascript'`（或未传）字节与 1.39 逐字一致；
+ * `'java'` 位序相同、仅值变（A4 回灌本期不实现，纯函数须能接收）。
  */
 export declare function buildCodegenArgs(p: {
   cliPath: string;
   channel?: string;
+  target?: 'javascript' | 'java';
   outputPath: string;
   url: string;
   profileDir?: string;
@@ -127,7 +131,25 @@ export declare function codegenStatusDataOf(session: {
   state: CodegenState;
   outputPath?: string;
   error?: string;
-}): { state: CodegenState; runId?: string; outputPath?: string; error?: string };
+  via?: string;
+  channel?: string;
+  failure?: {
+    kind: string;
+    exitCode?: number | null;
+    elapsedMs?: number;
+    nextStep?: string;
+    tail?: string;
+    logPath?: string;
+  };
+}): {
+  state: CodegenState;
+  runId?: string;
+  outputPath?: string;
+  error?: string;
+  failure?: { kind: string; exitCode: number | null; elapsedMs: number; nextStep: string; tail: string; logPath: string };
+  via?: string;
+  channel?: string;
+};
 
 /** 1.39.0（评审 AR2-01 补充）：录制启动的解锁门槛（fail-closed：拿不到状态即拒绝） */
 export declare function codegenStartGate(deps: { isUnlocked?: () => boolean } | null):
@@ -139,3 +161,117 @@ export declare const CHILD_LOG_ALLOW: readonly string[];
 
 /** 1.39.0（评审 N2）：按行切分 + 白名单过滤（带半截行缓冲） */
 export declare function splitChildLog(prev: string, chunk: string): { lines: string[]; rest: string };
+
+/* ================================================================== *
+ * 1.48 · 录制引擎增强（契约 `docs/契约-录制升级-1.48.md` v2 §10）
+ * 全部可注入 fs/probe/trySpawn，不 require electron、不 spawn、不执行 pom 绑定。
+ * ================================================================== */
+
+/** 引擎 via 封闭集（3 值） */
+export declare const RECORDER_VIAS: readonly ['node-local', 'node-global', 'jar'];
+/** 宽限期默认值（node 3000 / jar 20000） */
+export declare const GRACE_MS_BY_VIA: { readonly node: number; readonly jar: number };
+/** `[engine]` 行 phase 封闭集 */
+export declare const ENGINE_PHASES: readonly ['spawn', 'exit', 'timeout'];
+
+export type RecorderVia = 'node-local' | 'node-global' | 'jar';
+
+/** 三级候选：`{via, cliPath?/jarClasspath?/jarSource?, printable}`；诊断项带 `resolved:false` + `reason` */
+export declare interface RecorderCandidate {
+  via: RecorderVia;
+  cliPath?: string;
+  jarClasspath?: string;
+  jarSource?: 'm2' | 'project';
+  printable: string;
+  /** 解析期就判不可用的诊断项（不 spawn）；pickEngine 直接记 fail */
+  resolved?: boolean;
+  /** 失败原因值域（§3.5）：no-local-pkg/no-global-pkg/no-home/no-repo/no-usable-jar/no-project/no-pom/pom-bad/no-playwright-dep */
+  reason?: string;
+  repoPath?: string;
+  projectDir?: string;
+  workDir?: string;
+}
+
+/** 单级候选结果（`pickEngine` / `aggregateRecorderFailure` 的入参形状） */
+export declare interface CandidateResult {
+  via: RecorderVia;
+  ok: boolean;
+  reason?: string;
+  jarSource?: 'm2' | 'project';
+  repoPath?: string;
+  projectDir?: string;
+  workDir?: string;
+  printable?: string;
+}
+
+/** 该 via 的启动宽限期（毫秒，可注入覆盖） */
+export declare function graceMsByVia(via: RecorderVia, overrides?: { node?: number; jar?: number }): number;
+
+/** semver `major.minor.patch` 数值比较：-1 | 0 | 1 */
+export declare function compareVersions(a: string, b: string): -1 | 0 | 1;
+
+/** A1 候选有序列表（纯推导，不 spawn、不执行 pom） */
+export declare function resolveRecorderCandidates(p: {
+  workDir?: string;
+  home?: string;
+  javaExe?: string;
+  projectDir?: string;
+  exists?: (p: string) => boolean;
+  readFile?: (p: string, enc?: string) => string;
+  readdir?: (p: string) => string[];
+  resolve?: (id: string, opts: any) => string;
+  globalRoot?: string;
+}): RecorderCandidate[];
+
+/** 遍历候选 → 首个 alive 胜出；把真实 spawn 剥离出单测 */
+export declare function pickEngine(
+  candidates: RecorderCandidate[],
+  probe: (candidate: RecorderCandidate) => Promise<'alive' | 'fail'>,
+): Promise<{ won: RecorderCandidate | null; results: CandidateResult[]; graceMsUsed: number }>;
+
+/** channel 序列（有序、去重、长度 0~2） */
+export declare function channelOrderOf(
+  prefer: 'auto' | 'chrome' | 'edge' | '',
+  hasBrowser: (id: 'chrome' | 'msedge') => boolean,
+): Array<'chrome' | 'msedge'>;
+
+/** 逐 channel 尝试 + plain 兜底（tryPlain 可选，让 plain 也进纯函数可测面） */
+export declare function pickChannel(
+  order: Array<'chrome' | 'msedge'>,
+  trySpawn: (channel: string) => Promise<'alive' | 'fail'>,
+  tryPlain?: () => Promise<'alive' | 'fail'>,
+): Promise<{ won: 'chrome' | 'msedge' | 'plain' | null; tried: string[]; fellToPlain: boolean }>;
+
+/** 全败聚合（取代把聚合塞进 classify）：内部调 buildNoRecorderNextStep */
+export declare function aggregateRecorderFailure(candidateResults: CandidateResult[]): { kind: 'no-recorder'; nextStep: string };
+
+/** 全败 nextStep 拼装（三段 + 三条命令，路径经脱敏） */
+export declare function buildNoRecorderNextStep(candidateResults: CandidateResult[]): string;
+
+/** 元字符校验：`{ok:true}` 或 `{ok:false, value, char}` */
+export declare function assertNoShellMeta(values: string[]): { ok: true } | { ok: false; value: string; char: string };
+
+/** `.cmd`/`.bat` 固定包装（cmd /d /s /c <exe ...argv>），不拼 shell 字符串 */
+export declare function buildSpawnInvocation(exe: string, argv: string[]):
+  { file: string; args: string[]; shell: false; windowsVerbatimArguments?: true };
+
+/** 仅对进 cmd.exe 命令行的值做 cmd 分隔符校验（& | ^ < > " %）；plain 路径不得调用 */
+export declare function assertNoCmdMeta(values: string[]): { ok: true } | { ok: false; value: string; char: string };
+
+/** `[engine]` 行（固定模板 + 字段白名单，禁 tail/URL） */
+export declare function formatEngineLogLine(rec: {
+  via?: string;
+  phase?: 'spawn' | 'exit' | 'timeout';
+  exitCode?: number | null;
+  elapsedMs?: number;
+  kind?: string;
+}): string;
+
+/** 把绝对路径脱敏成 `<路径>` 占位（不泄露盘符/用户名/UNC）；相对路径原样 */
+export declare function maskPathOnly(s: string): string;
+
+/** 只读解析 pom.xml 里 playwright 依赖的版本号（含 ${prop} 占位）；解析不到 → 空串 */
+export declare function parsePlaywrightVersionFromPom(pom: string): string;
+
+/** 取候选/诊断项的失败 reason（诊断项自带 reason，可用候选按 via 推导粗值） */
+export declare function candidateReason(cand: RecorderCandidate | { via?: string; reason?: string; jarSource?: 'm2' | 'project' }): string;

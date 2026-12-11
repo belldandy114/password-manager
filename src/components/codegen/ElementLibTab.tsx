@@ -608,6 +608,10 @@ export function ElementLibTab({
     aclBlocked?: boolean;
     /** 1.43.0（A1）：failed 时的诊断对象（退出码 / 耗时 / 日志尾部 / 下一步） */
     failure?: ElCodegenFailure;
+    /** 1.48.0：实际选中的录制引擎（running/done 恒有，无则空串；见 `ElCodegenStatusResult.via`） */
+    via?: string;
+    /** 1.48.0：实际使用的浏览器来源（running/done 恒有，无则空串；见 `ElCodegenStatusResult.channel`） */
+    channel?: string;
   };
   const [codegen, setCodegen] = useState<CodegenSession | null>(null);
   /** 1.43.0（A1）：录制失败的诊断块（只在 `state:'failed'` 出现过；重新录制时清掉） */
@@ -660,6 +664,7 @@ export function ElementLibTab({
         setCodegen({
           runId: recoveredRunId, state: 'running', outputPath: r.data.outputPath, error: r.data.error,
           aclCode: recoveredAcl.aclCode, aclBlocked: recoveredAcl.aclBlocked,
+          via: r.data.via, channel: r.data.channel,
         });
         startCodegenPolling(recoveredRunId);
       } catch { /* 通道异常按普通态处理：不许把「问不到」显示成「正在录制」 */ }
@@ -823,6 +828,8 @@ export function ElementLibTab({
         aclCode: aclRaw.aclCode, aclBlocked: aclRaw.aclBlocked,
         // 1.43.0（A1）：失败诊断（只有 failed 时才带）
         failure: (r.data as { failure?: ElCodegenFailure }).failure,
+        // 1.48.0：引擎/浏览器来源（running/done 恒有，无则空串；失败态后端不带 → undefined）
+        via: r.data.via, channel: r.data.channel,
       };
       setCodegen(next);
       // 1.43.0（A1）：失败时**必须**把原因摆出来 —— 1.42 之前这里什么都不显示，
@@ -890,6 +897,8 @@ export function ElementLibTab({
       const session: CodegenSession = {
         runId: r.data.runId, state: 'running', outputPath: r.data.outputPath,
         aclCode: aclRaw.aclCode, aclBlocked: aclRaw.aclBlocked,
+        // 1.48.0：`ElCodegenStartResult` 不带 via/channel（那是 status 回执的字段），
+        // 这里的首轮 status 轮询（startCodegenPolling 起、约 1s 后）会把它们补进 state。
       };
       setCodegen(session);
       startCodegenPolling(r.data.runId);
@@ -939,6 +948,21 @@ export function ElementLibTab({
     busy: '正在处理上一次请求，等它返回再点。',
     'channel-missing': '录制通道未就绪：当前版本没有 el:codegen-start，更新到 1.39 后可用。',
   };
+  /**
+   * 1.48.0（录制引擎增强 · 契约 §9 additive）：把「用哪个引擎 / 哪个浏览器录的」翻成一句人话。
+   * 优先级：channel（chrome/msedge）最具体 → 否则按 via（jar / node-local / node-global）。
+   * 无 via 也无 channel（undefined 或两者皆空）→ 返回空串，**整行不渲染**（不制造噪音）。
+   */
+  const codegenEngineLabel = (() => {
+    const via = codegen?.via;
+    const channel = codegen?.channel;
+    if (channel === 'chrome') return '用系统 Chrome 录制';
+    if (channel === 'msedge') return '用系统 Edge 录制';
+    if (via === 'jar') return '走本机 Playwright jar';
+    if (via === 'node-local') return '本机 Node Playwright';
+    if (via === 'node-global') return '全局 Node Playwright';
+    return '';
+  })();
 
   /* 1.39.0（契约 ②-18）：有数据才出现的两组，无数据时把键复位到默认值（不留脏状态） */
   useEffect(() => { if (!trial) clampPanel('el-trial'); }, [trial]);
@@ -2058,6 +2082,14 @@ export function ElementLibTab({
                 {codegenWhy && CODEGEN_WHY_TEXT[codegenWhy] && (
                   <div className="text-sm text-muted mt-8" data-el="codegen-hint" data-el-why={codegenWhy}>
                     {CODEGEN_WHY_TEXT[codegenWhy]}
+                  </div>
+                )}
+
+                {/* 1.48.0（契约 §9 additive）：录制中 / 完成态展示「用哪个引擎 / 浏览器录的」。
+                    纯附加一行小徽标，不改录制按钮落点与轮询骨架；无 via/channel 时整行不渲染。 */}
+                {codegenEngineLabel && (
+                  <div className="text-sm text-muted mt-8 codegen-engine-badge" data-el="codegen-engine" data-engine-via={codegen?.via || ''} data-engine-channel={codegen?.channel || ''}>
+                    {codegenEngineLabel}
                   </div>
                 )}
 

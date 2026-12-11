@@ -55,8 +55,8 @@ const CODEGEN_ERR = Object.freeze({
 /** 逐码的用户可见文案（要点；单测按「含什么」断言，不锁整句排版） */
 const CODEGEN_ERR_TEXT = Object.freeze({
   'bad-url': '页面地址必须以 http:// 或 https:// 开头',
-  'no-node': '没找到 node（录制需要本机 Node.js）',
-  'no-playwright': '没有找到 playwright，先在工作目录装依赖',
+  'no-node': '录制需要本机 Node.js 或可用的 Playwright jar',
+  'no-playwright': '没找到 playwright/录制引擎（Node 与 jar 都不通，按下一步三段任选一条）',
   busy: '正在录制或校验中，先停止再试',
   'unknown-run': '录制会话已结束',
   'spawn-failed': '启动录制失败（原因见应用日志）',
@@ -185,7 +185,13 @@ function codegenFileName(p) {
  * 从磁盘消失（实测 M-8），所以录制结束还要落一份 storageState 快照
  * （`element-args.js` 的 `buildStateSnapshotScript`）。
  *
- * @param {{ cliPath: string, channel?: string, outputPath: string, url: string, profileDir?: string }} p
+ * 1.48（契约 §5.1）：新增可选 `target` 入参（缺省 `'javascript'`）。
+ *   - `'javascript'`（或未传）→ `--target javascript`，与 1.39 逐字一致（字节不变断言①②）；
+ *   - `'java'` → `--target java`，位序与 javascript 版完全一致，仅值变（断言③）。
+ *   A4「Java 目标」本期不实现回灌，这里只保证纯函数能接收并产出正确 argv。
+ *
+ * @param {{ cliPath: string, channel?: string, target?: 'javascript'|'java',
+ *           outputPath: string, url: string, profileDir?: string }} p
  * @returns {string[]} argv（可执行文件由调用方给 `node`，这里只回参数）
  */
 function buildCodegenArgs(p) {
@@ -195,12 +201,14 @@ function buildCodegenArgs(p) {
   const url = String(opt.url || '');
   const channel = String(opt.channel || '').trim();
   const profileDir = String(opt.profileDir || '').trim();
+  // target 缺省 'javascript'；'java' 才切，其余一律归一到 'javascript'（值域封闭，§5.3）
+  const target = String(opt.target || 'javascript').trim() === 'java' ? 'java' : 'javascript';
   const args = [cli, 'codegen'];
   // ① channel 可能为空（本机两个浏览器都没探到）→ **整条省略**，退化成 Playwright 自带 chromium；
   //    此时起不起得来由退出码说话（`state:'failed'`），不在这里编一个第 9 个错误码。
   if (channel) args.push('--channel', channel);
-  // ② 生成物必须与 POM 生成器同源
-  args.push('--target', 'javascript');
+  // ② 生成物必须与 POM 生成器同源（缺省 javascript；java 为 A4 预留分支）
+  args.push('--target', target);
   // 1.40 ADR-5 ①：复用桶 profile（登录态打通）。空 → 整条省略（1.39 行为，便于回滚）
   if (profileDir) args.push('--user-data-dir', profileDir);
   args.push('-o', out, url);
@@ -255,6 +263,12 @@ const CODEGEN_FAIL_KINDS = Object.freeze({
   'no-output': {
     text: '录制结束但没有生成脚本',
     nextStep: '重新录制一次；若产物仍为空，看下方日志尾部',
+  },
+  // 1.48（A3 · 契约 §3.5）：三级候选全败。**只放 failure.kind，不扩 code**（8 码封闭集不破）。
+  // `nextStep` 由 `buildNoRecorderNextStep(candidateResults)` 动态拼三段命令，这里的 text 为失败横幅一句话。
+  'no-recorder': {
+    text: '没找到可用的录制引擎（Node 与 Playwright jar 都不通）',
+    nextStep: '按下方三段任选一条：装 jar / 配项目 / 在工作目录 npm i -D playwright',
   },
   unknown: {
     text: '录制进程意外结束',
@@ -484,6 +498,18 @@ function codegenStatusDataOf(session) {
       logPath: String(f.logPath || ''),
     };
   }
+  // 1.48（契约 §3.7 · code A-15 / arch P3）：`state ∈ {running, done}` 时**恒有** `via` 与 `channel` 两键
+  // （`channel` 无则空串 `''`、`via` 无则空串）；`failed/cancelled/timeout` 不带。
+  // 回滚守约：不写 via/channel 到 session 时（两者都缺省），本函数输出与 1.48 前**逐字一致**
+  // （新增键仅在 session 有 via/channel 意图时才拼；这里用「两键都缺省 → 不追加」保回滚）。
+  if (data.state === 'running' || data.state === 'done') {
+    const hasVia = typeof s.via === 'string';
+    const hasChannel = typeof s.channel === 'string';
+    if (hasVia || hasChannel) {
+      out.via = hasVia ? s.via : '';
+      out.channel = hasChannel ? s.channel : '';
+    }
+  }
   return out;
 }
 
@@ -548,6 +574,621 @@ function codegenStartGate(deps) {
   return { ok: false, code: CODEGEN_ERR.busy, error: '应用已锁定：先解锁再录制' };
 }
 
+/* ================================================================== *
+ * 1.48 · 录制引擎增强（契约 `docs/契约-录制升级-1.48.md` v2）
+ *
+ * 全部纯函数：fs / probe / trySpawn 注入，不 require electron、不 spawn、不执行 pom 绑定。
+ * 依赖方向：ipc-element.js → codegen-args.js，单向。
+ * ================================================================== */
+
+/** 引擎 `via` 封闭集（3 值，§3.1：不含 python / maven） */
+const RECORDER_VIAS = Object.freeze(['node-local', 'node-global', 'jar']);
+
+/** 宽限期默认值（§10 graceMsByVia：node 级 3000 / jar 级 20000；jar 直起 JVM 慢，给更长宽限） */
+const GRACE_MS_BY_VIA = Object.freeze({ node: 3000, jar: 20000 });
+
+/**
+ * §10 `graceMsByVia(via, overrides?)` → 该 via 的启动宽限期（毫秒，可注入覆盖，配假时钟断言）。
+ *
+ * @param {'node-local'|'node-global'|'jar'} via
+ * @param {{ node?: number, jar?: number }} [overrides]
+ * @returns {number}
+ */
+function graceMsByVia(via, overrides) {
+  const o = overrides && typeof overrides === 'object' ? overrides : {};
+  const nodeMs = Number.isFinite(Number(o.node)) && Number(o.node) >= 0 ? Number(o.node) : GRACE_MS_BY_VIA.node;
+  const jarMs = Number.isFinite(Number(o.jar)) && Number(o.jar) >= 0 ? Number(o.jar) : GRACE_MS_BY_VIA.jar;
+  return via === 'jar' ? jarMs : nodeMs;
+}
+
+/**
+ * §3.1.1 `compareVersions(a, b)` → -1 | 0 | 1（semver `major.minor.patch` 逐段**数值**比较，缺段补 0）。
+ *
+ * 为什么不按字典序：`'0.9.0' > '0.10.0'`（字符串比较），但语义上 0.10.0 更新。
+ * 非数字预发布后缀（`1.2.3-rc1`）：主版本号相等时**只按整串字符串兜底比较**，并非完整 semver 语义
+ * （完整 semver 里 release > prerelease，这里 '1.2.3' 与 '1.2.3-rc1' 的 pre 段 ''<'rc1'，会判 release<预发布）；
+ * m2 目录一般无 `-rc` 版本，此边界上游未给，明确以「字符串兜底」固化预期（C-08 注释 + 用例固化）。
+ *
+ * @param {string} a
+ * @param {string} b
+ * @returns {-1|0|1}
+ */
+function compareVersions(a, b) {
+  const parse = (v) => {
+    const s = String(v == null ? '' : v).trim();
+    // 拆主段与预发布后缀（-xxx）
+    const dash = s.indexOf('-');
+    const core = dash >= 0 ? s.slice(0, dash) : s;
+    const pre = dash >= 0 ? s.slice(dash + 1) : '';
+    const nums = core.split('.').map((x) => {
+      const n = parseInt(x, 10);
+      return Number.isFinite(n) ? n : 0;
+    });
+    return { nums, pre };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  const len = Math.max(pa.nums.length, pb.nums.length);
+  for (let i = 0; i < len; i += 1) {
+    const x = pa.nums[i] || 0;
+    const y = pb.nums[i] || 0;
+    if (x < y) return -1;
+    if (x > y) return 1;
+  }
+  // 主段相等 → 预发布后缀按字符串兜底（'1.2.3-rc1' vs '1.2.3'）
+  if (pa.pre === pb.pre) return 0;
+  return pa.pre < pb.pre ? -1 : 1;
+}
+
+/** `~/.m2/repository/com/microsoft/playwright`（用注入的 home 拼，绝不读真实 home） */
+function m2PlaywrightRootOf(home) {
+  const h = String(home || '').trim();
+  if (!h) return '';
+  return nodePath.join(h, '.m2', 'repository', 'com', 'microsoft', 'playwright');
+}
+
+/**
+ * 在 m2 里找某版本目录下的一整套 jar（playwright + driver-bundle [+ driver 可选]）。
+ * @returns {{ classpath: string, version: string } | null}
+ */
+function findM2JarSet(pkgDir, versions, exists) {
+  // 过滤出真正有 playwright-<v>.jar + driver-bundle-<v>.jar 的版本，再按 semver 取最高
+  const usable = [];
+  for (const v of versions) {
+    const dir = nodePath.join(pkgDir, v);
+    const pw = nodePath.join(dir, `playwright-${v}.jar`);
+    const db = nodePath.join(dir, `driver-bundle-${v}.jar`);
+    let okPw = false; let okDb = false;
+    try { okPw = exists(pw) === true; } catch { okPw = false; }
+    try { okDb = exists(db) === true; } catch { okDb = false; }
+    if (okPw && okDb) usable.push({ v, pw, db, dir });
+  }
+  if (!usable.length) return null;
+  usable.sort((x, y) => compareVersions(x.v, y.v));
+  const best = usable[usable.length - 1];
+  // driver-<v>.jar 有则带（可选）
+  const driver = nodePath.join(best.dir, `driver-${best.v}.jar`);
+  let hasDriver = false;
+  try { hasDriver = exists(driver) === true; } catch { hasDriver = false; }
+  const parts = hasDriver ? [best.pw, best.db, driver] : [best.pw, best.db];
+  return { classpath: parts.join(nodePath.delimiter), version: best.v };
+}
+
+/**
+ * §3.1 / §10 `resolveRecorderCandidates({workDir, home, javaExe, projectDir, exists, readFile, readdir, resolve, globalRoot})`
+ *   → 有序 `[{via, cliPath?/jarClasspath?/jarSource?, printable}]`（纯推导，不 spawn、不执行 pom）。
+ *
+ * 顺序即降级顺序：node-local → node-global → jar。
+ *   - node-local / node-global 复用既有 `cliCandidates` / `resolvePlaywrightCli`（同一口径）；
+ *   - jar 级：javaExe 为空 → 该级直接剔除（jar 不可用，不依赖 node）；
+ *     jar 来源二选一（同一 via='jar'）：
+ *       ① m2 直读：`<home>/.m2/repository/com/microsoft/playwright/<pkgDir>/<v>/…`；
+ *       ② maven 项目只读定位：`<projectDir>/pom.xml` 声明 playwright 依赖时，**只读解析**坐标到 m2 找 jar
+ *          （绝不执行 mvn / exec 插件 / 任何生命周期目标）。
+ *
+ * @param {{
+ *   workDir?: string, home?: string, javaExe?: string, projectDir?: string,
+ *   exists?: (p: string) => boolean, readFile?: (p: string, enc?: string) => string,
+ *   readdir?: (p: string) => string[],
+ *   resolve?: (id: string, opts: any) => string, globalRoot?: string
+ * }} p
+ * @returns {Array<{via: 'node-local'|'node-global'|'jar', cliPath?: string, jarClasspath?: string, jarSource?: 'm2'|'project', printable: string}>}
+ */
+function resolveRecorderCandidates(p) {
+  const opt = p && typeof p === 'object' ? p : {};
+  const exists = typeof opt.exists === 'function' ? opt.exists : () => false;
+  const readdir = typeof opt.readdir === 'function' ? opt.readdir : () => [];
+  const readFile = typeof opt.readFile === 'function' ? opt.readFile : () => '';
+  const resolve = typeof opt.resolve === 'function' ? opt.resolve : null;
+  const workDir = String(opt.workDir || '').trim();
+  const home = String(opt.home || '').trim();
+  const javaExe = String(opt.javaExe || '').trim();
+  const projectDir = String(opt.projectDir || '').trim();
+  const globalRoot = String(opt.globalRoot || '').trim();
+
+  const out = [];
+
+  // ① node-local：<workDir>/node_modules/playwright(-core)/cli.js
+  for (const file of cliCandidates(workDir)) {
+    let ok = false;
+    try { ok = exists(file) === true; } catch { ok = false; }
+    if (ok) { out.push({ via: 'node-local', cliPath: file, printable: 'workdir node_modules/playwright' }); break; }
+  }
+
+  // ② node-global：require.resolve('playwright', {paths}) → dirname/cli.js
+  if (resolve) {
+    const paths = [workDir, globalRoot].filter(Boolean);
+    try {
+      const main = resolve('playwright', paths.length ? { paths } : {});
+      const cli = cliFromMain(main);
+      let ok = false;
+      try { ok = cli && exists(cli) === true; } catch { ok = false; }
+      if (ok) out.push({ via: 'node-global', cliPath: cli, printable: 'global playwright' });
+    } catch { /* 全局解析不到 → 跳过该级 */ }
+  }
+
+  // ③ jar：javaExe 为空 → 剔除（jar 不依赖 node，但没有 java 就起不了 JVM）。
+  // ⚠️ A-02/C-10/C-11（评审一轮）：jar 级**除产出可用候选外，还要产出「为什么不可用」的诊断项**，
+  // 否则 reasonForVia 永远只能回粗值，reasonTo* 的精细分支（no-usable-jar / no-pom / pom-bad /
+  // no-playwright-dep）恒不可达、精确诊断永不显示。诊断项形状 `{via:'jar', jarSource, resolved:false, reason}`，
+  // 由 pickEngine 直接判 fail（不 spawn），reason 值域见 §3.5 映射表。
+  if (javaExe) {
+    // ③-a m2 直读
+    const m2Root = m2PlaywrightRootOf(home);
+    let m2Hit = null;
+    let m2Reason = '';
+    if (!m2Root) {
+      m2Reason = 'no-home'; // 没有 home，.m2 无从定位
+    } else {
+      const artifactDir = nodePath.join(m2Root, 'playwright');
+      let versions = [];
+      try { versions = readdir(artifactDir) || []; } catch { versions = []; }
+      m2Hit = findM2JarSet(artifactDir, versions, exists);
+      if (!m2Hit) {
+        // 区分「没有 com/microsoft/playwright」与「有目录但 jar 不成套」：
+        // artifactDir 都没有 → no-repo；有目录但没齐全的 jar 套 → no-usable-jar（含缺 driver-bundle）。
+        let dirExists = false;
+        try { dirExists = exists(artifactDir) === true || (versions && versions.length > 0); } catch { dirExists = false; }
+        m2Reason = dirExists ? 'no-usable-jar' : 'no-repo';
+      }
+    }
+    if (m2Hit) {
+      out.push({ via: 'jar', jarSource: 'm2', jarClasspath: m2Hit.classpath, printable: `m2 playwright ${m2Hit.version}` });
+    } else {
+      out.push({ via: 'jar', jarSource: 'm2', resolved: false, reason: m2Reason || 'no-usable-jar', printable: 'm2 playwright (unusable)' });
+    }
+    // ③-b maven 项目只读定位：解析 pom.xml 的 playwright 依赖坐标 → 到 m2 找对应 jar
+    if (!m2Hit) {
+      let projReason = '';
+      let ver = '';
+      if (!projectDir) {
+        projReason = 'no-project'; // 未配置项目目录
+      } else {
+        const pomPath = nodePath.join(projectDir, 'pom.xml');
+        let pom = '';
+        let pomExists = false;
+        try { pomExists = exists(pomPath) === true; } catch { pomExists = false; }
+        if (!pomExists) {
+          projReason = 'no-pom';
+        } else {
+          try { pom = String(readFile(pomPath, 'utf8') || ''); } catch { pom = ''; }
+          if (!pom) {
+            projReason = 'pom-bad'; // 读不到内容
+          } else {
+            ver = parsePlaywrightVersionFromPom(pom);
+            if (!ver) projReason = 'no-playwright-dep'; // pom 里没有 playwright 依赖 / 解析不到版本
+          }
+        }
+      }
+      if (!projReason && ver) {
+        const artifactDir = nodePath.join(m2PlaywrightRootOf(home), 'playwright');
+        const subset = findM2JarSet(artifactDir, [ver], exists);
+        if (subset) {
+          out.push({ via: 'jar', jarSource: 'project', jarClasspath: subset.classpath, printable: `project pom playwright ${ver}` });
+        } else {
+          // pom 有 playwright 依赖，但 m2 里没有对应版本 jar 套 → 同样用 no-usable-jar（jar 不成套）
+          out.push({ via: 'jar', jarSource: 'project', resolved: false, reason: 'no-usable-jar', printable: `project pom playwright ${ver}` });
+        }
+      } else if (projReason) {
+        out.push({ via: 'jar', jarSource: 'project', resolved: false, reason: projReason, printable: 'project pom (unusable)' });
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * 只读解析 pom.xml 里 playwright 依赖的版本号（**纯字符串正则，不建 DOM、不执行**）。
+ * 命中 `<groupId>com.microsoft.playwright</groupId>…<artifactId>playwright</artifactId>…<version>X</version>`。
+ * 支持 `<properties>` 占位（`${playwright.version}`）：再回属性表里找 `<playwright.version>X</playwright.version>`。
+ *
+ * @param {string} pom
+ * @returns {string} 版本串（解析不到 → 空串）
+ */
+function parsePlaywrightVersionFromPom(pom) {
+  const text = String(pom || '');
+  if (!text) return '';
+  // 先收属性表，供占位替换
+  const props = {};
+  const propRe = /<([\w.-]+)>\s*([^<\s][^<]*?)\s*<\/\1>/g;
+  // 只解析 dependencies 里 playwright 的 version（避免被别处的 maven 版本干扰）
+  const depRe = /<dependency>([\s\S]*?)<\/dependency>/g;
+  let dm;
+  let rawVersion = '';
+  while ((dm = depRe.exec(text)) !== null) {
+    const block = dm[1];
+    if (!/com\.microsoft\.playwright/.test(block)) continue;
+    if (!/<artifactId>\s*playwright\s*<\/artifactId>/.test(block)) continue;
+    const vm = /<version>\s*([^<]+?)\s*<\/version>/.exec(block);
+    if (vm) { rawVersion = vm[1].trim(); break; }
+  }
+  if (!rawVersion) return '';
+  if (rawVersion.startsWith('${') && rawVersion.endsWith('}')) {
+    const key = rawVersion.slice(2, -1).trim();
+    let pm;
+    while ((pm = propRe.exec(text)) !== null) {
+      if (pm[1] === key) { props[key] = pm[2].trim(); break; }
+    }
+    return props[key] || '';
+  }
+  return rawVersion;
+}
+
+/**
+ * §3.3 / §10 `pickEngine(candidates, probe)` → `{won, results: CandidateResult[], graceMsUsed}`
+ *
+ * 遍历候选，首个 `probe(candidate) === 'alive'` 胜出；每级失败记 `{via, ok:false, reason}`。
+ * **纯选择逻辑**：真实 spawn 由编排层通过注入的 `probe` 完成（单测用假 probe 断言）。
+ * probe 抛错时该级记 ok:false（reason='spawn-error'），继续下一级，不整段抛。
+ *
+ * @param {Array<any>} candidates
+ * @param {(candidate: any) => Promise<'alive'|'fail'>} probe
+ * @returns {Promise<{won: any|null, results: Array<{via: string, ok: boolean, reason?: string}>, graceMsUsed: number}>}
+ */
+async function pickEngine(candidates, probe) {
+  const list = Array.isArray(candidates) ? candidates : [];
+  const results = [];
+  let won = null;
+  let graceMsUsed = 0;
+  for (const cand of list) {
+    const via = cand && typeof cand === 'object' ? cand.via : '';
+    graceMsUsed = graceMsByVia(via);
+    // 诊断项（resolved:false）：解析期就判不可用，**不 spawn**，直接用其 reason 记 fail。
+    // 这样 reasonForVia 的精细值域（no-usable-jar/no-repo/no-pom/pom-bad/no-playwright-dep…）
+    // 才真正进入 results、进而驱动 buildNoRecorderNextStep 的三段精确文案（A-02/C-10/C-11）。
+    if (cand && typeof cand === 'object' && cand.resolved === false) {
+      results.push({ via, ok: false, reason: candidateReason(cand) });
+      continue;
+    }
+    let verdict = 'fail';
+    try {
+      verdict = await probe(cand);
+    } catch {
+      verdict = 'fail';
+    }
+    if (verdict === 'alive') {
+      results.push({ via, ok: true });
+      won = cand;
+      break;
+    }
+    results.push({ via, ok: false, reason: candidateReason(cand) });
+  }
+  return { won, results, graceMsUsed };
+}
+
+/**
+ * 取候选/诊断项的失败 reason：诊断项自带 `reason`（§3.5 值域），可用候选按 via 推导粗值。
+ * 保证产出值域与 buildNoRecorderNextStep 的 reasonTo* 消费值域**闭合**（无恒不可达死分支）。
+ */
+function candidateReason(cand) {
+  const c = cand && typeof cand === 'object' ? cand : {};
+  if (typeof c.reason === 'string' && c.reason) return c.reason;
+  return reasonForVia(c.via, c);
+}
+
+/** 给候选推导一个「逐 via reason 值域」内的失败原因（§3.5 映射表） */
+function reasonForVia(via, cand) {
+  const c = cand && typeof cand === 'object' ? cand : {};
+  if (via === 'node-local') return 'no-local-pkg';
+  if (via === 'node-global') return 'no-global-pkg';
+  if (via === 'jar') {
+    if (c.jarSource === 'project') return 'no-project';
+    return 'no-repo';
+  }
+  return 'unknown';
+}
+
+/**
+ * §4.1 `channelOrderOf(prefer, hasBrowser)` → 有序、去重、长度 0~2 的 channel 数组。
+ *
+ * - 显式 `'chrome'` → `['chrome','msedge']`（无论是否装了：显式偏好只定顺序，起不起得来由宽限期说话）；
+ * - 显式 `'edge'` → `['msedge','chrome']`（同上）；
+ * - `'auto'` / `''` → 按本仓 `findBrowser` 定首项：装了 chrome → `['chrome','msedge']`；
+ *   只装 edge → `['msedge','chrome']`；都没装 → `[]`（调用方退 plain）。
+ *
+ * @param {'auto'|'chrome'|'edge'|''} prefer
+ * @param {(id: 'chrome'|'msedge') => boolean} hasBrowser
+ * @returns {Array<'chrome'|'msedge'>}
+ */
+function channelOrderOf(prefer, hasBrowser) {
+  const pref = String(prefer || '').trim().toLowerCase();
+  const has = typeof hasBrowser === 'function' ? hasBrowser : () => false;
+  if (pref === 'chrome') return ['chrome', 'msedge'];
+  if (pref === 'edge') return ['msedge', 'chrome'];
+  // auto / ''（默认）：依赖 hasBrowser 判首项
+  let chrome = false;
+  let edge = false;
+  try { chrome = has('chrome') === true; } catch { chrome = false; }
+  try { edge = has('msedge') === true; } catch { edge = false; }
+  if (chrome) return ['chrome', 'msedge'];
+  if (edge) return ['msedge', 'chrome'];
+  return [];
+}
+
+/**
+ * §4.3 / §10 `pickChannel(order, trySpawn, tryPlain?)` → `{won, tried, fellToPlain}`
+ *
+ * 逐 channel 尝试：`trySpawn(channel) === 'alive'` 胜出（`won` 为该 channel）；
+ * 全部 fail（或 order 为空）→ 退 plain：若注入了 `tryPlain`，调它，alive 则 `won='plain'`（`fellToPlain:false` 且
+ * `viaPlain:true`）；plain 也 fail 或未注入 `tryPlain` → `won=null, fellToPlain:true`（调用方按终态判 failed）。
+ * 真实 spawn 由编排层注入（C-03：plain 兜底也进纯函数可测面）。
+ *
+ * @param {Array<'chrome'|'msedge'>} order
+ * @param {(channel: string) => Promise<'alive'|'fail'>} trySpawn
+ * @param {() => Promise<'alive'|'fail'>} [tryPlain]
+ * @returns {Promise<{won: 'chrome'|'msedge'|'plain'|null, tried: string[], fellToPlain: boolean}>}
+ */
+async function pickChannel(order, trySpawn, tryPlain) {
+  const list = Array.isArray(order) ? order : [];
+  const tried = [];
+  for (const ch of list) {
+    tried.push(ch);
+    let verdict = 'fail';
+    try {
+      verdict = await trySpawn(ch);
+    } catch {
+      verdict = 'fail';
+    }
+    if (verdict === 'alive') return { won: ch, tried, fellToPlain: false };
+  }
+  // 全 channel 失败或 order 为空 → plain 兜底（不带 --channel）
+  if (typeof tryPlain === 'function') {
+    let verdict = 'fail';
+    try { verdict = await tryPlain(); } catch { verdict = 'fail'; }
+    if (verdict === 'alive') return { won: 'plain', tried, fellToPlain: false };
+  }
+  return { won: null, tried, fellToPlain: true };
+}
+
+/**
+ * §3.5 `buildNoRecorderNextStep(candidateResults)` → 三段 + 三条命令的 nextStep 文本。
+ *
+ * 路径脱敏（security P2 / A-03 / SEC-03）：任何绝对路径**先经 `maskPathOnly` 抹成 `<路径>` 占位后**才进文案；
+ * `<VER>` 为 m2 探测到的版本号（纯数字段，非路径，可原样）。不出现「请联系管理员」类空话。
+ *
+ * @param {Array<{via:string, ok:boolean, reason?:string, jarSource?:'m2'|'project', repoPath?:string, projectDir?:string, workDir?:string, printable?:string}>} candidateResults
+ * @returns {string}
+ */
+function buildNoRecorderNextStep(candidateResults) {
+  const list = Array.isArray(candidateResults) ? candidateResults : [];
+  const reasons = new Set();
+  let version = '';
+  let sawM2 = false;
+  let sawProject = false;
+  let sawNode = false;
+  // 记录各类路径原文（进文案前统一 maskPathOnly 脱敏）
+  let m2Path = '';
+  let projectPath = '';
+  let workPath = '';
+  for (const r of list) {
+    if (!r || typeof r !== 'object') continue;
+    if (r.reason) reasons.add(String(r.reason));
+    if (r.via === 'node-local' || r.via === 'node-global') sawNode = true;
+    if (r.via === 'jar') {
+      if (r.jarSource === 'project') { sawProject = true; if (r.projectDir) projectPath = String(r.projectDir); }
+      else { sawM2 = true; if (r.repoPath) m2Path = String(r.repoPath); }
+      const vm = /(\d+\.\d+\.\d+)/.exec(String(r.printable || ''));
+      if (vm) version = vm[1];
+    }
+    if (r.via === 'node-local' && r.workDir) workPath = String(r.workDir);
+  }
+  const m2Seg = withMaskedPath(reasonToM2Text(reasons, sawM2), m2Path);
+  const projSeg = withMaskedPath(reasonToProjectText(reasons, sawProject), projectPath);
+  const nodeSeg = withMaskedPath(reasonToNodeText(reasons, sawNode), workPath);
+  const ver = version || '<VER>';
+  return [
+    '没找到可用的录制引擎，三条路任选一条：',
+    `· 直跑本机 jar 不通：${m2Seg}`,
+    `· 你的 Maven 项目不通：${projSeg}`,
+    `· 本机也没有 Node 版 playwright：${nodeSeg}`,
+    '①【推荐】在任一 Java 项目执行一次',
+    `   mvn dependency:get -Dartifact=com.microsoft.playwright:playwright:${ver}:jar:with-dependencies`,
+    '   让 jar 落进 ~/.m2，之后平台直接跑这些 jar，不需要那个项目；',
+    '② 把「设置 → 目录配置 → 项目代码」指到你的自动化工程（pom 有 playwright 依赖）；',
+    '③ 在录制用的工作目录执行 npm i -D playwright，之后平台走 Node 级。',
+    '平台不会自动安装、也不会联网下载。',
+  ].join('\n');
+}
+
+/**
+ * 把一条绝对路径脱敏成占位（security P2 / A-03）：绝不把真实盘符/用户名/UNC 带进文案。
+ * 绝对路径（含盘符 `C:\`、`/`、UNC `\\host\`、`file://`）→ `<路径>`；相对路径原样保留（本就不敏感）。
+ * 这是 `buildNoRecorderNextStep` 承诺的 `maskPathOnly` 落地（此前注释引用但未定义，C-02/SEC-03）。
+ *
+ * @param {string} s
+ * @returns {string}
+ */
+function maskPathOnly(s) {
+  const text = String(s == null ? '' : s);
+  if (!text) return '';
+  // 绝对路径整体的兜底占位（只保留「这是个本机路径」的语义，不泄露内容）
+  const ABS = '<路径>';
+  let out = text;
+  // UNC \\host\share\...
+  out = out.replace(/\\\\[^\s"'<>]+/g, ABS);
+  // file:// 形式
+  out = out.replace(/file:\/\/[^\s"'<>]+/gi, ABS);
+  // Windows 盘符 C:\... 或 C:/...
+  out = out.replace(/[A-Za-z]:[\\/][^\s"'<>]*/g, ABS);
+  // POSIX 绝对路径 /a/b/...
+  out = out.replace(/(^|[\s"'`(])\/[^\s"'<>]*/g, `$1${ABS}`);
+  return out;
+}
+
+/** 若该段有对应路径原文，则把（已脱敏的）路径附在文案后括注；无路径则原样返回。 */
+function withMaskedPath(seg, rawPath) {
+  const base = String(seg == null ? '' : seg);
+  if (!rawPath) return base;
+  const masked = maskPathOnly(rawPath);
+  if (!masked) return base;
+  return `${base}（位置：${masked}）`;
+}
+
+/** reason 集 + 是否探测过该类 → m2 段文案（不出现绝对路径） */
+function reasonToM2Text(reasons, sawM2) {
+  if (!sawM2 && !reasons.has('no-home') && !reasons.has('no-repo') && !reasons.has('no-usable-jar')) {
+    return '未探测到 m2 内 playwright jar';
+  }
+  if (reasons.has('no-usable-jar')) return '~/.m2 里的 playwright jar 不成套（缺 driver-bundle），或版本不匹配';
+  if (reasons.has('no-repo')) return '~/.m2 里没有 com/microsoft/playwright';
+  if (reasons.has('no-home')) return '读不到用户主目录（.m2 无从定位）';
+  return '未探测到 m2 内 playwright jar';
+}
+
+function reasonToProjectText(reasons, sawProject) {
+  if (!sawProject && !reasons.has('no-project') && !reasons.has('no-pom') && !reasons.has('pom-bad') && !reasons.has('no-playwright-dep')) {
+    return '未配置项目代码目录';
+  }
+  if (reasons.has('no-pom')) return '项目目录里没有 pom.xml';
+  if (reasons.has('pom-bad')) return 'pom.xml 解析失败';
+  if (reasons.has('no-playwright-dep')) return 'pom.xml 里没有 com.microsoft.playwright:playwright 依赖';
+  return '未配置项目代码目录';
+}
+
+function reasonToNodeText(reasons, sawNode) {
+  if (reasons.has('no-global-pkg') && reasons.has('no-local-pkg')) {
+    return '工作目录没装 playwright，全局也没解析到';
+  }
+  if (reasons.has('no-local-pkg')) return '工作目录没装 playwright';
+  if (reasons.has('no-global-pkg')) return '全局也没解析到 playwright';
+  if (!sawNode && !reasons.has('no-local-pkg') && !reasons.has('no-global-pkg')) {
+    return '未探测到 Node 版 playwright';
+  }
+  return '未探测到 Node 版 playwright';
+}
+
+/**
+ * §3.6 / §10 `aggregateRecorderFailure(candidateResults)` → `{kind:'no-recorder', nextStep}`
+ *
+ * 全败聚合的**唯一归属层**（classifyCodegenSpawnFailure 只做单级，永不返回 no-recorder）。
+ * 编排层遍历收齐 candidateResults[] 后，全败则调一次本函数写进 session。
+ *
+ * @param {Array<any>} candidateResults
+ * @returns {{kind: 'no-recorder', nextStep: string}}
+ */
+function aggregateRecorderFailure(candidateResults) {
+  return {
+    kind: 'no-recorder',
+    nextStep: buildNoRecorderNextStep(candidateResults),
+  };
+}
+
+/** shell 元字符（§5.4：任一值含即判非法，给明确文案，不静默转义） */
+const SHELL_META_RE = /["%\r\n&|^<>]/;
+
+/**
+ * §5.4 `assertNoShellMeta(values)` → `{ok:true}` 或 `{ok:false, value, char}`。
+ *
+ * @param {string[]} values
+ * @returns {{ok: true} | {ok: false, value: string, char: string}}
+ */
+function assertNoShellMeta(values) {
+  const list = Array.isArray(values) ? values : [];
+  for (const v of list) {
+    const s = String(v == null ? '' : v);
+    const m = SHELL_META_RE.exec(s);
+    if (m) return { ok: false, value: s, char: m[0] };
+  }
+  return { ok: true };
+}
+
+/** ComSpec（Windows cmd.exe）；非 win32 用 'cmd.exe' 占位（测试环境不轻易触达） */
+function comspecOf() {
+  const env = process.env || {};
+  return env.ComSpec || env.COMSPEC || 'cmd.exe';
+}
+
+/**
+ * §5.4 `buildSpawnInvocation(exe, argv)` → `{file, args, shell:false, windowsVerbatimArguments?}`
+ *
+ * `.cmd`/`.bat` 结尾 → 固定 `cmd.exe /d /s /c <exe ...argv>`（**所有 argv 元素固定数组，不字符串拼接**）；
+ * 否则 → 普通 `{file: exe, args: argv, shell:false}`。全程不拼 `cmd /c "..."` 字符串。
+ *
+ * @param {string} exe
+ * @param {string[]} argv
+ * @returns {{file: string, args: string[], shell: false, windowsVerbatimArguments?: true}}
+ */
+function buildSpawnInvocation(exe, argv) {
+  const e = String(exe || '');
+  const args = Array.isArray(argv) ? argv.map((x) => String(x == null ? '' : x)) : [];
+  if (/\.(cmd|bat)$/i.test(e)) {
+    return { file: comspecOf(), args: ['/d', '/s', '/c', e, ...args], shell: false, windowsVerbatimArguments: true };
+  }
+  return { file: e, args, shell: false };
+}
+
+/**
+ * cmd.exe 命令行分隔符（**只有走 `cmd.exe /d /s /c <line>` 时**才是注入面）。
+ *
+ * R-09 定因：`node.exe`/`java.exe` 以 **argv 数组 + `shell:false`** 直起时，URL 里的 `&` `%` 只是
+ * 一个普通参数元素，不会被任何 shell 解释——这类字符**不是**注入面。真正危险的是 `.cmd`/`.bat` 经
+ * `cmd.exe /d /s /c` 直拼一条命令行：此时 `& | ^ < > " %` 会被 cmd 重新解析。故 plain 路径不校验，
+ * 仅 `.cmd` 分支用本集合校验（既修 R-09 误拦，又不放宽 .cmd 注入防护）。
+ */
+const CMD_META_RE = /[&|^<>"%\r\n]/;
+
+/**
+ * 仅对「进 cmd.exe 命令行」的值做 cmd 分隔符校验。**plain 路径不得调用本函数**。
+ *
+ * @param {string[]} values
+ * @returns {{ok: true} | {ok: false, value: string, char: string}}
+ */
+function assertNoCmdMeta(values) {
+  const list = Array.isArray(values) ? values : [];
+  for (const v of list) {
+    const s = String(v == null ? '' : v);
+    const m = CMD_META_RE.exec(s);
+    if (m) return { ok: false, value: s, char: m[0] };
+  }
+  return { ok: true };
+}
+
+/** `[engine]` 行 phase 封闭集 */
+const ENGINE_PHASES = Object.freeze(['spawn', 'exit', 'timeout']);
+
+/**
+ * §6.1 `formatEngineLogLine({via, phase, exitCode, elapsedMs, kind})` → 固定模板单行。
+ *
+ * 字段白名单：via（三值）/ phase（spawn|exit|timeout）/ exitCode（数字或 -1）/ elapsedMs（数字）/
+ * kind（§7 kind 封闭集之一）。**其它一切字段（url/host/stderr/tail/路径）不得出现**——
+ * 从入参里只取白名单 5 个字段，禁止把 tail 原文或 URL 拼进去。默认模板：
+ *   `[engine] via=<via> phase=<phase> exit=<exitCode|-1> ms=<elapsedMs> kind=<kind>`
+ *
+ * @param {{via?:string, phase?:string, exitCode?:number|null, elapsedMs?:number, kind?:string}} rec
+ * @returns {string}
+ */
+function formatEngineLogLine(rec) {
+  const r = rec && typeof rec === 'object' ? rec : {};
+  const via = RECORDER_VIAS.indexOf(String(r.via)) >= 0 ? String(r.via) : 'unknown';
+  const phase = ENGINE_PHASES.indexOf(String(r.phase)) >= 0 ? String(r.phase) : 'exit';
+  const exitCode = typeof r.exitCode === 'number' && Number.isFinite(r.exitCode) ? r.exitCode : -1;
+  const elapsedMs = Number.isFinite(Number(r.elapsedMs)) && Number(r.elapsedMs) >= 0 ? Number(r.elapsedMs) : 0;
+  const kinds = Object.keys(CODEGEN_FAIL_KINDS);
+  const kind = kinds.indexOf(String(r.kind)) >= 0 ? String(r.kind) : 'unknown';
+  return `[engine] via=${via} phase=${phase} exit=${exitCode} ms=${elapsedMs} kind=${kind}`;
+}
+
 module.exports = {
   CODEGEN_DIR_NAME,
   CODEGEN_FALLBACK_DIR_NAME,
@@ -578,4 +1219,24 @@ module.exports = {
   codegenStartGate,
   CHILD_LOG_ALLOW,
   splitChildLog,
+  // 1.48 · 录制引擎增强（契约 `docs/契约-录制升级-1.48.md` v2 §10）
+  RECORDER_VIAS,
+  GRACE_MS_BY_VIA,
+  graceMsByVia,
+  compareVersions,
+  resolveRecorderCandidates,
+  pickEngine,
+  channelOrderOf,
+  pickChannel,
+  aggregateRecorderFailure,
+  buildNoRecorderNextStep,
+  assertNoShellMeta,
+  assertNoCmdMeta,
+  buildSpawnInvocation,
+  formatEngineLogLine,
+  ENGINE_PHASES,
+  // 1.48 修复（评审一轮）：脱敏 / pom 解析 / reason 推导的单独出口（可测）
+  maskPathOnly,
+  parsePlaywrightVersionFromPom,
+  candidateReason,
 };

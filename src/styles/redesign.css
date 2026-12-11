@@ -10665,3 +10665,27 @@ html[data-bg='image'] .el-hit-suggest {
 html[data-bg='image'] :is(.el-codegen-cmd, .el-codegen-tail) {
   background-color: var(--glass-inset);
 }
+
+/* ============================================================================
+   1.48.0 · 录制引擎/浏览器来源徽标（录制区 additive 展示）
+   原因：contract §9 只要求 additive 展示「用哪个引擎/浏览器录的」，不新造视觉体系。
+   直接复用 .text-sm .text-muted 的字号与颜色（已在 TSX 上挂类），这里只补一个
+   「内嵌小块」的胶囊外观，让这行读起来像「徽标」而不是正文；颜色全走既有 token，
+   不硬编码色值。data-el="codegen-engine" 无值时整行不渲染，故本规则只在有内容时生效。
+   ============================================================================ */
+.el-codegen-engine-badge,
+[data-el='codegen-engine'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-inset);
+  line-height: 1.4;
+  /* 允许换行而不是裁切：徽标文案是固定短句，未来若变长宁可折行也不制造
+     「scrollWidth > clientWidth 且 overflow:hidden」的横向裁切（几何门会判红）。 */
+  white-space: normal;
+  word-break: break-word;
+  max-width: 100%;
+}

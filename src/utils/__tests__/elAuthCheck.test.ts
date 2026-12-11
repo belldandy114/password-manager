@@ -1185,8 +1185,13 @@ describe('[1.39 ③] codegen 纯函数层（electron/codegen-args.js）', () => 
     }
     // ④-1：录制通道不注入 PM_EL_ALIAS（那是试跑/体检的路）
     expect(body).not.toContain('PM_EL_ALIAS');
-    // ④-1：spawn 的参数里没有别名（buildCodegenArgs 的入参里没有它）
-    const spawnLine = body.split('\n').find((l) => l.includes('spawn(nodeExe, buildCodegenArgs(')) || '';
+    // ④-1：spawn 的参数里没有别名。1.48 起 argv 经 buildCodegenArgs 组装、再经候选遍历以
+    // `spawn(inv.file, inv.args, spawnOpts)` 起（.cmd 也只给固定 argv、不拼 shell 字符串）。
+    // 两条都断言：buildCodegenArgs 入参行不含别名；真正的 spawn 调用行也不含别名。
+    const argCallLine = body.split('\n').find((l) => l.includes('buildCodegenArgs({')) || '';
+    expect(argCallLine).toBeTruthy();
+    expect(argCallLine).not.toContain('accountAlias');
+    const spawnLine = body.split('\n').find((l) => /\bspawn\(\s*\w+\.file,\s*\w+\.args\b/.test(l)) || '';
     expect(spawnLine).toBeTruthy();
     expect(spawnLine).not.toContain('accountAlias');
     // ④-5：回执里不回显别名
@@ -1316,8 +1321,19 @@ describe('[1.39 ③] codegen 纯函数层（electron/codegen-args.js）', () => 
     for (const ch of ['el:codegen-start', 'el:codegen-status', 'el:codegen-stop']) {
       expect(ipc, ch).toContain(`ipcMain.handle('${ch}'`);
     }
-    // 由 node 跑 cli.js（PATH 上的 playwright 是 .ps1 包装，spawn 直接失败）
-    expect(ipc).toMatch(/spawn\(nodeExe, buildCodegenArgs\(/);
+    // 由 node 跑 cli.js（PATH 上的 playwright 是 .ps1 包装，spawn 直接失败）。
+    // 1.48（方案 A 增强）起不再是一条写死的 `spawn(nodeExe, buildCodegenArgs(...))`：
+    // 改为「候选遍历（node-local→node-global→jar）→ 逐级 spawn」，但三条铁律不变：
+    //   · CLI 仍由 node/java 起（buildCodegenArgs 仍产出 codegen argv）；
+    //   · 遍历经 resolveRecorderCandidates + pickEngine（三级引擎回退的落点）；
+    //   · 真正 spawn 固定 `shell:false`、参数数组、经 buildSpawnInvocation（.cmd 也不拼 shell 字符串）。
+    expect(ipc).toContain('resolveRecorderCandidates(');
+    expect(ipc).toContain('pickEngine(');
+    expect(ipc).toContain('buildCodegenArgs({');
+    expect(ipc).toContain('buildSpawnInvocation(');
+    expect(ipc).toMatch(/\bspawn\(\s*\w+\.file,\s*\w+\.args\b/);
+    // spawnOpts 里固定 shell:false（不许开 shell 拼字符串）
+    expect(ipc).toMatch(/shell:\s*false/);
     // ③-01a：start 的 data 只有两个键，不许出现第二个成功位
     expect(ipc).toContain('data: { runId, outputPath }');
     expect(ipc).not.toMatch(/data:\s*\{[^}]*\bok\s*:/);
