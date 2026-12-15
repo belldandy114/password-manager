@@ -16,6 +16,8 @@ import { filterHistory, groupByDay, matchesQuery } from '../utils/apiHistory';
 import { callIpc } from '../utils/ipc';
 import { responseSaveTarget } from '../utils/apiResponse';
 import { ShareForModelButton } from '../components/ShareForModelButton';
+// F2：两个 AI 场景（失败解释 / 断言建议），只读、不自动应用；按钮在文件内两处落点
+import { AiExplainFailure, AiSuggestAssertions } from '../utils/ai/AiAssist';
 import { flattenJsonPaths, upsertVariable } from '../../electron/json-paths';
 import { applyVars, readJsonPath, mergeVarPool } from '../utils/apiVars';
 import { prettyRaw } from '../utils/prettyRaw';
@@ -600,6 +602,14 @@ export function ApiClient() {
   // 断言统一走「规则列表」：旧数据（5 个固定槽位）在这里被迁移成行，随后编辑都写回 rules
   const assertRules = useMemo(() => migrateAssertions(req.assertions), [req.assertions]);
   const setRules = (next: AssertRule[]) => setReq({ ...req, assertions: toAssertions(next) });
+  /** F2 场景 2：AI 候选断言 → 现有断言规则，追加到编辑器（不自动应用、不改判定） */
+  const applyAiAssertions = useCallback((picked: Array<Pick<AssertRule, 'op' | 'target' | 'value'>>) => {
+    if (!picked.length) return;
+    const additions = picked.map((p) => ({ ...makeRule(p.op), target: p.target || '', value: p.value || '' }));
+    setRules([...assertRules, ...additions]);
+    setShowAssert(true);
+    flashNotice(`已把 ${additions.length} 条候选断言放进断言编辑器，确认后保存`, 'success');
+  }, [assertRules, req, flashNotice]);
   // 变量提取（批量运行时的上游传下游）
   const [showExtract, setShowExtract] = useState(false);
   const extractRules = useMemo<ApiExtractRule[]>(
@@ -1845,6 +1855,15 @@ export function ApiClient() {
                       </div>
                     </div>
                   )}
+                  {(error || (response && response.status >= 400) || assertResults.some(a => !a.ok)) && (
+                    <AiExplainFailure
+                      collection="apiHistory"
+                      request={{ method: req.method, url: req.url }}
+                      response={response}
+                      assertResults={assertResults}
+                      error={error}
+                    />
+                  )}
                   {schemaDiff && (
                     <div className={`assert-bar${!schemaDiff.comparable ? ' is-bad' : isSameStructure(schemaDiff) ? ' is-ok' : ' is-bad'}`}>
                       <div className="assert-bar-head">
@@ -1888,18 +1907,28 @@ export function ApiClient() {
                     </div>
                   )}
                   {respTab === 'body' ? (
-                    /* U3b：响应体走统一代码块（JSON 自动美化 + 按行折叠 + 行号）；
-                       外层详情区不再叠第二条滚动条，长行折行（样式见 99-additions 的 .api-resp-detail） */
-                    <div className="api-resp-detail">
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
-                        <ShareForModelButton source={shareSource} previewable />
+                    <>
+                      {/* U3b：响应体走统一代码块（JSON 自动美化 + 按行折叠 + 行号）；
+                          外层详情区不再叠第二条滚动条，长行折行（样式见 99-additions 的 .api-resp-detail） */}
+                      <div className="api-resp-detail">
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+                          <ShareForModelButton source={shareSource} previewable />
+                        </div>
+                        {prettyBody
+                          /* 2026-12-15：保留 .code2 作为响应体锚点（打包版回归 ui-round9 用它判断「拿到响应」），
+                             旧 UI 换成统一 CodeBlock 后该标记一度丢失，响应本身正常但回归误判。 */
+                          ? <div className="code2 api-resp-code-anchor"><CodeBlock code={prettyBody} lang="json" collapseAt={30} /></div>
+                          : <div className="api-resp-empty">（空响应体）</div>}
                       </div>
-                      {prettyBody
-                        /* 2026-12-15：保留 .code2 作为响应体锚点（打包版回归 ui-round9 用它判断「拿到响应」），
-                           旧 UI 换成统一 CodeBlock 后该标记一度丢失，响应本身正常但回归误判。 */
-                        ? <div className="code2 api-resp-code-anchor"><CodeBlock code={prettyBody} lang="json" collapseAt={30} /></div>
-                        : <div className="api-resp-empty">（空响应体）</div>}
-                    </div>
+                      {response && (
+                        <AiSuggestAssertions
+                          collection="apiHistory"
+                          request={{ method: req.method, url: req.url }}
+                          response={response}
+                          onApply={applyAiAssertions}
+                        />
+                      )}
+                    </>
                   ) : respTab === 'ts' ? (
                     codegen ? (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

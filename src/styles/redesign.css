@@ -11136,3 +11136,108 @@ html[data-bg='image'] .sidebar .nav-item.active {
   border-radius: 0;
   background: transparent;
 }
+
+/* ============================================================================
+ * 2026-12-15 侧栏 tab 化（任务 #7）：4 个分组标题从竖排折叠改成顶部分段标签，
+ * 一次只显示一组的入口；工作台独立置顶、不进 tab。
+ * 类名沿用上游 test-tool 的 .nav-tabs/.nav-tab（本项目自己的样式，不改其语义），
+ * 配色/间距/圆角全部取本项目 token；无字面色值、无 z-index 字面量。
+ * 侧栏宽 232px，四个中文标签并排放不下：标签条自身横向滚动，标签不换行不压字。
+ * ========================================================================== */
+.sidebar .nav-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: var(--sp-1);
+  margin: var(--sp-2) var(--sp-3) 0;
+  padding: var(--sp-1);
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.sidebar .nav-tab {
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 26px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.sidebar .nav-tab:hover {
+  background: var(--surface-3);
+  color: var(--text-1);
+}
+.sidebar .nav-tab.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+.sidebar .nav-tab:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+.sidebar .sidebar-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  padding-top: var(--sp-2);
+}
+/* 窄屏：标签条横向滚动，标签保持原始宽度（不允许 flex 压缩成半截字）。 */
+@media (max-width: 900px) {
+  .sidebar .nav-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .sidebar .nav-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+
+/* 5) 2026-12-15 AI 接入占位类收口：把 AI 组件里的布局样式落到样式表，
+      组件只保留语义类名；颜色/边框全走令牌，不写死色值与层级。 */
+.ai-unavail {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.ai-unavail-tag {
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.ai-unavail-tag-warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.ai-explain-body { font-size: 12px; line-height: 1.6; }
+.ai-assist-explain,
+.ai-assist-assert {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.ai-cand-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 12px;
+}

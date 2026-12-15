@@ -145,6 +145,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   settingsGet: () => ipcRenderer.invoke('settings:get'),
   settingsSave: (data) => ipcRenderer.invoke('settings:save', data),
 
+  // AI 接入（默认关闭）：测试连接 / 发消息。密钥只在主进程读、只进请求头，永不回渲染层。
+  aiTestConnection: () => ipcRenderer.invoke('ai:test-connection'),
+  aiAsk: (data) => ipcRenderer.invoke('ai:ask', data),
+
   // Password generator
   passwordGenerate: (opts) => ipcRenderer.invoke('password:generate', opts),
 

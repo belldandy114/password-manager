@@ -8,11 +8,12 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { Icons, CodeBlock } from '../ui';
+import { Icons } from '../ui';
 import { copyPlain } from '../../utils/clipboard';
 import { langFromPath } from '../../utils/codeHighlight';
 import type { GeneratedFile } from '../../utils/codegen/escape';
 import { lintGeneratedCode, RULE_LABELS } from '../../utils/codegen/codeLint';
+import { LintedCodeBlock, LINT_SEVERITY_COLOR, LINT_SEVERITY_LABEL } from './LintedCodeBlock';
 
 /** 静态体检明细最多展示多少条（超出必须说明「另有 X 条未展示」，不许静默截断） */
 const LINT_SHOW_MAX = 20;
@@ -75,6 +76,11 @@ export function GeneratedFilesView({
     () => lintGeneratedCode((Array.isArray(files) ? files : []).map((f) => ({ name: f.path, content: f.content }))),
     [files],
   );
+  /** 只把「当前这个文件」的命中标到预览行号列；复制 / 保存仍拿完整原文，一个字符不改 */
+  const fileFindings = useMemo(
+    () => (file ? lintFindings.filter((f) => f.file === file.path) : []),
+    [lintFindings, file],
+  );
   if (!file) return null;
 
   const base = file.path.split('/').pop() || defaultSaveName;
@@ -106,7 +112,11 @@ export function GeneratedFilesView({
       {/* 代码块自带 `.dev-scroll`（`.dev-scroll > .dev-code` 的 max-height:none 依赖 pre 是
           它的直接子元素，包装不能交给调用方 —— 见 ui.tsx 里 CodeBlock 的注释）。
           所以这里不再包一层、也不再写内联 maxHeight。 */}
-      <CodeBlock code={file.content} lang={langFromPath(file.path)} />
+      <LintedCodeBlock
+        code={file.content}
+        lang={langFromPath(file.path)}
+        findings={fileFindings}
+      />
 
       {/* F3 静态体检：有提示才展开成提示条（复用 .dev-banner is-warn），0 条只留一行极淡文字，不喧宾夺主 */}
       {lintFindings.length > 0 ? (
@@ -118,10 +128,12 @@ export function GeneratedFilesView({
             </div>
             <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
               {lintFindings.slice(0, LINT_SHOW_MAX).map((f, i) => (
-                <li key={`${f.file}-${f.ruleId}-${f.line}-${i}`} data-rule={f.ruleId} data-lint-line={f.line}>
+                <li key={`${f.file}-${f.ruleId}-${f.line}-${i}`} data-rule={f.ruleId} data-lint-line={f.line} data-severity={f.severity}>
                   <span className="text-muted">{f.file.split('/').pop() || f.file}:{f.line}</span>
                   {' · '}
-                  <b>{RULE_LABELS[f.ruleId]}</b>（{f.ruleId}）：{f.message}
+                  <b style={{ color: LINT_SEVERITY_COLOR[f.severity] }}>
+                    [{LINT_SEVERITY_LABEL[f.severity]}] {RULE_LABELS[f.ruleId]}
+                  </b>（{f.ruleId}）：{f.message}
                   <span className="text-muted"> 建议：{f.hint}</span>
                 </li>
               ))}

@@ -1751,6 +1751,7 @@ const { registerBgIpc } = require('./ipc-bg');
 const { registerUpdateIpc } = require('./ipc-update');
 const { registerApiIpc, clearApiJar } = require('./ipc-api');
 const { registerWsIpc, closeAll: closeWsConnections } = require('./ipc-ws');
+const { registerAiIpc } = require('./ipc-ai');   // F1/F2：AI 接入（默认关闭，两条通道）
 // 1.36.0：UI 录制器整块下线（原 `record-session` / `ipc-record` 两个 require 已删）。
 
 // ----------------------------------------------------------------
@@ -2303,6 +2304,9 @@ function setupIpcHandlers() {
     getWindow: () => mainWindow,
     getPassword: () => currentPassword,
   });
+
+  // ---- AI 接入（实现见 electron/ipc-ai.js）：密钥只从 settings 读、只进请求头 ----
+  registerAiIpc({ ipcMain, loadSettings });
 
   // 禅道 IPC 已拆到 electron/ipc-zentao.js；未读提醒的三个函数从这里取给 ipc-entries.js
   const zentaoIpc = registerZentaoIpc({

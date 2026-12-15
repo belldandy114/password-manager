@@ -7,8 +7,11 @@
  * **纯搬运**：逻辑、文案、IPC 调用一字未改；除本文件头与 import 外，剩下的行都来自原文件对应行段。
  */
 
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { Panel, Empty, Field, BusyProgress, Icons } from '../ui';
+import { PackageNameField, packageBlockReason } from './PackageNameField';
+import type { TemplateHandoff } from './templateHandoff';
+import { checkJavaPackageInput } from '../../utils/codegen/javaPackage';
 import { ElGroup } from './elGroup';
 import { parseOpenApi } from '../../utils/openapi';
 import { generateRestAssured, type AppStage } from '../../utils/codegen/restassured';
@@ -23,7 +26,15 @@ import { LineNumberedCode } from '../LineNumberedCode';
    页签①：OpenAPI → RestAssured
    ================================================================ */
 
-export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info' | 'success' | 'error') => void }) {
+export function OpenApiTab({
+  addToast,
+  handoff,
+  onHandoffConsumed,
+}: {
+  addToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
+  handoff?: TemplateHandoff | null;
+  onHandoffConsumed?: () => void;
+}) {
   /** 粘贴/文件读入的原文 */
   const [specText, setSpecText] = useState('');
   /** 这份文本是从哪来的（文件名 + 大小），粘贴时显示「粘贴的文本」 */
@@ -47,6 +58,8 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
   const [files, setFiles] = useState<GeneratedFile[]>([]);
   const [genErr, setGenErr] = useState('');
   const [savedAt, setSavedAt] = useState<Record<string, string>>({});
+  /** 包名非法时禁用生成按钮（与 PackageNameField 的红字 + generate() 内的双保险一致） */
+  const pkgInvalid = !checkJavaPackageInput(packageName).ok && !!packageName.trim();
 
   const groups = useMemo(() => {
     if (!parsed) return [];
@@ -54,6 +67,16 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
     for (const r of parsed.requests) map.set(r.group, (map.get(r.group) || 0) + 1);
     return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [parsed]);
+
+  /** 脚本模板「填入配置」：把 defaults 灌进本页签输入框（只填配置，不替用户点生成） */
+  useEffect(() => {
+    if (!handoff || handoff.targetKey !== 'java-restassured') return;
+    const d = handoff.defaults || {};
+    if (d.className) setClassName(d.className);
+    if (d.packageName) setPackageName(d.packageName);
+    if (d.baseUrl) setBaseUrl(d.baseUrl);
+    onHandoffConsumed?.();
+  }, [handoff, onHandoffConsumed]);
 
   /**
    * 解析。**先让界面画一帧再干重活**：大 spec（几 MB）的解析是同步纯函数，
@@ -125,6 +148,13 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
 
   const generate = async () => {
     if (!parsed) return;
+    // 包名即时校验：非法值一律不发生成请求（判定口径见 utils/codegen/javaPackage.ts）
+    const pkgWhy = packageBlockReason(packageName);
+    if (pkgWhy) {
+      setGenErr(pkgWhy);
+      addToast(pkgWhy, 'error');
+      return;
+    }
     setBusy(true);
     setGenErr('');
     setFiles([]);
@@ -132,7 +162,7 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
     try {
       const input: RestAssuredInput = {
         className: className.trim() || defaultClassName(parsed.title),
-        packageName: packageName.trim() || 'api',
+        packageName: checkJavaPackageInput(packageName).base || 'api',
         baseUrl: (baseUrl.trim() || parsed.baseUrl),
         // 只有真的改过某一条才带上 stage：不带时生成器走主体分支，与不带这个能力的版本逐字相同
         requests: parsed.requests.map((r, i) => {
@@ -358,7 +388,13 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
               title="③ 生成参数"
               meta={`${className || 'ApiTest'} · ${packageName || 'api'}`}
               tools={
-                <button className="btn btn-primary btn-sm" onClick={() => void generate()} disabled={busy} data-api="generate">
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void generate()}
+                  disabled={busy || pkgInvalid}
+                  title={pkgInvalid ? '包名不合法，修正后才能生成' : undefined}
+                  data-api="generate"
+                >
                   <Icons.tool size={13} /> 生成代码
                 </button>
               }
@@ -367,9 +403,12 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
                 <Field label="类名">
                   <input value={className} onChange={(e) => setClassName(e.target.value)} placeholder="PetStoreApiTest" />
                 </Field>
-                <Field label="包名" hint="缺省 api；会逐段归一成合法包名">
-                  <input value={packageName} onChange={(e) => setPackageName(e.target.value)} placeholder="api" />
-                </Field>
+                <PackageNameField
+                  value={packageName}
+                  onChange={setPackageName}
+                  hint="缺省 api；会逐段校验合法性，非法值输入时即时提示且不生成"
+                  placeholder="api"
+                />
                 <Field label="baseUrl" hint={'生成的代码里走 System.getProperty("baseUrl")，跑测试时 -DbaseUrl=… 可覆盖'}>
                   <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.example.com" />
                 </Field>

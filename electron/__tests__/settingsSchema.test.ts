@@ -96,8 +96,10 @@ describe('E3 · settings-schema 单一事实源', () => {
       expect(got[key], `settings:get 的 ${key} 应等于默认值`).toEqual(schema.DEFAULTS[key]);
       expect(schema.isWritableKey(key), `${key} 应可写`).toBe(true);
     }
-    // 每个 public 键都能通过 settings:save 接受并落盘
+    // 每个 public 且 writable 的键都能通过 settings:save 接受并落盘
+    // （派生键如 aiApiKeySet 只下发不写库，不在此列）
     for (const key of schema.PUBLIC_KEYS) {
+      if (!schema.isWritableKey(key)) continue;
       const value = got[key];
       const r = h.ipcSave({ [key]: value });
       expect(r.success, `settings:save 拒绝 ${key}: ${JSON.stringify(r)}`).toBe(true);
@@ -142,9 +144,11 @@ describe('E3 · settings-schema 单一事实源', () => {
       'jmeterPath', 'jmeterOutDir', 'jmeterLastJmx', 'clipboardHistory', 'browserPaths', 'keybindings',
       'backgroundImage', 'backgroundOpacity', 'backgroundBlur', 'backgroundDim',
       'backgroundAccent', 'backgroundAutoAccent',
+      // F1：AI 接入的 5 个写键（密钥可写但 read-only 布尔 aiApiKeySet 不在白名单）
+      'aiEnabled', 'aiProtocol', 'aiBaseUrl', 'aiModel', 'aiApiKey',
     ];
     expect(oldWritable.sort()).toEqual([...schema.WRITABLE_KEYS].sort());
-    expect(oldWritable.length).toBe(46);
+    expect(oldWritable.length).toBe(51);
 
     const r = h.ipcSave({
       masterPasswordHash: 'evil', salt: 'evil', securityWordHash: 'evil', recoveryData: 'evil',
@@ -304,5 +308,52 @@ describe('E3 · settings:get 归一化边界（与搬迁前逐字等价）', () 
     expect(Object.keys(g1)).toEqual(schema.PUBLIC_KEYS);
     h.setRaw('broken' as any);
     expect(h.ipcGet().theme).toBe('dark');
+  });
+});
+
+describe('F1 · AI 接入设置（默认关闭 / 密钥不下发）', () => {
+  it('默认值：关、openai、空地址/空模型、密钥空 → 下发 aiApiKeySet=false', () => {
+    const h = makeEntriesSettings();
+    const g = h.ipcGet();
+    expect(g.aiEnabled).toBe(false);
+    expect(g.aiProtocol).toBe('openai');
+    expect(g.aiBaseUrl).toBe('');
+    expect(g.aiModel).toBe('');
+    expect(g.aiApiKeySet).toBe(false);
+    expect(g).not.toHaveProperty('aiApiKey'); // 明文绝不进下发对象
+    expect(schema.isPublicKey('aiApiKey')).toBe(false);
+    expect(schema.isWritableKey('aiApiKey')).toBe(true);
+    expect(schema.isWritableKey('aiApiKeySet')).toBe(false); // 派生键不可写
+  });
+
+  it('归一：aiEnabled 仅显式 true 开；aiProtocol 只认 openai/ollama', () => {
+    const h = makeEntriesSettings();
+    h.setRaw({ aiEnabled: 1, aiProtocol: 'weird' });
+    expect(h.ipcGet().aiEnabled).toBe(false);
+    expect(h.ipcGet().aiProtocol).toBe('openai');
+    h.setRaw({ aiEnabled: true, aiProtocol: 'ollama' });
+    expect(h.ipcGet().aiEnabled).toBe(true);
+    expect(h.ipcGet().aiProtocol).toBe('ollama');
+  });
+
+  it('aiApiKeySet 由 aiApiKey 是否配置派生；存储里的同名派生键不算数', () => {
+    const h = makeEntriesSettings();
+    h.setRaw({ aiApiKey: 'sk-this-is-a-fake-key-for-test', aiApiKeySet: false });
+    const g = h.ipcGet();
+    expect(g.aiApiKeySet).toBe(true);
+    expect(g).not.toHaveProperty('aiApiKey');
+    h.setRaw({ aiApiKey: '   ', aiApiKeySet: true });
+    expect(h.ipcGet().aiApiKeySet).toBe(false);
+  });
+
+  it('settings:save 能写 aiApiKey 明文落 settings.json，但 settings:get 永不明文回', () => {
+    const h = makeEntriesSettings();
+    const r = h.ipcSave({ aiEnabled: true, aiProtocol: 'openai', aiBaseUrl: 'https://example.test/v1', aiModel: 'm', aiApiKey: 'sk-local-secret' });
+    expect(r.success).toBe(true);
+    expect(h.get().aiApiKey).toBe('sk-local-secret'); // 与本机设置同等级落盘
+    const g = h.ipcGet();
+    expect(g.aiApiKeySet).toBe(true);
+    expect(JSON.stringify(g)).not.toContain('sk-local-secret');
+    expect(g).not.toHaveProperty('aiApiKey');
   });
 });

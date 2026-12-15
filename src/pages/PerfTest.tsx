@@ -1,9 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Page, PageHead, Panel, Field, Icons, Pill } from '../components/ui';
+import { Modal } from '../components/Modal';
 import { useToast } from '../hooks/useToast';
 import type { JmeterDone, JmeterLogLine, JmeterHistoryRecord, JmxLibMeta } from '../types';
 import { JmxLibrary } from '../components/JmxLibrary';
 import { JtlTab } from '../components/perftest/JtlTab';
+import {
+  extractJmxScene, sceneChanges, applySceneEditsToXml, validateSceneValue,
+  nextBackupSlot, backupPathFor, EMPTY_SCENE, BACKUP_KEEP,
+} from '../utils/perf/jmxScene';
+import type { JmxSceneValues, SceneEditField } from '../utils/perf/jmxScene';
+import { parseRunPhase, capRunningProgress, phaseLabel, INITIAL_PHASE } from '../utils/perf/runPhase';
+import type { RunPhaseState } from '../utils/perf/runPhase';
 
 /**
  * JMeter 非 GUI 运行页。
@@ -85,6 +93,28 @@ export function PerfTest() {
   /** 右栏页签：默认「运行结果」（见文件头第 2 条约束） */
   const [rightTab, setRightTab] = useState<PerfTabId>('run');
 
+  // ---- 借鉴 test-tool：阶段 / 采样数 / 脚本改参数（纯函数在 src/utils/perf/） ----
+  /** 阶段只从日志行保守解析：本项目没有 phase 通道，也不改 jmeter-run 返回结构 */
+  const [runPhase, setRunPhase] = useState<RunPhaseState>(INITIAL_PHASE);
+  const phaseRef = useRef<RunPhaseState>(INITIAL_PHASE);
+  const [jtlRows, setJtlRows] = useState<number | null>(null);
+  /** 改参数：文件输入只为在渲染层读 XML；写回走既有 file:write，不新增通道 */
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editStep, setEditStep] = useState<'form' | 'confirm'>('form');
+  const [editPath, setEditPath] = useState('');
+  const [editXml, setEditXml] = useState('');
+  const [editOriginal, setEditOriginal] = useState<JmxSceneValues>(EMPTY_SCENE);
+  const [editValues, setEditValues] = useState<JmxSceneValues>(EMPTY_SCENE);
+  const [editSaving, setEditSaving] = useState(false);
+  /** 备份槽位记在 localStorage：轮转覆盖最旧槽位 → 恒 ≤ 10 份，无需主进程删文件 */
+  const backupSlotOf = (p: string): number => {
+    try { return Number(localStorage.getItem(`perf-jmx-bak-slot:${p}`)) || 0; } catch { return 0; }
+  };
+  const rememberSlot = (p: string, slot: number) => {
+    try { localStorage.setItem(`perf-jmx-bak-slot:${p}`, String(slot)); } catch { /* 隐私模式忽略 */ }
+  };
+
   /** 自动探测本机 JMeter / Java */
   const detect = async () => {
     setDetecting(true);
@@ -120,6 +150,9 @@ export function PerfTest() {
     const offOut = window.electronAPI.onJmeterOutput((payload) => {
       // 收到输出就说明有任务在跑：页面重新挂载、或任务由别处启动时，也要能反映「运行中」
       setRunning(true);
+      // 阶段 + 采样数：主进程只推日志行，这里从行里保守解析（认不出就沿用上一阶段）
+      const nextPhase = parseRunPhase(payload.line, phaseRef.current);
+      if (nextPhase !== phaseRef.current) { phaseRef.current = nextPhase; setRunPhase(nextPhase); }
       setLines(prev => {
         const next = prev.concat(payload);
         return next.length > 4000 ? next.slice(next.length - 4000) : next;
@@ -128,6 +161,20 @@ export function PerfTest() {
     const offDone = window.electronAPI.onJmeterDone((payload) => {
       setRunning(false);
       setResult(payload);
+      const donePhase: RunPhaseState = {
+        phase: payload.ok ? 'done' : 'failed',
+        message: payload.ok ? '压测完成' : `压测结束（退出码 ${payload.code}）`,
+        progress: payload.ok ? 100 : phaseRef.current.progress,
+        samples: payload.stats?.samples ?? phaseRef.current.samples,
+      };
+      phaseRef.current = donePhase;
+      setRunPhase(donePhase);
+      // result.jtl 行数走既有 analyze-jtl 通道（不新增通道、不改返回结构）
+      if (payload.jtlPath) {
+        void window.electronAPI.jmeterAnalyzeJtl({ path: payload.jtlPath }).then(r => {
+          if (r.success && r.data) setJtlRows(r.data.rows);
+        });
+      }
       // 从脚本库载入的脚本：把结果写回库里的「最近运行」
       if (libRelRef.current) {
         void window.electronAPI.jmxlibMarkRun(libRelRef.current, {
@@ -238,6 +285,9 @@ export function PerfTest() {
     if (!dir) { addToast('请先选择输出目录', 'error'); return; }
     setLines([]);
     setResult(null);
+    phaseRef.current = INITIAL_PHASE;
+    setRunPhase(INITIAL_PHASE);
+    setJtlRows(null);
     keepBottomRef.current = true;
     // 参数面板的值以 -J 传给 JMeter（-Jthreads/-Jloops 由主进程单独拼）
     const jArgs = scriptParams.filter(p => p.value !== '').map(p => `-J${p.name}=${p.value}`);
@@ -275,6 +325,97 @@ export function PerfTest() {
     if (!r.success) addToast(r.error || '打开失败', 'error');
   };
 
+  // ---- 脚本改参数：抽取 / 差异 / 写回（纯函数见 utils/perf/jmxScene.ts） ----
+  const editChanges = useMemo(() => sceneChanges(editOriginal, editValues), [editOriginal, editValues]);
+  const editError = useMemo(() => {
+    for (const c of editChanges) {
+      const msg = validateSceneValue(c.field, String(editValues[c.field] ?? ''));
+      if (msg) return `${c.label}：${msg}`;
+    }
+    return '';
+  }, [editChanges, editValues]);
+
+  /** 点「改参数」重新选一次脚本：浏览器安全模型要求由用户手势选文件，这里只读内容 */
+  const openParamEditor = () => {
+    if (running) { addToast('压测运行中不能改脚本参数', 'error'); return; }
+    fileInputRef.current?.click();
+  };
+
+  const onParamFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // 允许重复选同一个文件
+    if (!file) return;
+    const p = window.electronAPI.filePathFor?.(file) || '';
+    if (!p) { addToast('读不到文件真实路径，请从脚本库选脚本', 'error'); return; }
+    try {
+      const xml = await file.text();
+      const scene = extractJmxScene(xml);
+      if (scene.threads == null && !scene.domain) { addToast('没解析出线程数/域名，确认这是 JMeter 的 .jmx 脚本', 'error'); return; }
+      setEditPath(p);
+      setEditXml(xml);
+      setEditOriginal(scene);
+      setEditValues(scene);
+      setEditStep('form');
+      setEditOpen(true);
+      if (p !== jmxPath) {
+        setJmxPath(p);
+        await applyInspect(p);
+        await window.electronAPI.jmeterRemember({ jmxPath: p });
+      }
+    } catch (err) {
+      addToast(`读取脚本失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+  };
+
+  const setEditField = (field: SceneEditField, raw: string) => {
+    setEditValues(prev => ({
+      ...prev,
+      [field]: field === 'syncTimer' ? raw === 'true'
+        : field === 'domain' || field === 'port' || field === 'protocol' ? raw
+        : raw === '' ? null : Number(raw),
+    }));
+  };
+
+  /** 确认后写回：先备份原内容到轮转槽位，再写新 XML；任一步失败都不继续 */
+  const saveParamEdits = async () => {
+    if (!editChanges.length || editError) return;
+    setEditSaving(true);
+    try {
+      const patches: Partial<JmxSceneValues> = {};
+      for (const c of editChanges) {
+        // @ts-expect-error 字段名与 JmxSceneValues 同源，逐项赋值安全
+        patches[c.field] = editValues[c.field];
+      }
+      const built = applySceneEditsToXml(editXml, editOriginal, patches);
+      if (!built.ok) { addToast(built.error, 'error'); return; }
+      const slot = nextBackupSlot(backupSlotOf(editPath));
+      const bak = backupPathFor(editPath, slot);
+      const b = await window.electronAPI.fileWrite({ filePath: bak, content: editXml });
+      if (!b.success) { addToast(`备份失败，已中止写回：${b.error || ''}`, 'error'); return; }
+      const w = await window.electronAPI.fileWrite({ filePath: editPath, content: built.xml });
+      if (!w.success) { addToast(`写回失败（原脚本未变，备份已留）：${w.error || ''}`, 'error'); return; }
+      rememberSlot(editPath, slot);
+      addToast(`已写回 ${editChanges.length} 项；备份 ${bak.split(/[\\/]/).pop()}（轮转保留最近 ${BACKUP_KEEP} 份）`, 'success');
+      setEditOpen(false);
+      await applyInspect(editPath);
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  /** 历史卡「带配置」：把那条运行的脚本与线程/循环带回本页表单（本项目无脚本生成页） */
+  const carryFromHistory = async (h: JmeterHistoryRecord) => {
+    if (running) { addToast('压测运行中不能改配置', 'error'); return; }
+    if (h.jmx) { setJmxPath(h.jmx); await applyInspect(h.jmx); await window.electronAPI.jmeterRemember({ jmxPath: h.jmx }); }
+    setThreads(h.threads > 0 ? String(h.threads) : '');
+    setLoops(h.loops > 0 ? String(h.loops) : '');
+    setRightTab('run');
+    addToast('已带回脚本路径 / 线程数 / 循环次数；域名端口协议请点「改参数」读取原脚本', 'info');
+  };
+
+  /** 输出文件所在目录：给历史行的「打开目录」用（无新 IPC，复用 jmeter:open-path） */
+  const dirOf = (p: string): string => p ? p.replace(/[\\/][^\\/]+$/, '') : '';
+
   const stats = result?.stats || null;
   const errorTone = useMemo(() => {
     if (!stats) return 'mute' as const;
@@ -309,9 +450,15 @@ export function PerfTest() {
               <td className="num">{h.avg} ms</td>
               <td>
                 <span className="perf-hist-actions">
-                  {h.reportDir && <button className="btn btn-ghost btn-sm" onClick={() => void openPath(h.reportDir)}>报告</button>}
+                  <button className="btn btn-ghost btn-sm" title="把这条的脚本路径 / 线程数 / 循环带回上方配置" onClick={() => void carryFromHistory(h)}>带配置</button>
+                  {h.reportDir
+                    ? <button className="btn btn-ghost btn-sm" onClick={() => void openPath(h.reportDir)}>报告</button>
+                    : <span className="perf-tip" title="本次是「只要日志」模式，或报告目录已被清理">无报告</span>}
                   {h.jtlPath && <button className="btn btn-ghost btn-sm" onClick={() => void openPath(h.jtlPath)}>.jtl</button>}
-                  {!h.reportDir && !h.jtlPath && <span className="perf-tip">无产出</span>}
+                  {(h.reportDir || h.jtlPath || h.logPath) && (
+                    <button className="btn btn-ghost btn-sm" title="打开结果所在目录" onClick={() => void openPath(h.reportDir || dirOf(h.jtlPath) || dirOf(h.logPath))}>目录</button>
+                  )}
+                  {!h.reportDir && !h.jtlPath && !h.logPath && <span className="perf-tip">无产出</span>}
                 </span>
               </td>
             </tr>
@@ -407,11 +554,25 @@ export function PerfTest() {
               onToggle={() => setOpenRun(v => !v)}
             >
               <div className="perf-form">
-                <Field label="JMX 脚本" hint="从本机任意位置选，应用只记路径">
+                <Field label="JMX 脚本" hint="从本机任意位置选，应用只记路径；「改参数」会重新选一次脚本以读取内容">
                   <div className="perf-pick">
                     <input value={jmxPath} readOnly placeholder="未选择 .jmx" title={jmxPath} aria-label="JMX 文件路径" />
                     <button className="btn btn-secondary btn-sm" onClick={pickScript}>选择</button>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      disabled={!jmxPath || running}
+                      title="抽取线程数 / Ramp-Up / 循环 / 域名 / 端口 / 协议，改完列 from → to 确认后写回，并留 .bak 备份"
+                      onClick={openParamEditor}
+                    >改参数</button>
                   </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".jmx"
+                    style={{ display: 'none' }}
+                    aria-label="选择要修改参数的 JMX 脚本"
+                    onChange={e => void onParamFilePicked(e)}
+                  />
                 </Field>
 
                 {datasetWarn && (
@@ -554,6 +715,14 @@ export function PerfTest() {
                     <div className="pnl-head perf-console-head">
                       <span className="pnl-title">实时控制台</span>
                       <span className="perf-console-tools">
+                        {runPhase.phase ? (
+                          <span className="perf-tip" title={runPhase.message}>
+                            {runPhase.phase === 'failed' ? '失败' : (phaseLabel(runPhase.phase) || runPhase.phase)}
+                            {' · '}{capRunningProgress(runPhase)}%
+                            {runPhase.samples != null ? ` · 采样 ${runPhase.samples}` : ''}
+                            {jtlRows != null ? ` · jtl ${jtlRows} 行` : ''}
+                          </span>
+                        ) : null}
                         <span className="perf-console-hint" title="界面只保留最近 4000 行，更早的会丢弃；完整输出看「打开运行日志」">
                           {lines.length ? `最近 ${lines.length} 行` : '最多保留 4000 行'}
                         </span>
@@ -591,6 +760,7 @@ export function PerfTest() {
                       {stats ? (
                         <div className="perf-stats">
                           <div className="perf-stat"><span>样本数</span><b>{stats.samples}</b></div>
+                          {jtlRows != null && <div className="perf-stat"><span>jtl 行数</span><b>{jtlRows}</b></div>}
                           <div className="perf-stat"><span>平均</span><b>{stats.avg} ms</b></div>
                           <div className="perf-stat"><span>最小 / 最大</span><b>{stats.min} / {stats.max} ms</b></div>
                           {stats.p90 != null && <div className="perf-stat"><span>P90 / P95</span><b>{stats.p90} / {stats.p95} ms</b></div>}
@@ -635,6 +805,83 @@ export function PerfTest() {
           </section>
         </div>
 
+        {/* 改参数弹窗：form 编辑 → confirm 列全 from → to → 写回（.bak 轮转备份） */}
+        <Modal
+          open={editOpen}
+          onClose={() => { if (!editSaving) setEditOpen(false); }}
+          title={`改参数 · ${editPath.split(/[\\/]/).pop() || editPath}`}
+          size="md"
+          footer={
+            editStep === 'form' ? (
+              <>
+                <button className="btn btn-secondary" disabled={editSaving} onClick={() => setEditOpen(false)}>取消</button>
+                <button className="btn btn-primary" disabled={!editChanges.length || !!editError} onClick={() => setEditStep('confirm')}>下一步：确认改动</button>
+              </>
+            ) : (
+              <>
+                <button className="btn btn-secondary" disabled={editSaving} onClick={() => setEditStep('form')}>返回修改</button>
+                <button className="btn btn-primary" disabled={editSaving || !editChanges.length} onClick={() => void saveParamEdits()}>
+                  {editSaving ? '写回中…' : '保存并写回'}
+                </button>
+              </>
+            )
+          }
+        >
+          {editStep === 'form' ? (
+            <>
+              <div className="perf-tip" data-el="perf-edit-tip">
+                以下是从脚本里读出的当前值。开集合点时请把 Ramp-Up 设为 0（一次性起跑），
+                集合点的 groupSize 会跟着线程数自动改成一致；域名 / 端口 / 协议只改脚本里的第一个采样器。
+              </div>
+              <div className="perf-row2">
+                <Field label="线程数"><input value={editValues.threads ?? ''} inputMode="numeric" aria-label="编辑线程数" onChange={e => setEditField('threads', e.target.value)} /></Field>
+                <Field label="Ramp-Up（秒）"><input value={editValues.rampUpSec ?? ''} inputMode="numeric" aria-label="编辑 Ramp-Up" onChange={e => setEditField('rampUpSec', e.target.value)} /></Field>
+              </div>
+              <div className="perf-row2">
+                <Field label="循环次数" hint="-1 = 按持续时长跑，不要填进运行配置"><input value={editValues.loops ?? ''} inputMode="numeric" aria-label="编辑循环次数" onChange={e => setEditField('loops', e.target.value)} /></Field>
+                <Field label="集合点">
+                  <select value={editValues.syncTimer ? 'true' : 'false'} aria-label="编辑集合点" onChange={e => setEditField('syncTimer', e.target.value)}>
+                    <option value="false">关</option>
+                    <option value="true">开（SyncTimer，groupSize = 线程数）</option>
+                  </select>
+                </Field>
+              </div>
+              <div className="perf-row2">
+                <Field label="域名"><input value={editValues.domain} aria-label="编辑域名" onChange={e => setEditField('domain', e.target.value)} /></Field>
+                <Field label="端口"><input value={editValues.port} inputMode="numeric" aria-label="编辑端口" onChange={e => setEditField('port', e.target.value)} /></Field>
+              </div>
+              <Field label="协议">
+                <select value={editValues.protocol || 'http'} aria-label="编辑协议" onChange={e => setEditField('protocol', e.target.value)}>
+                  <option value="http">http</option>
+                  <option value="https">https</option>
+                </select>
+              </Field>
+              {editError && <div className="perf-tip is-warn" role="alert">{editError}</div>}
+              <div className="perf-tip" data-el="perf-edit-preview">
+                {editChanges.length ? (
+                  <>
+                    <div>将改 {editChanges.length} 项：</div>
+                    {editChanges.map(c => <div key={c.field}>{c.label}　{c.from} → {c.to}</div>)}
+                  </>
+                ) : '没有变化（改任一格后这里会列出 from → to）'}
+              </div>
+            </>
+          ) : (
+            <div data-el="perf-edit-confirm">
+              <div className="perf-tip" style={{ marginBottom: 8 }}>将改 {editChanges.length} 项：</div>
+              {editChanges.map(c => (
+                <div className="perf-param" key={c.field}>
+                  <span className="perf-param-name">{c.label}</span>
+                  <span>{c.from} → {c.to}</span>
+                </div>
+              ))}
+              <div className="perf-tip" style={{ marginTop: 10 }}>
+                会先在同目录生成 .bak 备份（轮转覆盖最旧的槽位，最多保留 {BACKUP_KEEP} 份）。
+                只改上面列出的字段，其它内容（注释 / 缩进 / 其它元件）原样保留。
+              </div>
+            </div>
+          )}
+        </Modal>
       </div>
     </Page>
   );

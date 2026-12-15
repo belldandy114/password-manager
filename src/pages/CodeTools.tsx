@@ -19,13 +19,18 @@
  * **不新造存储、不加 IPC**（[C-81]）。
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Page, PageHead, Icons } from '../components/ui';
 import { useToast } from '../hooks/useToast';
 import { useConfirm } from '../components/confirm';
+import { copyPlain } from '../utils/clipboard';
 import { OpenApiTab } from '../components/codegen/OpenApiTab';
 import { ElementLibTab } from '../components/codegen/ElementLibTab';
+import type { TemplateHandoff } from '../components/codegen/templateHandoff';
 import { AuditTab } from '../components/codeaudit/AuditTab';
+import { ScriptTemplatesDrawer } from '../components/codegen/ScriptTemplatesDrawer';
+import type { ScriptTemplate } from '../utils/codegen/scriptTemplates';
+import type { CodeTargetKey } from '../utils/codegen/targets';
 
 export type CodeToolTab = 'openapi' | 'pom' | 'audit';
 
@@ -36,6 +41,13 @@ const TABS: { id: CodeToolTab; label: string }[] = [
   { id: 'audit', label: '代码体检' },
 ];
 
+/** 模板 → 页签映射：POJO 模板在工具箱生成，代码工具页只复制骨架、不切页签 */
+function tabOfTarget(key: CodeTargetKey): CodeToolTab | null {
+  if (key === 'java-restassured') return 'openapi';
+  if (key === 'java-playwright-pom') return 'pom';
+  return null;
+}
+
 /**
  * @param initialTab 老路由 `codeAudit` 进来时落「代码体检」页签（双 key 方案，裁定 A-7）；
  *                   从 `codeGen` 进来落默认的「OpenAPI → 骨架」。
@@ -44,6 +56,22 @@ export function CodeTools({ initialTab = 'openapi' }: { initialTab?: CodeToolTab
   const [tab, setTab] = useState<CodeToolTab>(initialTab);
   const { addToast } = useToast();
   const { ask, confirmNode } = useConfirm();
+  const [tplOpen, setTplOpen] = useState(false);
+  const [handoff, setHandoff] = useState<TemplateHandoff | null>(null);
+  const handoffSeq = useRef(0);
+
+  const applyTemplate = (t: ScriptTemplate) => {
+    const dest = tabOfTarget(t.targetKey);
+    if (!dest) {
+      // POJO 走工具箱生成器（本页不承载），只把骨架复制出去，不让用户点了没反应
+      void copyPlain(t.code);
+      addToast('POJO 骨架已复制，可粘贴到工具箱 POJO 生成器', 'success');
+      return;
+    }
+    setTab(dest);
+    setHandoff({ templateId: t.id, targetKey: t.targetKey, defaults: t.defaults, nonce: ++handoffSeq.current });
+    addToast(`已填入「${t.title}」配置，可继续编辑后生成`, 'success');
+  };
 
   return (
     <div className="content-area">
@@ -56,6 +84,16 @@ export function CodeTools({ initialTab = 'openapi' }: { initialTab?: CodeToolTab
              信息一条没删：能力（OpenAPI/元素库 → Java 骨架）、边界（只读扫描）、
              隐私（只在本机保存、不上传不联网）都还在。 */
           desc="OpenAPI/Swagger 与元素库 → Java 测试骨架（RestAssured / Playwright POM）；另可只读扫描本机代码。文件只在本机保存，不上传、不联网。"
+          tools={
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => setTplOpen(true)}
+              data-el="open-script-templates"
+              title="内置 Java 测试骨架模板（RestAssured CRUD / POM / POJO / 断言）"
+            >
+              <Icons.note size={13} /> 脚本模板
+            </button>
+          }
         />
 
         <div className="tabs" role="tablist" aria-label="代码工具">
@@ -79,16 +117,21 @@ export function CodeTools({ initialTab = 'openapi' }: { initialTab?: CodeToolTab
         {/* 三个面板常挂、靠 hidden 互斥（理由见文件头）。不要改成 `tab === 'x' && <X/>`： */}
         {/* 那会让元素库的未保存草稿在切页签时丢掉。 */}
         <div role="tabpanel" id="codetools-panel-openapi" aria-labelledby="codetools-tab-openapi" hidden={tab !== 'openapi'}>
-          <OpenApiTab addToast={addToast} />
+          <OpenApiTab addToast={addToast} handoff={handoff} onHandoffConsumed={() => setHandoff(null)} />
         </div>
         <div role="tabpanel" id="codetools-panel-pom" aria-labelledby="codetools-tab-pom" hidden={tab !== 'pom'}>
-          <ElementLibTab addToast={addToast} ask={ask} />
+          <ElementLibTab addToast={addToast} ask={ask} handoff={handoff} onHandoffConsumed={() => setHandoff(null)} />
         </div>
         <div role="tabpanel" id="codetools-panel-audit" aria-labelledby="codetools-tab-audit" hidden={tab !== 'audit'}>
           <AuditTab addToast={addToast} />
         </div>
       </Page>
       {confirmNode}
+      <ScriptTemplatesDrawer
+        open={tplOpen}
+        onClose={() => setTplOpen(false)}
+        onApply={applyTemplate}
+      />
     </div>
   );
 }

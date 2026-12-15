@@ -19,6 +19,9 @@ import type { PomElement } from '../../utils/codegen/pageobject';
 import { ElementTable } from './ElementTable';
 import type { ElementMeta } from './ElementTable';
 import { saveJavaFile, GeneratedFilesView } from './GeneratedFiles';
+import { PackageNameField, packageBlockReason } from './PackageNameField';
+import type { TemplateHandoff } from './templateHandoff';
+import { checkJavaPackageInput } from '../../utils/codegen/javaPackage';
 import {
   blankPage, blankElement, cleanPageForWrite, validatePage, trimPagesForWrite,
   normalizePageKinds, normalizeLocatorKind, MAX_PAGES, MAX_ELEMENTS,
@@ -501,9 +504,13 @@ function recordingNameOf(page: PomPage, iso: string): string {
 export function ElementLibTab({
   addToast,
   ask,
+  handoff,
+  onHandoffConsumed,
 }: {
   addToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
   ask: (opts: { title: string; message?: string; confirmText?: string; onOk: () => void }) => void;
+  handoff?: TemplateHandoff | null;
+  onHandoffConsumed?: () => void;
 }) {
   const { items, save, loading } = useCollection<PomPage>('pomPages');
   /**
@@ -527,6 +534,8 @@ export function ElementLibTab({
    */
   const [genWarnings, setGenWarnings] = useState<string[]>([]);
   const [savedAt, setSavedAt] = useState<Record<string, string>>({});
+  /** 生成 POM 的基包（脚本模板可灌入；缺省 pages，与既有生成契约逐字一致） */
+  const [packageName, setPackageName] = useState('pages');
   /** 上限裁剪提示（[C-25]：不许静默丢） */
   const [trimWarn, setTrimWarn] = useState('');
   /** 删除元素/删页面被引用拦下时的清单（不弹窗，见 `RefBlock`） */
@@ -1006,6 +1015,18 @@ export function ElementLibTab({
   };
 
   const patchDraft = (patch: Partial<PomPage>) => setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+
+  /** 脚本模板「填入配置」：只灌 className / baseUrl / packageName，不替用户点生成 */
+  useEffect(() => {
+    if (!handoff || handoff.targetKey !== 'java-playwright-pom') return;
+    const d = handoff.defaults || {};
+    const patch: Partial<PomPage> = {};
+    if (d.className) patch.className = d.className;
+    if (d.baseUrl) patch.baseUrl = d.baseUrl;
+    if (Object.keys(patch).length) setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+    if (d.packageName) setPackageName(d.packageName);
+    onHandoffConsumed?.();
+  }, [handoff, onHandoffConsumed]);
 
   /**
    * 两列的派生数据。**memo 只跟 `recordings` 走**（不含 `draft`）：
@@ -1554,12 +1575,22 @@ export function ElementLibTab({
     });
   };
 
+  /** 包名非法时禁用「生成 POM」按钮（与 PackageNameField 红字 + generate() 双保险一致） */
+  const pkgInvalid = !checkJavaPackageInput(packageName).ok && !!packageName.trim();
+
   const generate = async () => {
     if (!draft) return;
     const message = validatePage(draft, items);
     if (message) {
       setErr(message);
       addToast(message, 'error');
+      return;
+    }
+    // 包名即时校验：非法值一律不发生成请求（判定口径见 utils/codegen/javaPackage.ts）
+    const pkgWhy = packageBlockReason(packageName);
+    if (pkgWhy) {
+      setGenErr(pkgWhy);
+      addToast(pkgWhy, 'error');
       return;
     }
     setBusy(true);
@@ -1570,7 +1601,7 @@ export function ElementLibTab({
     try {
       const res = generatePageObject({
         className: (draft.className || '').trim() || draft.name.trim(),
-        packageName: 'pages',
+        packageName: checkJavaPackageInput(packageName).base || 'pages',
         baseUrl: draft.baseUrl.trim(),
         pageName: draft.name.trim(),
         elements: pomElementsOf(draft),
@@ -1864,10 +1895,10 @@ export function ElementLibTab({
                     <button
                       className="btn btn-primary btn-sm"
                       onClick={() => void generate()}
-                      disabled={busy}
+                      disabled={busy || pkgInvalid}
                       data-el="generate-pom"
                       data-entry-cat="data"
-                      title="数据类：按当前草稿生成 Page Object 预览（保存文件要另点）"
+                      title={pkgInvalid ? '包名不合法，修正后才能生成' : '数据类：按当前草稿生成 Page Object 预览（保存文件要另点）'}
                     >
                       <Icons.tool size={13} /> 生成 POM
                     </button>
@@ -1904,6 +1935,12 @@ export function ElementLibTab({
                       maxLength={80}
                     />
                   </Field>
+                  <PackageNameField
+                    value={packageName}
+                    onChange={setPackageName}
+                    hint="缺省 pages；会逐段校验合法性，非法值输入时即时提示且不生成"
+                    placeholder="pages"
+                  />
                   <Field label="备注（可选）">
                     <input
                       value={draft.note || ''}

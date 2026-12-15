@@ -39,6 +39,45 @@ describe('GeneratedFilesView · 静态体检（F3）', () => {
     expect(container.textContent).toContain('page.locator("2444")');
   });
 
+  it('命中行在预览行号列打 severity 色标（只提示，不改一个字符）', () => {
+    const content = [
+      'package com.test;',
+      'public class T {',
+      '    @Test',
+      '    public void t() {',
+      '        page.locator("2444");',
+      '    }',
+      '}',
+    ].join('\n');
+    const { container } = renderFiles([{ path: 'src/test/java/pages/T.java', content }]);
+    // 第 5 行行号列有色标；severity=high → var(--danger)；行号文本带 ●
+    const marked = container.querySelectorAll('[data-lint-mark]');
+    expect(marked.length).toBeGreaterThanOrEqual(1);
+    const line5 = Array.from(marked).find((el) => el.getAttribute('data-lint-line') === '5'
+      || (el.parentElement?.getAttribute('data-lint-line') === '5'));
+    expect(line5).toBeTruthy();
+    expect(line5?.getAttribute('data-lint-mark')).toBe('high');
+    expect(line5?.textContent).toContain('5');
+    expect((line5 as HTMLElement).style.color).toContain('var(--danger)');
+    // 摘要条目也带 severity 档位
+    expect(container.querySelector('[data-el="codegen-lint"] li[data-severity="high"]')).toBeTruthy();
+  });
+
+  it('0 条时预览行号列没有任何色标', () => {
+    const content = [
+      'package com.test;',
+      'public class T {',
+      '    @Test',
+      '    public void t() {',
+      '        page.navigate("/a");',
+      '    }',
+      '}',
+    ].join('\n');
+    const { container } = renderFiles([{ path: 'T.java', content }]);
+    expect(container.querySelectorAll('[data-lint-mark]').length).toBe(0);
+    expect(container.querySelector('[data-lint-severity]')).toBeNull();
+  });
+
   it('0 条时只显示极淡一行，不出现提示条', () => {
     const content = [
       'package com.test;',

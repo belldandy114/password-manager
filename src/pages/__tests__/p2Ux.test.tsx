@@ -3,7 +3,7 @@
 // 由来：这三条行为交付时只有一个一次性探针（已删），改样式/改页面时没有任何东西会拦住回归。
 // 这里只断言「用户能感知的行为」，不断言内部实现：
 //   1) 工作台零数据时首屏只留 1 个空态容器，有 1 条待办时三张面板全部回来；
-//   2) 侧栏分组折叠写进 localStorage、重新挂载后保持、坏数据回落全展开；
+//   2) 侧栏分组 tab：按路由反推初值、点击/键盘切换、手点优先、不写 localStorage（2026-12-15 替代折叠记忆）；
 //   3) 「笔记与附件」主入口恢复上次页签，显式附件入口不被记忆覆盖。
 // mock 方式照 pages.smoke.test.tsx：window.electronAPI 整体打桩成「IPC 一律失败」，
 // 这正好是「还没解锁 / 还没有数据」时主进程的真实形态，也是空数据路径的入口。
@@ -106,43 +106,72 @@ describe('P2-1 工作台空态收敛', () => {
   });
 });
 
-/* ========================== 2. 侧栏分组折叠记忆 =========================== */
+/* ========================== 2. 侧栏分组 tab =========================== */
 
-describe('P2-2 侧栏分组折叠记忆', () => {
+describe('P2-2 侧栏分组 tab（2026-12-15 替代折叠记忆）', () => {
   const sidebarProps = { currentPage: 'home', onNavigate: () => {}, onLock: () => {}, onNotices: () => {} };
-  const groupTitles = () => Array.from(document.querySelectorAll('.sidebar-group-title')) as HTMLElement[];
+  const tabs = () => Array.from(document.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
+  const selected = () => (tabs().find(t => t.getAttribute('aria-selected') === 'true')?.textContent || '').trim();
+  const navLabels = () => Array.from(document.querySelectorAll('#sidebar-nav-panel .nav-item > span:not(.nav-dot)'))
+    .map(x => (x.textContent || '').trim());
 
-  it('点击分组标题折叠：写 localStorage 键 pm.sidebar.collapsed，重新挂载后保持折叠', () => {
-    const first = render(<Sidebar {...sidebarProps} />);
-    // 首屏默认全部展开
-    expect(groupTitles().length).toBe(4);
-    expect(groupTitles().every(t => t.getAttribute('aria-expanded') === 'true')).toBe(true);
-    // 键盘可达：标题行是原生 button，Enter/Space 天然可用
-    expect(groupTitles()[1].tagName).toBe('BUTTON');
+  it('四个分组是 tablist/tab，工作台独立置顶；一次只显示选中组的入口', () => {
+    const { container } = render(<Sidebar {...sidebarProps} />);
+    const list = container.querySelector('[role="tablist"]');
+    expect(list?.getAttribute('aria-label')).toBe('导航分组');
+    expect(tabs().map(t => (t.textContent || '').trim())).toEqual(['密码库', '测试工作', '接口与压测', '开发辅助']);
+    expect(tabs().every(t => t.getAttribute('aria-controls') === 'sidebar-nav-panel')).toBe(true);
+    expect(container.querySelector('#sidebar-nav-panel')?.getAttribute('role')).toBe('tabpanel');
+    // 工作台不进 tab，任何 tab 下都在
+    expect(container.querySelector('.nav-item-home')?.textContent).toContain('工作台');
+    // 初值：currentPage=home 不在任何组 → 第一组
+    expect(selected()).toBe('密码库');
+    expect(navLabels()).toEqual(['网址管理']);
 
-    fireEvent.click(groupTitles()[1]); // 折叠「测试工作」
-    expect(groupTitles()[1].getAttribute('aria-expanded')).toBe('false');
-    // 键名 + 键值都锁死：存储格式变了就红
-    expect(JSON.parse(localStorage.getItem('pm.sidebar.collapsed') || '{}')).toEqual({ 测试工作: true });
-    first.unmount();
-
-    // 模拟「重新打开应用」：重新挂载，折叠状态必须从 localStorage 恢复
-    render(<Sidebar {...sidebarProps} />);
-    expect(groupTitles()[1].getAttribute('aria-expanded')).toBe('false');
-    expect(groupTitles()[0].getAttribute('aria-expanded')).toBe('true');
-    // 折叠后该组不再渲染导航项
-    const collapsedGroup = document.querySelectorAll('.sidebar-group')[1];
-    expect(collapsedGroup.querySelectorAll('.nav-item').length).toBe(0);
+    fireEvent.click(tabs()[1]); // 测试工作
+    expect(selected()).toBe('测试工作');
+    expect(navLabels()).toEqual(['环境矩阵', 'SQL 片段', '笔记与附件', '用例库', '缺陷管理']);
+    expect(container.textContent).not.toContain('网址管理'); // 别的组不显示
+    expect(container.querySelector('.nav-item-home')?.textContent).toContain('工作台'); // 仍可点
   });
 
-  it('坏值（null / 数组 / 非 JSON / 截断对象）读取不抛错并回落全展开', () => {
-    for (const bad of ['null', '[]', 'oops', '{oops']) {
-      localStorage.setItem('pm.sidebar.collapsed', bad);
-      const { unmount } = render(<Sidebar {...sidebarProps} />);
-      expect(groupTitles().length, `坏值 ${bad} 下分组数量不对`).toBe(4);
-      expect(groupTitles().every(t => t.getAttribute('aria-expanded') === 'true'), `坏值 ${bad} 没有回落全展开`).toBe(true);
-      unmount();
-    }
+  it('键盘 ←/→/Home/End 与 Enter/Space 都能切换 tab，焦点跟随', () => {
+    render(<Sidebar {...sidebarProps} />);
+    fireEvent.keyDown(tabs()[0], { key: 'ArrowRight' });
+    expect(selected()).toBe('测试工作');
+    expect(document.activeElement).toBe(tabs()[1]);
+    fireEvent.keyDown(tabs()[1], { key: 'ArrowLeft' });
+    expect(selected()).toBe('密码库');
+    fireEvent.keyDown(tabs()[0], { key: 'End' });
+    expect(selected()).toBe('开发辅助');
+    fireEvent.keyDown(tabs()[3], { key: 'Home' });
+    expect(selected()).toBe('密码库');
+    fireEvent.keyDown(tabs()[2], { key: 'Enter' });
+    expect(selected()).toBe('接口与压测');
+    fireEvent.keyDown(tabs()[3], { key: ' ' });
+    expect(selected()).toBe('开发辅助');
+  });
+
+  it('初值按 currentPage 反推分组，未手点时随路由切换', () => {
+    const { rerender } = render(<Sidebar {...sidebarProps} currentPage="zentao" />);
+    expect(selected()).toBe('测试工作');
+    expect(navLabels()).toContain('缺陷管理');
+    rerender(<Sidebar {...sidebarProps} currentPage="toolbox" />);
+    expect(selected()).toBe('开发辅助');
+    expect(navLabels()).toContain('工具箱');
+    rerender(<Sidebar {...sidebarProps} currentPage="settings" />);
+    expect(selected()).toBe('密码库'); // 不在任何组 → 第一组
+  });
+
+  it('手点 tab 后以手点为准；旧的折叠记忆不再影响也不再被写入', () => {
+    localStorage.clear();
+    localStorage.setItem('pm.sidebar.collapsed', JSON.stringify({ 测试工作: true }));
+    const { rerender } = render(<Sidebar {...sidebarProps} currentPage="codeGen" />);
+    expect(selected()).toBe('开发辅助'); // 旧折叠记忆不参与 tab 初值
+    fireEvent.click(tabs()[1]);
+    rerender(<Sidebar {...sidebarProps} currentPage="zentao" />);
+    expect(selected()).toBe('测试工作'); // 手点优先，路由不再拉走
+    expect(JSON.parse(localStorage.getItem('pm.sidebar.collapsed') || '{}')).toEqual({ 测试工作: true });
   });
 });
 

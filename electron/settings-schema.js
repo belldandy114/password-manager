@@ -16,6 +16,7 @@
  *   public         是否由 settings:get 下发给渲染层（缺省 true）
  *   writable       是否允许经 settings:save 写入（缺省 true；pin 等认证字段不在表里、永不接受）
  *   normalize      settings:get 下发前的归一（与搬迁前三处表达式**逐字等价**）
+ *   derive         派生键专用：从整份 settings 算出下发值（如 aiApiKeySet），不读同名存储键
  *
  * 纯逻辑、无 electron 依赖（只用 CommonJS），既给主进程用，也能被 vitest 直接 require。
  *
@@ -191,6 +192,28 @@ const SETTINGS = {
   backgroundAccent: { default: '', normalize: strOrEmpty },
   backgroundAutoAccent: { default: true, normalize: notFalse },
 
+  /* ---------- AI 接入（F1：默认关闭，不配就一个字节都不发） ----------
+   * aiApiKey 明文只存 settings.json（与本机设置同等级：备份/导出只走集合数据，
+   * settings.json 不进 vault、不进日志）；public:false 保证绝不下发渲染层。
+   * 渲染层只拿得到 aiApiKeySet（是否配置过的布尔），密钥明文永不回显。
+   * aiApiKeySet 是派生键：由 aiApiKey 是否存在算出，不读存储里的同名键。 */
+  aiEnabled: { default: false, normalize: (v) => v === true },
+  aiProtocol: {
+    default: 'openai',
+    normalize: (v) => (v === 'ollama' ? 'ollama' : 'openai'),
+  },
+  aiBaseUrl: { default: '', normalize: strOrEmpty },
+  aiModel: { default: '', normalize: strOrEmpty },
+  aiApiKey: { default: '', public: false, writable: true, normalize: strOrEmpty },
+  aiApiKeySet: {
+    default: false,
+    writable: false,
+    derive: (settings) => {
+      const raw = settings && typeof settings === 'object' ? settings.aiApiKey : '';
+      return typeof raw === 'string' && raw.trim() !== '';
+    },
+  },
+
   /* ---------- 对象型：深合并默认值，缺子键自动补齐 ---------- */
   browserPaths: {
     default: DEFAULT_BROWSER_PATHS,
@@ -300,7 +323,12 @@ function publicSettingsOf(settings) {
   const src = isPlainObject(settings) ? settings : {};
   /** @type {Record<string, any>} */
   const out = {};
-  for (const k of PUBLIC_KEYS) out[k] = normalizeValue(k, src[k]);
+  for (const k of PUBLIC_KEYS) {
+    const spec = SETTINGS[k];
+    // 派生键（如 aiApiKeySet）：从整份 settings 算出，绝不读存储里的同名值，
+    // 尤其绝不把 aiApiKey 的明文带进下发对象。
+    out[k] = typeof spec.derive === 'function' ? spec.derive(src) : normalizeValue(k, src[k]);
+  }
   return out;
 }
 

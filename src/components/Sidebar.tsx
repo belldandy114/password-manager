@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { prefetchPage } from '../pages/loaders';
 import {
   IconFileText, IconClipboardCheck,
@@ -24,14 +24,14 @@ interface NavItem {
 
 
 
-/* ---------- 分组折叠记忆（C14，1.30.1 补兜底） ----------
- * 用户折叠了哪个分组要跨重启保持：首屏默认全部展开（没有键 / 读到坏数据都按「全展开」），
- * 折叠后写进 localStorage，下次打开原样恢复。只存字符串布尔值，
- * 不碰 store、不碰 IPC —— 折叠纯属界面偏好。
+/* ---------- 【历史遗留】分组折叠记忆（C14，1.30.1）----------
+ * 2026-12-15 侧栏改为分段 tab 后**不再读写**下面这套 localStorage 折叠记忆：
+ * 「这一下想看哪组」是会话内的临时选择，不该跨重启保持（与上游 test-tool v0.91 同口径）。
+ * 两个函数保留只为万一要回退/迁移旧键，不再被 Sidebar 调用；不删是为了不动其它潜在引用。
  */
 const COLLAPSED_KEY = 'pm.sidebar.collapsed';
 
-/** 读折叠记忆：键不存在 / JSON 坏 / 不是普通对象 / 无 localStorage 一律当「全部展开」 */
+/** @deprecated 侧栏已改为 tab，此函数不再被调用；键不存在 / JSON 坏 / 非对象一律返回空 */
 function readCollapsedGroups(): Record<string, boolean> {
   try {
     const raw = localStorage.getItem(COLLAPSED_KEY);
@@ -49,6 +49,7 @@ function readCollapsedGroups(): Record<string, boolean> {
   }
 }
 
+/** @deprecated 侧栏已改为 tab，此函数不再被调用 */
 function writeCollapsedGroups(next: Record<string, boolean>): void {
   try {
     localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next));
@@ -62,14 +63,31 @@ export function Sidebar({ currentPage, onNavigate, onLock, onNotices }: Props) {
   };
   // 禅道「我的 Bug」未读数：主进程定时检查到新 Bug 时推过来，进页面即清零
   const [unread, setUnread] = useState(0);
-  // C14：分组折叠（默认展开，收起的选择记在 localStorage）
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(readCollapsedGroups);
-  const toggleGroup = (title: string) => {
-    setCollapsedGroups((prev) => {
-      const next = { ...prev, [title]: !prev[title] };
-      writeCollapsedGroups(next);
-      return next;
-    });
+  /**
+   * 当前分组 tab（2026-12-15，对齐上游 test-tool v0.91 的分段标签）：
+   * 只存组件内存，不写 localStorage / 设置库 —— 这是「这一下想看哪组」，不是配置项。
+   * 初值按 currentPage 反推所属分组（切页面时侧栏跟着切到对应组）；
+   * 用户手点 / 键盘选过 tab 之后以手点的为准，不再被路由拉着跳。
+   */
+  const groupOfPage = GROUPS.find(g => g.items.some(item => item.id === currentPage))?.title || '';
+  const [picked, setPicked] = useState('');
+  const activeTitle = picked || groupOfPage || GROUPS[0].title;
+  const activeIndex = Math.max(0, GROUPS.findIndex(g => g.title === activeTitle));
+  const activeGroup = GROUPS[activeIndex];
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  /** tab 键盘操作：←/→（含 Home/End）切换并聚焦；Enter/Space 等同点击。 */
+  const onTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let next = -1;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (index - 1 + GROUPS.length) % GROUPS.length;
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (index + 1) % GROUPS.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = GROUPS.length - 1;
+    else if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') next = index;
+    else return;
+    e.preventDefault();
+    setPicked(GROUPS[next].title);
+    tabRefs.current[next]?.focus();
   };
 
   useEffect(() => {
@@ -97,8 +115,8 @@ export function Sidebar({ currentPage, onNavigate, onLock, onNotices }: Props) {
       </div>
 
       <nav className="sidebar-nav sidebar-nav-groups">
-        {/* 工作台：不放进任何分组，固定在最上面 —— 它是落地页，
-            收进「测试工作」组里一旦折叠就点不到了 */}
+        {/* 工作台：不进任何 tab，独立固定在最上面 —— 它是落地页，
+            收进「测试工作」组里切到别的 tab 就点不到了 */}
         <div
           className={`nav-item nav-item-home ${currentPage === 'home' ? 'active' : ''}`}
           role="button"
@@ -113,42 +131,59 @@ export function Sidebar({ currentPage, onNavigate, onLock, onNotices }: Props) {
           {homeIcon}
           <span>工作台</span>
         </div>
-        {GROUPS.map(group => (
-          <div key={group.title} className={`sidebar-group${collapsedGroups[group.title] ? ' is-collapsed' : ''}`}>
-            <button
-              type="button"
-              className="sidebar-group-title"
-              onClick={() => toggleGroup(group.title)}
-              aria-expanded={!collapsedGroups[group.title]}
-              title={collapsedGroups[group.title] ? `展开「${group.title}」` : `收起「${group.title}」`}
-            >
-              <span>{group.title}</span>
-              <span className="sidebar-group-chevron">{collapsedGroups[group.title] ? '▸' : '▾'}</span>
-            </button>
-            {!collapsedGroups[group.title] && group.items.map(item => (
-              <div
-                key={item.id}
-                className={`nav-item ${currentPage === item.id ? 'active' : ''}`}
-                role="button"
-                tabIndex={0}
-                aria-current={currentPage === item.id ? 'page' : undefined}
-                onClick={() => onNavigate(item.id)}
-                onMouseEnter={() => prefetchPage(item.id)}
-                onFocus={() => prefetchPage(item.id)}
-                onKeyDown={navKey(() => onNavigate(item.id))}
-                title={item.label}
+        {/* 分段 tab：4 个分组标题横排，一次只显示一组的入口（工作台独立置顶，不进 tab）。
+            类名与上游 test-tool 一致（.nav-tabs/.nav-tab），样式在本项目 99-additions.css。 */}
+        <div className="nav-tabs" role="tablist" aria-label="导航分组">
+          {GROUPS.map((group, index) => {
+            const on = index === activeIndex;
+            return (
+              <button
+                key={group.title}
+                ref={el => { tabRefs.current[index] = el; }}
+                id={`sidebar-nav-tab-${index}`}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                aria-controls="sidebar-nav-panel"
+                tabIndex={on ? 0 : -1}
+                className={`nav-tab${on ? ' active' : ''}`}
+                onClick={() => setPicked(group.title)}
+                onKeyDown={e => onTabKeyDown(e, index)}
               >
-                {item.icon}
-                <span>{item.label}</span>
-                {item.id === 'zentao' && unread > 0 && (
-                  <span className="nav-dot" title={`${unread} 个新 Bug 未看`}>
-                    {unread > 99 ? '99+' : unread}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-        ))}
+                {group.title}
+              </button>
+            );
+          })}
+        </div>
+        <div
+          id="sidebar-nav-panel"
+          role="tabpanel"
+          aria-labelledby={`sidebar-nav-tab-${activeIndex}`}
+          className="sidebar-tab-panel"
+        >
+          {activeGroup.items.map(item => (
+            <div
+              key={item.id}
+              className={`nav-item ${currentPage === item.id ? 'active' : ''}`}
+              role="button"
+              tabIndex={0}
+              aria-current={currentPage === item.id ? 'page' : undefined}
+              onClick={() => onNavigate(item.id)}
+              onMouseEnter={() => prefetchPage(item.id)}
+              onFocus={() => prefetchPage(item.id)}
+              onKeyDown={navKey(() => onNavigate(item.id))}
+              title={item.label}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+              {item.id === 'zentao' && unread > 0 && (
+                <span className="nav-dot" title={`${unread} 个新 Bug 未看`}>
+                  {unread > 99 ? '99+' : unread}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
       </nav>
 
       {/* System zone - bottom */}

@@ -213,6 +213,33 @@ export interface AppSettings {
   backupMirrorDir?: string;
   browserPaths: { [key: string]: string };
   keybindings: Record<KeybindingId, string>;
+  /** AI 接入：默认关闭；关着时一个网络请求都不发 */
+  aiEnabled?: boolean;
+  /** AI 协议：openai（兼容 /chat/completions）| ollama（本机） */
+  aiProtocol?: 'openai' | 'ollama';
+  /** 服务地址（只到 /v1 这一层，不带查询串） */
+  aiBaseUrl?: string;
+  /** 模型名 */
+  aiModel?: string;
+  /** 密钥是否配置过（主进程下发布尔，明文 aiApiKey 永不回渲染层） */
+  aiApiKeySet?: boolean;
+}
+
+/** AI 通道通用返回（错误分层：off/bad-url/no-model/no-key/address/auth/model/server/...) */
+export interface AiResultBase {
+  ok: boolean;
+  code: string;
+  message: string;
+  ms?: number;
+}
+export interface AiTestResult extends AiResultBase {}
+export interface AiAskResult extends AiResultBase {
+  /** 模型回复正文，仅 ok:true 时有 */
+  text?: string;
+}
+export interface AiMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
 }
 
 export interface BackupFile {
@@ -1814,6 +1841,10 @@ export interface ElectronAPI {
   bgClear: () => Promise<{ success: boolean; error?: string }>;
   settingsGet: () => Promise<AppSettings>;
   settingsSave: (data: Partial<AppSettings>) => Promise<{ success: boolean }>;
+
+  // AI 接入：默认关闭；密钥明文永不回渲染层，只回 aiApiKeySet 布尔
+  aiTestConnection: () => Promise<AiTestResult>;
+  aiAsk: (data: { messages: AiMessage[] }) => Promise<AiAskResult>;
 
   // Password generator
   passwordGenerate: (opts?: PasswordGenOptions) => Promise<{ success: boolean; data?: string; error?: string }>;

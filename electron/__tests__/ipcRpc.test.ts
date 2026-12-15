@@ -370,7 +370,7 @@ describe('E1/E5 · 主进程接线（源码级）', () => {
     expect(mainSrc).toContain("appProtocol.entryUrl()");
   });
 
-  it('231 个现有 ipcMain.handle 调用点保持原样（透明接管，不改域模块源码写法）', () => {
+  it('现有 ipcMain.handle 调用点保持原样（透明接管，不改域模块源码写法）', () => {
     const dir = pathNode.join(root, 'electron');
     let legacy = 0;
     for (const f of fsNode.readdirSync(dir)) {
@@ -380,6 +380,7 @@ describe('E1/E5 · 主进程接线（源码级）', () => {
       const m = text.match(/ipcMain\.(?:handle|on)\(\s*['"`]/g);
       if (m) legacy += m.length;
     }
-    expect(legacy).toBe(231);
+    // 基线 231；F1/F2 新增 ipc-ai.js 的 ai:test-connection / ai:ask 两条 → 233
+    expect(legacy).toBe(233);
   });
 });

@@ -24,6 +24,8 @@ import type { SettingsTab } from '../utils/settingsTab';
 // 1.37.0（S3/S4）：两张新卡只做引用，卡内实现各自独立（契约 KEEP-L2 / D9）
 import { AutoUnlockCard } from '../components/settings/AutoUnlockCard';
 import { UninstallCard } from '../components/settings/UninstallCard';
+// AI 接入卡（F1）：默认关闭的四字段配置 + 测试连接；密钥明文不回显
+import AiSettingsCard from '../utils/ai/AiSettingsCard';
 // 1.36.0（B8）：试跑工作目录的键与元素库共用一份定义（定义在元素库里，设置页只引用）
 import { EL_WORK_DIR_KEY } from '../components/codegen/pomModel';
 
@@ -2469,6 +2471,15 @@ export function Settings() {
                 </button>
               </div>
             </div>
+
+            <AiSettingsCard
+              settings={settings}
+              onSave={async (patch) => {
+                // 不经过 persist()：它会把 patch 写进渲染层 store，而 aiApiKey 明文绝不进渲染层内存
+                const r = await callIpc(() => window.electronAPI.settingsSave(patch));
+                return r.ok ? { success: true } : { success: false, error: r.error };
+              }}
+            />
           </div>
         );
 
