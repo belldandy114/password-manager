@@ -11241,3 +11241,160 @@ html[data-bg='image'] .sidebar .nav-item.active {
   align-items: flex-start;
   font-size: 12px;
 }
+
+/* ============================================================================
+ * 2026-12-16 修复：侧栏分组 tab 只显示 2 个字 + SQL 片段页对齐接口调试。
+ * 侧栏：四组等宽一行排开，去掉横向滚动条；完整分组名放 title / aria-label。
+ * SQL：统计卡与内容布局直接复用接口调试的 .api-stats / .api-stat / .split /
+ * .api-side-v2 结构，只在 99-additions 末尾补筛选标签行与排序的小样式。
+ * ========================================================================== */
+.sidebar .sidebar-nav .nav-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.sql-split { align-items: start; }
+.sql-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.sql-main > .pnl { min-width: 0; }
+.sql-sort {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm, 6px);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.sql-side-list { padding-top: 0; }
+.sql-tag-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  margin-bottom: 2px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.sql-tag-item:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--text-1);
+}
+.sql-tag-item.is-active {
+  background: var(--accent-light);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent);
+}
+.sql-tag-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.sql-tag-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sql-tag-count {
+  flex: none;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.sql-tag-item.is-active .sql-tag-count {
+  background: var(--accent-light);
+  color: var(--accent);
+}
+.sql-empty { padding: 38px 16px; }
+.sql-state { padding: 30px 18px; text-align: center; }
+.sql-filter-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+/* ============================================================================
+ * 2026-12-16 修复（第二轮）：hidden 属性被 .nav-item { display:flex } 覆盖，
+ * 导致切 tab 后所有分组的入口仍然全部显示。这里两道保险：
+ * 1) hidden 入口强制 display:none（DOM 仍保留，回归脚本仍可程序化点击）；
+ * 2) 分组 tab 改成应用通用的下划线页签语言（同 .tabs/.tab2：透明底、
+ *    激活态主色文字 + 底部 2px 主色横线），不再使用异形灰底胶囊容器。
+ * ========================================================================== */
+.sidebar .sidebar-tab-panel > .nav-item[hidden] { display: none; }
+.sidebar .sidebar-nav .nav-tabs {
+  gap: 0;
+  margin: 2px 12px 4px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  overflow: visible;
+}
+.sidebar .sidebar-nav .nav-tab {
+  position: relative;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 2px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: none;
+  transition: color var(--dur-1) var(--ease);
+}
+.sidebar .sidebar-nav .nav-tab::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background-color var(--dur-1) var(--ease);
+}
+.sidebar .sidebar-nav .nav-tab:hover {
+  background: transparent;
+  color: var(--text-1);
+}
+.sidebar .sidebar-nav .nav-tab.active {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: none;
+}
+.sidebar .sidebar-nav .nav-tab.active::after { background: var(--accent); }
+.sidebar .sidebar-nav .nav-tab:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+  border-radius: 4px;
+}

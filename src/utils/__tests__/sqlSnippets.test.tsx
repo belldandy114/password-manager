@@ -226,7 +226,7 @@ function stubElectronApi(notes: unknown[], overrides: Record<string, unknown> = 
 }
 
 const ROWS = (root: ParentNode) => [...root.querySelectorAll('.tbl tbody tr')] as HTMLElement[];
-const KPI = (root: ParentNode) => [...root.querySelectorAll('.home-stat')].map(el => el.textContent || '');
+const KPI = (root: ParentNode) => [...root.querySelectorAll('.api-stat')].map(el => el.textContent || '');
 
 beforeAll(() => {
   (window as unknown as { matchMedia: unknown }).matchMedia = (q: string) => ({
@@ -279,7 +279,7 @@ describe('SQL 片段页：列表 / KPI / 搜索 / 收藏 / 排序', () => {
     expect(kpi[0]).toContain('2'); // 全部
     expect(kpi[1]).toContain('1'); // 收藏
     expect(kpi[2]).toContain('1'); // 本周新增（s2 是刚更新的）
-    expect(container.querySelector('.tag-sidebar')?.textContent).toContain('收藏');
+    expect(container.querySelector('.sql-side')?.textContent).toContain('收藏');
   });
 
   it('搜索：命中正文，无结果给「没有匹配」而不是空白', async () => {
@@ -287,7 +287,7 @@ describe('SQL 片段页：列表 / KPI / 搜索 / 收藏 / 排序', () => {
     const { container } = render(<SqlSnippets />);
     await waitFor(() => expect(ROWS(container).length).toBe(2));
 
-    const input = container.querySelector('.search input') as HTMLInputElement;
+    const input = container.querySelector('.sql-side .api-side-search input') as HTMLInputElement;
     fireEvent.change(input, { target: { value: 't_user' } });
     await waitFor(() => expect(ROWS(container).length).toBe(1));
     expect(ROWS(container)[0].textContent).toContain('账号状态');
@@ -302,8 +302,8 @@ describe('SQL 片段页：列表 / KPI / 搜索 / 收藏 / 排序', () => {
     const { container } = render(<SqlSnippets />);
     await waitFor(() => expect(ROWS(container).length).toBe(2));
 
-    const rail = container.querySelector('.tag-sidebar') as HTMLElement;
-    fireEvent.click(within(rail).getByRole('button', { name: /^收藏/ }));
+    const rail = container.querySelector('.sql-side') as HTMLElement;
+    fireEvent.click(within(rail).getByRole('tab', { name: /^收藏/ }));
     await waitFor(() => expect(ROWS(container).length).toBe(1));
     expect(ROWS(container)[0].textContent).toContain('查未支付订单');
     expect(KPI(container)[1]).toContain('1');
@@ -501,7 +501,7 @@ describe('SQL 片段页：目录模式（1.31 起完整可用，不再是提示�
     await waitFor(() => expect(ROWS(container).length).toBe(1));
 
     // 完整页面：左侧栏 + 三张 KPI + 排序下拉 + 表格
-    expect(container.querySelector('.tag-sidebar')).toBeTruthy();
+    expect(container.querySelector('.sql-side')).toBeTruthy();
     expect(KPI(container)).toHaveLength(3);
     expect(container.querySelector('select[aria-label="排序方式"]')).toBeTruthy();
 
@@ -646,7 +646,7 @@ describe('SQL 片段页：导出按钮与保存通道', () => {
     const { container } = render(<SqlSnippets />);
     await waitFor(() => expect(ROWS(container).length).toBe(2));
 
-    fireEvent.change(container.querySelector('.search input') as HTMLInputElement, { target: { value: 't_user' } });
+    fireEvent.change(container.querySelector('.sql-side .api-side-search input') as HTMLInputElement, { target: { value: 't_user' } });
     await waitFor(() => expect(ROWS(container).length).toBe(1));
 
     fireEvent.click(exportBtn(container));
@@ -670,7 +670,7 @@ describe('SQL 片段页：导出按钮与保存通道', () => {
     const { container } = render(<SqlSnippets />);
     await waitFor(() => expect(ROWS(container).length).toBe(2));
 
-    fireEvent.click(within(container.querySelector('.tag-sidebar') as HTMLElement).getByRole('button', { name: /^收藏/ }));
+    fireEvent.click(within(container.querySelector('.sql-side') as HTMLElement).getByRole('tab', { name: /^收藏/ }));
     await waitFor(() => expect(ROWS(container).length).toBe(1));
 
     fireEvent.click(exportBtn(container));
@@ -708,7 +708,7 @@ describe('SQL 片段页：导出按钮与保存通道', () => {
     const { container } = render(<SqlSnippets />);
     await waitFor(() => expect(ROWS(container).length).toBe(2));
 
-    fireEvent.change(container.querySelector('.search input') as HTMLInputElement, { target: { value: '库里没有这个词' } });
+    fireEvent.change(container.querySelector('.sql-side .api-side-search input') as HTMLInputElement, { target: { value: '库里没有这个词' } });
     await waitFor(() => expect(container.textContent).toContain('没有匹配'));
 
     fireEvent.click(exportBtn(container));
@@ -1165,15 +1165,9 @@ describe('SQL 片段页：选中文字转化为变量', () => {
 
 
 /* ==================================================================
-   C 片（docs/agents/entry-ux-next.md §3.3 / §8 裁定）
-   1) 三张统计卡从右栏 .pm-main 移到页头下方、.pm-shell 之前（全宽）
-   2) 挂点对齐：页面提供的 DOM 结构必须和 redesign.css 末尾的 `.sql-kpi-top` /
-      `.entry-card-check` 选择器对得上。上一批踩过的坑就是「CSS 写了、类名没对上，
-      测试全绿但功能全错」，所以这两处挂点在这里钉成断言。
-   注：Vitest 默认关闭 CSS 处理（`?raw` 导入得到空串，实测 length=0），因此本文件
-   不做 CSS 文本断言；数值契约（16px / 11px / max-height 64 / 卡面 --surface-2 +
-   1px --line / 勾选框 24×24 与 focus-visible 描边）由 scripts/check-stacking.js
-   与 D 片的真实 Electron 几何测量兜住。
+   2026-12-16：SQL 片段页的概览卡与内容布局对齐接口调试——
+   统计卡统一用 .api-stats > .api-stat（数字 / 标签 / 说明三层），
+   内容区统一用 .split > Panel + .api-side-v2（左侧筛选 + 右侧主面板）。
    ================================================================== */
 import type { PasswordEntry } from '../../types';
 import { EntryCard } from '../../components/EntryCard';
@@ -1184,27 +1178,27 @@ const CARD_ENTRY: PasswordEntry = {
   createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z',
 };
 
-describe('SQL 片段页：三张统计卡在页头下方、.pm-shell 之前', () => {
+describe('SQL 片段页：统计卡与内容布局对齐接口调试', () => {
   const pgChildren = (container: HTMLElement) =>
     [...(container.querySelector('.pg') as HTMLElement).children];
   const topIndex = (container: HTMLElement, sel: string) =>
     pgChildren(container).findIndex(el => el.matches(sel));
 
-  it('DOM 顺序 .pg-head → .sql-kpi-top → .pm-shell；三卡不再在 .pm-main 里', async () => {
+  it('DOM 顺序 .pg-head → .api-stats → .split；统计卡不重复出现在主面板里', async () => {
     stubElectronApi(FIXTURE);
     const { container } = render(<SqlSnippets />);
     await waitFor(() => expect(ROWS(container).length).toBe(2));
 
     const head = topIndex(container, '.pg-head');
-    const kpi = topIndex(container, '.sql-kpi-top');
-    const shell = topIndex(container, '.pm-shell');
+    const kpi = topIndex(container, '.api-stats');
+    const shell = topIndex(container, '.split');
     expect(head).toBeGreaterThanOrEqual(0);
     expect(kpi).toBeGreaterThan(head);
     expect(shell).toBeGreaterThan(kpi);
 
-    // 防止「复制一份留在原处」：右栏里一张都不该剩
-    expect(container.querySelector('.pm-shell .home-stat')).toBeNull();
-    expect(container.querySelector('.pm-main .home-stat')).toBeNull();
+    // 防止「复制一份留在原处」：内容区里一张都不该剩
+    expect(container.querySelector('.split .api-stat')).toBeNull();
+    expect(container.querySelector('.sql-main .api-stat')).toBeNull();
   });
 
   it('仍是三张卡：全部片段 / 收藏 / 本周新增，计数沿用 countSql', async () => {
@@ -1212,7 +1206,7 @@ describe('SQL 片段页：三张统计卡在页头下方、.pm-shell 之前', ()
     const { container } = render(<SqlSnippets />);
     await waitFor(() => expect(ROWS(container).length).toBe(2));
 
-    const cards = container.querySelectorAll('.sql-kpi-top .home-stat');
+    const cards = container.querySelectorAll('.api-stats .api-stat');
     expect(cards).toHaveLength(3);
     const kpi = KPI(container);
     expect(kpi).toHaveLength(3);
@@ -1220,22 +1214,38 @@ describe('SQL 片段页：三张统计卡在页头下方、.pm-shell 之前', ()
     expect(kpi[1]).toContain('收藏');
     expect(kpi[2]).toContain('本周新增');
     expect(kpi[0]).toContain('2'); // 只有两条 kind==='sql'
+    // 与接口调试一致的三层结构：数字 / 标签 / 说明
+    expect(cards[0].querySelector('.api-stat-n')?.textContent).toBe('2');
+    expect(cards[0].querySelector('.api-stat-l')?.textContent).toBe('全部片段');
+    expect(cards[0].querySelector('.api-stat-s')?.textContent).toBe('2 个标签');
   });
 
-  it('CSS 挂点对齐：.sql-kpi-top 是 .pg 的直接子元素，内部 .home-stats.is-3 > 三张 .home-stat', async () => {
+  it('统计卡与内容区共用接口调试的类名与面板结构', async () => {
     stubElectronApi(FIXTURE);
     const { container } = render(<SqlSnippets />);
     await waitFor(() => expect(ROWS(container).length).toBe(2));
 
-    const top = container.querySelector('.sql-kpi-top') as HTMLElement;
+    const top = container.querySelector('.sql-stats') as HTMLElement;
     expect(top).toBeTruthy();
     expect(top.parentElement?.classList.contains('pg')).toBe(true);
-    // redesign.css 里的压缩规则写在 `.sql-kpi-top .home-stats.is-3` /
-    // `.sql-kpi-top .home-stat` 上：这两个类名少一个，规则就静默失效
-    const stats = top.querySelector('.home-stats') as HTMLElement;
-    expect(stats).toBeTruthy();
-    expect(stats.classList.contains('is-3')).toBe(true);
-    expect(stats.querySelectorAll(':scope > .home-stat')).toHaveLength(3);
+    expect(top.classList.contains('api-stats')).toBe(true);
+    const stats = top.querySelectorAll(':scope > .api-stat');
+    expect(stats).toHaveLength(3);
+    for (const card of Array.from(stats)) {
+      expect(card.querySelector('.api-stat-n')).toBeTruthy();
+      expect(card.querySelector('.api-stat-l')).toBeTruthy();
+      expect(card.querySelector('.api-stat-s')).toBeTruthy();
+    }
+
+    const split = container.querySelector('.sql-split') as HTMLElement;
+    expect(split.classList.contains('split')).toBe(true);
+    const side = split.querySelector(':scope > .pnl .api-side.api-side-v2.sql-side') as HTMLElement;
+    expect(side).toBeTruthy();
+    expect(side.querySelector('.api-side-search input')).toBeTruthy();
+    expect(side.querySelector('.api-side-tabs2 .api-side-tab')).toBeTruthy();
+    const main = split.querySelector(':scope > .sql-main > .pnl') as HTMLElement;
+    expect(main).toBeTruthy();
+    expect(main.querySelector('table.sql-table')).toBeTruthy();
   });
 });
 

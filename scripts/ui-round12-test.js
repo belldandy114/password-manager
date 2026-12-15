@@ -286,7 +286,8 @@ const SETVAL = `(el, v) => {
   const navTabs = await ev(`(() => [...document.querySelectorAll('.sidebar [role="tab"]')].map(x => x.textContent.trim()))()`);
   check('C14：侧栏 4 个分组是分段 tab',
     Array.isArray(navTabs) && navTabs.length === 4
-      && ['密码库', '测试工作', '接口与压测', '开发辅助'].every(t => navTabs.includes(t)),
+      && ['密码', '测试', '接口', '开发'].every(t => navTabs.includes(t))
+      && navTabs.every(t => t.length === 2),
     JSON.stringify(navTabs));
   check('C14：tablist / aria-controls / tabpanel 语义齐', await ev(`(() => {
     const list = document.querySelector('.sidebar [role="tablist"]');
@@ -303,26 +304,26 @@ const SETVAL = `(el, v) => {
     return !!home && home.textContent.includes('工作台') && !names.includes('工作台');
   })()`));
   // 切到「密码库」：tabpanel 一次只显示选中组的入口
-  await ev(`(() => { const t = [...document.querySelectorAll('.sidebar [role="tab"]')].find(x => x.textContent.trim() === '密码库'); if (t) t.click(); return !!t; })()`);
+  await ev(`(() => { const t = [...document.querySelectorAll('.sidebar [role="tab"]')].find(x => x.getAttribute('aria-label') === '密码库'); if (t) t.click(); return !!t; })()`);
   await sleep(300);
   const pwdState = await ev(`(() => ({
     on: [...document.querySelectorAll('.sidebar [role="tab"]')].filter(x => x.getAttribute('aria-selected') === 'true').map(x => x.textContent.trim()),
-    names: [...document.querySelectorAll('#sidebar-nav-panel .nav-item')].map(x => x.textContent.trim()),
+    names: [...document.querySelectorAll('#sidebar-nav-panel .nav-item')].filter(x => !x.hidden && getComputedStyle(x).display !== 'none').map(x => x.textContent.trim()),
     home: !!document.querySelector('.sidebar .nav-item-home')
   }))()`);
   check('C14：点 tab 切组，tabpanel 只显示当前组入口',
-    !!pwdState && JSON.stringify(pwdState.on) === '["密码库"]' && pwdState.names.length === 1
+    !!pwdState && JSON.stringify(pwdState.on) === '["密码"]' && pwdState.names.length === 1
       && pwdState.names[0].includes('网址管理') && pwdState.home,
     JSON.stringify(pwdState));
   // 切到「开发辅助」：原「工具箱」入口仍可达（替代旧折叠断言）
-  await ev(`(() => { const t = [...document.querySelectorAll('.sidebar [role="tab"]')].find(x => x.textContent.trim() === '开发辅助'); if (t) t.click(); return !!t; })()`);
+  await ev(`(() => { const t = [...document.querySelectorAll('.sidebar [role="tab"]')].find(x => x.getAttribute('aria-label') === '开发辅助'); if (t) t.click(); return !!t; })()`);
   await sleep(300);
   const devState = await ev(`(() => ({
     on: [...document.querySelectorAll('.sidebar [role="tab"]')].filter(x => x.getAttribute('aria-selected') === 'true').map(x => x.textContent.trim()),
-    names: [...document.querySelectorAll('#sidebar-nav-panel .nav-item')].map(x => x.textContent.trim())
+    names: [...document.querySelectorAll('#sidebar-nav-panel .nav-item')].filter(x => !x.hidden && getComputedStyle(x).display !== 'none').map(x => x.textContent.trim())
   }))()`);
   check('C14：切到别的组后原入口仍可达（工具箱 tab 化等价语义）',
-    !!devState && JSON.stringify(devState.on) === '["开发辅助"]'
+    !!devState && JSON.stringify(devState.on) === '["开发"]'
       && devState.names.some(n => n.includes('工具箱')) && !devState.names.some(n => n.includes('网址管理')),
     JSON.stringify(devState));
   // 键盘 ←/→ 切 tab（焦点先落在当前选中的 tab 上）

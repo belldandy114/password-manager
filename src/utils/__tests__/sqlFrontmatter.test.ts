@@ -246,7 +246,7 @@ function stubElectronApi(overrides: Record<string, unknown> = {}) {
 }
 
 const ROWS = (root: ParentNode) => [...root.querySelectorAll('.tbl tbody tr')] as HTMLElement[];
-const KPI = (root: ParentNode) => [...root.querySelectorAll('.home-stat')].map(el => el.textContent || '');
+const KPI = (root: ParentNode) => [...root.querySelectorAll('.api-stat')].map(el => el.textContent || '');
 const TOOLS = (root: ParentNode) => root.querySelector('.pg-tools') as HTMLElement;
 const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
 
@@ -297,9 +297,9 @@ describe('目录模式：完整页面 + 列表只来自 .sql.md', () => {
     await waitFor(() => expect(ROWS(container).length).toBe(2));
 
     // 完整页面：左侧栏 + 三张 KPI + 搜索框 + 排序下拉 + 表格
-    expect(container.querySelector('.tag-sidebar')).toBeTruthy();
+    expect(container.querySelector('.sql-side')).toBeTruthy();
     expect(KPI(container)).toHaveLength(3);
-    expect(container.querySelector('.search input')).toBeTruthy();
+    expect(container.querySelector('.sql-side .api-side-search input')).toBeTruthy();
     expect(container.querySelector('select[aria-label="排序方式"]')).toBeTruthy();
     expect(container.querySelector('.tbl')).toBeTruthy();
 
@@ -338,12 +338,12 @@ describe('目录模式：完整页面 + 列表只来自 .sql.md', () => {
     expect(ROWS(container)[0].textContent).toContain('B 片段');
 
     // 搜索命中正文
-    fireEvent.change(container.querySelector('.search input') as HTMLInputElement, { target: { value: 't_user' } });
+    fireEvent.change(container.querySelector('.sql-side .api-side-search input') as HTMLInputElement, { target: { value: 't_user' } });
     await waitFor(() => expect(ROWS(container).length).toBe(1));
     expect(ROWS(container)[0].textContent).toContain('A 片段');
 
     // 清空搜索 + 按名称排序
-    fireEvent.change(container.querySelector('.search input') as HTMLInputElement, { target: { value: '' } });
+    fireEvent.change(container.querySelector('.sql-side .api-side-search input') as HTMLInputElement, { target: { value: '' } });
     await waitFor(() => expect(ROWS(container).length).toBe(2));
     fireEvent.change(container.querySelector('select[aria-label="排序方式"]') as HTMLSelectElement, { target: { value: 'title' } });
     await waitFor(() => expect(ROWS(container)[0].textContent).toContain('A 片段'));
@@ -489,10 +489,10 @@ describe('目录模式：收藏（frontmatter.starred）/ 导出', () => {
     expect(KPI(container)[1]).toContain('1');
 
     // 「收藏」筛选只剩乙
-    fireEvent.click(within(container.querySelector('.tag-sidebar') as HTMLElement).getByRole('button', { name: /^收藏/ }));
+    fireEvent.click(within(container.querySelector('.sql-side') as HTMLElement).getByRole('tab', { name: /^收藏/ }));
     await waitFor(() => expect(ROWS(container).length).toBe(1));
     expect(ROWS(container)[0].textContent).toContain('乙');
-    fireEvent.click(within(container.querySelector('.tag-sidebar') as HTMLElement).getByRole('button', { name: /^全部/ }));
+    fireEvent.click(within(container.querySelector('.sql-side') as HTMLElement).getByRole('tab', { name: /^全部/ }));
     await waitFor(() => expect(ROWS(container).length).toBe(2));
 
     // 给甲点星标 → 文件里 starred: true，updatedAt 保持原值
@@ -528,7 +528,7 @@ describe('目录模式：收藏（frontmatter.starred）/ 导出', () => {
     await waitFor(() => expect(getTips().some(t => t.message.includes('已导出 2 条'))).toBe(true));
 
     // 筛选到 1 条后导出 1 条
-    fireEvent.change(container.querySelector('.search input') as HTMLInputElement, { target: { value: 't_order' } });
+    fireEvent.change(container.querySelector('.sql-side .api-side-search input') as HTMLInputElement, { target: { value: 't_order' } });
     await waitFor(() => expect(ROWS(container).length).toBe(1));
     fireEvent.click(within(TOOLS(container)).getByRole('button', { name: /导出 MD/ }));
     await waitFor(() => expect(saved.length).toBe(2));

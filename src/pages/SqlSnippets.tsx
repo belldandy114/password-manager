@@ -8,7 +8,7 @@ import { CopyVarsModal } from '../components/CopyVarsModal';
 import { useToast } from '../hooks/useToast';
 import { LineNumberedCode } from '../components/LineNumberedCode';
 import { useConfirm } from '../components/confirm';
-import { Page, PageHead, Panel, Empty, IconBtn, SearchBox, Icons } from '../components/ui';
+import { Page, PageHead, Panel, IconBtn, Icons } from '../components/ui';
 import { formatRecent } from '../utils/time';
 import { getTagHue } from '../utils/tagColors';
 import { extractVars, mergeVarHint, parseVarHint, sanitizeVarName, wrapSelection, upsertVarHint } from '../utils/sqlVars';
@@ -631,116 +631,150 @@ export function SqlSnippetsBody({ onNavigate }: { onNavigate?: (page: string) =>
         </div>
       )}
 
-      {/* 三张统计卡（契约 §3.3）：从右栏移到页头下方、.pm-shell 之上，全宽三列。
-          口径仍写死在 countSql()，与左侧栏计数同源，不会两边对不上。
-          压缩尺寸（卡高 ≤64 / 数字 16 / 标签 11 / 内边距减半）在 redesign.css 末尾
-          的 `.sql-kpi-top` 段落里，页面这边只负责位置与结构。 */}
-      <div className="sql-kpi-top">
-        <div className="home-stats is-3">
-          <div className="home-stat"><b>{kpi.all}</b><i>全部片段</i></div>
-          <div className="home-stat"><b>{kpi.starred}</b><i>收藏</i></div>
-          <div className="home-stat"><b>{kpi.week}</b><i>本周新增</i></div>
+      {/* 概览三卡与接口调试共用 .api-stats / .api-stat：同样的高度、字号、边框与三列栅格。
+          口径仍写死在 countSql()，与左侧筛选计数同源。 */}
+      <div className="api-stats sql-stats">
+        <div className="api-stat">
+          <div className="api-stat-n">{kpi.all}</div>
+          <div className="api-stat-l">全部片段</div>
+          <div className="api-stat-s">{tags.length > 0 ? `${tags.length} 个标签` : '还没有标签'}</div>
+        </div>
+        <div className="api-stat">
+          <div className="api-stat-n">{kpi.starred}</div>
+          <div className="api-stat-l">收藏</div>
+          <div className="api-stat-s">{kpi.starred > 0 ? '可在左侧「收藏」中快速筛选' : '还没有收藏片段'}</div>
+        </div>
+        <div className="api-stat">
+          <div className="api-stat-n">{kpi.week}</div>
+          <div className="api-stat-l">本周新增</div>
+          <div className="api-stat-s">按最近修改时间统计，本周一 00:00 起</div>
         </div>
       </div>
 
 
-      <div className="pm-shell">
-        <aside className="tag-sidebar">
-          <div className="tag-sidebar-header">
-            <span className="tag-sidebar-title">筛选</span>
-          </div>
-          <div
-            className={`tag-sidebar-item${!starredOnly && !tag ? ' active' : ''}`}
-            role="button"
-            tabIndex={0}
-            aria-pressed={!starredOnly && !tag}
-            onClick={() => { setStarredOnly(false); setTag(''); }}
-            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStarredOnly(false); setTag(''); } }}
-          >
-            <span className="tag-sidebar-name">全部</span>
-            <span className="tag-sidebar-count">{kpi.all}</span>
-          </div>
-          <div
-            className={`tag-sidebar-item${starredOnly ? ' active' : ''}`}
-            role="button"
-            tabIndex={0}
-            aria-pressed={starredOnly}
-            onClick={() => { setStarredOnly(true); setTag(''); }}
-            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setStarredOnly(true); setTag(''); } }}
-          >
-            <span className="tag-sidebar-name">收藏</span>
-            <span className="tag-sidebar-count">{kpi.starred}</span>
-          </div>
-
-          <div className="tag-sidebar-header">
-            <span className="tag-sidebar-title">标签</span>
-            {tag && (
-              <button className="btn btn-ghost btn-sm" onClick={() => setTag('')} title="清掉标签筛选">
-                全部标签
-              </button>
-            )}
-          </div>
-          {tags.length === 0 ? (
-            <div className="text-sm text-muted" style={{ padding: '2px 12px 10px' }}>还没有标签</div>
-          ) : tags.map(t => (
-            <div
-              key={t}
-              className={`tag-sidebar-item${tag === t ? ' active' : ''}`}
-              role="button"
-              tabIndex={0}
-              aria-pressed={tag === t}
-              onClick={() => setTag(tag === t ? '' : t)}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTag(tag === t ? '' : t); } }}
-            >
-              <span className="tag-sidebar-dot" style={{ background: `hsl(${getTagHue(t)}, 55%, 55%)` }} />
-              <span className="tag-sidebar-name">{t}</span>
-              <span className="tag-sidebar-count">{tagCounts[t] || 0}</span>
+      <div className="split sql-split" style={{ gridTemplateColumns: '312px minmax(0, 1fr)' }}>
+        <Panel
+          title={<span className="api-side-title">筛选<span className="api-side-count">{kpi.all}</span></span>}
+          flush
+        >
+          <div className="api-side api-side-v2 sql-side">
+            <div className="api-side-search">
+              <span className="api-side-search-ico"><Icons.search size={12} /></span>
+              <input
+                value={q}
+                onChange={e => setQ(e.target.value)}
+                placeholder="搜索名称 / SQL 正文 / 标签…"
+                aria-label="搜索 SQL 片段"
+              />
+              {q && (
+                <button className="api-side-search-clear" title="清空搜索" aria-label="清空搜索" onClick={() => setQ('')}>
+                  <Icons.close size={11} />
+                </button>
+              )}
             </div>
-          ))}
-        </aside>
 
-        <div className="pm-main">
-          <div className="toolbar">
-            <SearchBox value={q} onChange={setQ} placeholder="搜索名称 / SQL 正文 / 标签" />
-            <span className="text-sm text-muted">{rows.length} / {kpi.all} 条</span>
-            <select
-              aria-label="排序方式"
-              value={sort}
-              onChange={e => setSort(e.target.value as SqlSort)}
-              style={{ marginLeft: 'auto' }}
-            >
-              {SORTS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
-            </select>
+            <div className="api-side-tabs2" role="tablist" aria-label="SQL 片段筛选">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!starredOnly}
+                className={`api-side-tab${!starredOnly ? ' is-on' : ''}`}
+                onClick={() => { setStarredOnly(false); setTag(''); }}
+              >
+                全部<span className="api-side-tab-n">{kpi.all}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={starredOnly}
+                className={`api-side-tab${starredOnly ? ' is-on' : ''}`}
+                onClick={() => { setStarredOnly(true); setTag(''); }}
+              >
+                收藏<span className="api-side-tab-n">{kpi.starred}</span>
+              </button>
+            </div>
+
+            <div className="api-side-list sql-side-list">
+              <div className="api-side-group">
+                <span className="api-hist-label">标签</span>
+                {tag && (
+                  <button className="btn btn-ghost btn-sm" onClick={() => setTag('')} title="清掉标签筛选">
+                    全部标签
+                  </button>
+                )}
+              </div>
+              {tags.length === 0 ? (
+                <div className="api-side-empty">还没有标签</div>
+              ) : tags.map(t => (
+                <button
+                  key={t}
+                  type="button"
+                  className={`sql-tag-item${tag === t ? ' is-active' : ''}`}
+                  aria-pressed={tag === t}
+                  title={t}
+                  onClick={() => setTag(tag === t ? '' : t)}
+                >
+                  <span className="sql-tag-dot" style={{ background: `hsl(${getTagHue(t)}, 55%, 55%)` }} />
+                  <span className="sql-tag-name">{t}</span>
+                  <span className="sql-tag-count">{tagCounts[t] || 0}</span>
+                </button>
+              ))}
+            </div>
           </div>
+        </Panel>
 
-          {loading ? (
-            <Panel><div className="tbl-empty">{dirMode ? '读取目录…' : '读取本地库…'}</div></Panel>
-          ) : kpi.all === 0 ? (
-            <Panel>
-              <Empty
-                icon={<Icons.db size={22} />}
-                title="还没有 SQL 片段"
-                desc={dirMode
-                  ? '新增的片段会在这个目录下生成 标题.sql.md，字段写在文件头，可以直接用别的编辑器改'
-                  : '把常用查询、造数与校验脚本存进来，按库 / 环境归档；变量用 {{名字}} 写，在「变量说明」里注明含义'}
-                action={
+        <div className="sql-main">
+          <Panel
+            title="片段"
+            meta={`${rows.length} / ${kpi.all} 条`}
+            tools={
+              <select
+                className="sql-sort"
+                aria-label="排序方式"
+                value={sort}
+                onChange={e => setSort(e.target.value as SqlSort)}
+              >
+                {SORTS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </select>
+            }
+            flush
+            foot={filtering && rows.length > 0 ? (
+              <div className="sql-filter-status">
+                <span>
+                  正在按{q.trim() ? '关键词' : ''}{q.trim() && (tag || starredOnly) ? ' + ' : ''}
+                  {tag ? `标签「${tag}」` : ''}{tag && starredOnly ? ' + ' : ''}{starredOnly ? '收藏' : ''}筛选
+                </span>
+                <button className="btn btn-ghost btn-sm" onClick={clearFilters}>清空筛选</button>
+              </div>
+            ) : undefined}
+          >
+            {loading ? (
+              <div className="api-side-empty sql-state">{dirMode ? '读取目录…' : '读取本地库…'}</div>
+            ) : kpi.all === 0 ? (
+              <div className="api-empty-cta sql-empty">
+                <Icons.db size={22} />
+                <p className="api-empty-cta-t">还没有 SQL 片段</p>
+                <p className="api-empty-cta-d">
+                  {dirMode
+                    ? '新增的片段会在这个目录下生成 标题.sql.md，字段写在文件头，可以直接用别的编辑器改'
+                    : '把常用查询、造数与校验脚本存进来，按库 / 环境归档；变量用 {{名字}} 写，在「变量说明」里注明含义'}
+                </p>
+                <div className="api-empty-cta-actions">
                   <button className="btn btn-primary btn-sm" onClick={openNew}>
                     <Icons.plus size={13} /> 新增片段
                   </button>
-                }
-              />
-            </Panel>
-          ) : rows.length === 0 ? (
-            <Panel>
-              <Empty
-                icon={<Icons.search size={22} />}
-                title="没有匹配"
-                desc="换个关键词，或者清掉左侧的标签 / 收藏筛选"
-                action={<button className="btn btn-secondary btn-sm" onClick={clearFilters}>清空筛选</button>}
-              />
-            </Panel>
-          ) : (
-            <Panel flush>
+                </div>
+              </div>
+            ) : rows.length === 0 ? (
+              <div className="api-empty-cta sql-empty">
+                <Icons.search size={22} />
+                <p className="api-empty-cta-t">没有匹配</p>
+                <p className="api-empty-cta-d">换个关键词，或者清掉左侧的标签 / 收藏筛选</p>
+                <div className="api-empty-cta-actions">
+                  <button className="btn btn-secondary btn-sm" onClick={clearFilters}>清空筛选</button>
+                </div>
+              </div>
+            ) : (
               <table className="tbl sql-table">
                 <thead>
                   <tr>
@@ -813,16 +847,8 @@ export function SqlSnippetsBody({ onNavigate }: { onNavigate?: (page: string) =>
                   ))}
                 </tbody>
               </table>
-            </Panel>
-          )}
-
-          {filtering && rows.length > 0 && (
-            <div className="text-sm text-muted" style={{ marginTop: 8 }}>
-              正在按{q.trim() ? '关键词' : ''}{q.trim() && (tag || starredOnly) ? ' + ' : ''}
-              {tag ? `标签「${tag}」` : ''}{tag && starredOnly ? ' + ' : ''}{starredOnly ? '收藏' : ''}筛选
-              <button className="btn btn-ghost btn-sm" style={{ marginLeft: 8 }} onClick={clearFilters}>清空筛选</button>
-            </div>
-          )}
+            )}
+          </Panel>
         </div>
       </div>
 
@@ -1023,5 +1049,4 @@ export function SqlSnippetsBody({ onNavigate }: { onNavigate?: (page: string) =>
     </>
   );
 }
-
 

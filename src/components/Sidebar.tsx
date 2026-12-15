@@ -69,10 +69,10 @@ export function Sidebar({ currentPage, onNavigate, onLock, onNotices }: Props) {
    * 初值按 currentPage 反推所属分组（切页面时侧栏跟着切到对应组）；
    * 用户手点 / 键盘选过 tab 之后以手点的为准，不再被路由拉着跳。
    */
-  const groupOfPage = GROUPS.find(g => g.items.some(item => item.id === currentPage))?.title || '';
+  const groupOfPage = GROUPS.find(g => g.items.some(item => item.id === currentPage));
   const [picked, setPicked] = useState('');
-  const activeTitle = picked || groupOfPage || GROUPS[0].title;
-  const activeIndex = Math.max(0, GROUPS.findIndex(g => g.title === activeTitle));
+  const activeKey = picked || groupOfPage?.key || GROUPS[0].key;
+  const activeIndex = Math.max(0, GROUPS.findIndex(g => g.key === activeKey));
   const activeGroup = GROUPS[activeIndex];
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
@@ -86,7 +86,7 @@ export function Sidebar({ currentPage, onNavigate, onLock, onNotices }: Props) {
     else if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') next = index;
     else return;
     e.preventDefault();
-    setPicked(GROUPS[next].title);
+    setPicked(GROUPS[next].key);
     tabRefs.current[next]?.focus();
   };
 
@@ -144,13 +144,15 @@ export function Sidebar({ currentPage, onNavigate, onLock, onNotices }: Props) {
                 type="button"
                 role="tab"
                 aria-selected={on}
+                aria-label={group.title}
                 aria-controls="sidebar-nav-panel"
                 tabIndex={on ? 0 : -1}
                 className={`nav-tab${on ? ' active' : ''}`}
-                onClick={() => setPicked(group.title)}
+                title={group.title}
+                onClick={() => setPicked(group.key)}
                 onKeyDown={e => onTabKeyDown(e, index)}
               >
-                {group.title}
+                {group.tab}
               </button>
             );
           })}
@@ -167,10 +169,11 @@ export function Sidebar({ currentPage, onNavigate, onLock, onNotices }: Props) {
           {GROUPS.map(group => group.items.map(item => (
             <div
               key={item.id}
-              hidden={group.title !== activeGroup.title}
+              hidden={group.key !== activeGroup.key}
+              style={group.key === activeGroup.key ? undefined : { display: 'none' }}
               className={`nav-item ${currentPage === item.id ? 'active' : ''}`}
               role="button"
-              tabIndex={group.title === activeGroup.title ? 0 : -1}
+              tabIndex={group.key === activeGroup.key ? 0 : -1}
               aria-current={currentPage === item.id ? 'page' : undefined}
               onClick={() => onNavigate(item.id)}
               onMouseEnter={() => prefetchPage(item.id)}
@@ -251,13 +254,19 @@ const bellIcon = nav(IconBell);
 // 1.33.0：开发辅助 4 个新页的图标（都避开既有 13 项已用的图标，免得两个入口看起来是同一个东西）
 const codeGenIcon = nav(IconFileCode);
 
-const GROUPS: { title: string; items: NavItem[] }[] = [
+/* tab 只显示 2 个字，完整分组名放在 title / aria-label；切换逻辑按稳定 id 走，
+   不拿短标签当分组键，后续改文案也不会影响点击联动。 */
+const GROUPS: { key: string; title: string; tab: string; items: NavItem[] }[] = [
   {
+    key: 'pm',
     title: '密码库',
+    tab: '密码',
     items: [{ id: 'passwordManager', label: '网址管理', icon: pmIcon }],
   },
   {
+    key: 'test',
     title: '测试工作',
+    tab: '测试',
     items: [
       { id: 'environments', label: '环境矩阵', icon: envIcon },
       // 1.36.0（B2）：周报页下线（方案 §11.2 的收敛判据：它替不了任何操作、离开也不用重来）。
@@ -270,16 +279,20 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
+    key: 'api',
     // 原来统称「工具」，5 项挤在一起没有共同点：接口调试/压测是「对外发请求」，
     // 代码调试/造数/小工具是「自己手边的辅助」，按这个界拆开。
     title: '接口与压测',
+    tab: '接口',
     items: [
       { id: 'apiClient', label: '接口调试', icon: apiIcon },
       { id: 'perfTest', label: '压力测试', icon: chartIcon },
     ],
   },
   {
+    key: 'dev',
     title: '开发辅助',
+    tab: '开发',
     items: [
       // 1.33.0：本地测试资产工作站（现在只剩「代码工具」一项：代码生成 + 代码体检已合并，
       // 见 1.36.0（B5）；结果中心随 B1、资产台账随 B4 下线）。
@@ -294,6 +307,5 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
     ],
   },
 ];
-
 
 

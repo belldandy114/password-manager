@@ -114,7 +114,7 @@ describe('P2-2 侧栏分组 tab（2026-12-15 替代折叠记忆）', () => {
   const selected = () => (tabs().find(t => t.getAttribute('aria-selected') === 'true')?.textContent || '').trim();
   /** 可见入口：hidden 的组仍在 DOM（给回归脚本点），但不算「当前显示」 */
   const visibleItems = () => Array.from(document.querySelectorAll('#sidebar-nav-panel .nav-item'))
-    .filter(x => !(x as HTMLElement).hidden);
+    .filter(x => !(x as HTMLElement).hidden && (x as HTMLElement).style.display !== 'none');
   const navLabels = () => visibleItems().map(x => {
     const span = Array.from(x.querySelectorAll(':scope > span')).find(s => !s.classList.contains('nav-dot'));
     return (span?.textContent || '').trim();
@@ -126,59 +126,65 @@ describe('P2-2 侧栏分组 tab（2026-12-15 替代折叠记忆）', () => {
     const { container } = render(<Sidebar {...sidebarProps} />);
     const list = container.querySelector('[role="tablist"]');
     expect(list?.getAttribute('aria-label')).toBe('导航分组');
-    expect(tabs().map(t => (t.textContent || '').trim())).toEqual(['密码库', '测试工作', '接口与压测', '开发辅助']);
+    expect(tabs().map(t => (t.textContent || '').trim())).toEqual(['密码', '测试', '接口', '开发']);
+    expect(tabs().map(t => t.getAttribute('aria-label'))).toEqual(['密码库', '测试工作', '接口与压测', '开发辅助']);
     expect(tabs().every(t => t.getAttribute('aria-controls') === 'sidebar-nav-panel')).toBe(true);
     expect(container.querySelector('#sidebar-nav-panel')?.getAttribute('role')).toBe('tabpanel');
     // 工作台不进 tab，任何 tab 下都在
     expect(container.querySelector('.nav-item-home')?.textContent).toContain('工作台');
     // 初值：currentPage=home 不在任何组 → 第一组
-    expect(selected()).toBe('密码库');
+    expect(selected()).toBe('密码');
     expect(navLabels()).toEqual(['网址管理']);
 
-    fireEvent.click(tabs()[1]); // 测试工作
-    expect(selected()).toBe('测试工作');
+    fireEvent.click(tabs()[1]); // 测试
+    expect(selected()).toBe('测试');
     expect(navLabels()).toEqual(['环境矩阵', 'SQL 片段', '笔记与附件', '用例库', '缺陷管理']);
     expect(navLabels()).not.toContain('网址管理'); // 别的组不显示
     expect(allLabels()).toContain('网址管理'); // 仍留在 DOM（hidden），回归脚本可点
+    // 非当前组入口必须真正隐藏：.nav-item 的 display:flex 会覆盖浏览器默认的 [hidden]
+    const hiddenItems = Array.from(document.querySelectorAll('#sidebar-nav-panel .nav-item'))
+      .filter(x => (x as HTMLElement).hidden) as HTMLElement[];
+    expect(hiddenItems.length).toBeGreaterThan(0);
+    expect(hiddenItems.every(x => x.style.display === 'none')).toBe(true);
     expect(container.querySelector('.nav-item-home')?.textContent).toContain('工作台'); // 仍可点
   });
 
   it('键盘 ←/→/Home/End 与 Enter/Space 都能切换 tab，焦点跟随', () => {
     render(<Sidebar {...sidebarProps} />);
     fireEvent.keyDown(tabs()[0], { key: 'ArrowRight' });
-    expect(selected()).toBe('测试工作');
+    expect(selected()).toBe('测试');
     expect(document.activeElement).toBe(tabs()[1]);
     fireEvent.keyDown(tabs()[1], { key: 'ArrowLeft' });
-    expect(selected()).toBe('密码库');
+    expect(selected()).toBe('密码');
     fireEvent.keyDown(tabs()[0], { key: 'End' });
-    expect(selected()).toBe('开发辅助');
+    expect(selected()).toBe('开发');
     fireEvent.keyDown(tabs()[3], { key: 'Home' });
-    expect(selected()).toBe('密码库');
+    expect(selected()).toBe('密码');
     fireEvent.keyDown(tabs()[2], { key: 'Enter' });
-    expect(selected()).toBe('接口与压测');
+    expect(selected()).toBe('接口');
     fireEvent.keyDown(tabs()[3], { key: ' ' });
-    expect(selected()).toBe('开发辅助');
+    expect(selected()).toBe('开发');
   });
 
   it('初值按 currentPage 反推分组，未手点时随路由切换', () => {
     const { rerender } = render(<Sidebar {...sidebarProps} currentPage="zentao" />);
-    expect(selected()).toBe('测试工作');
+    expect(selected()).toBe('测试');
     expect(navLabels()).toContain('缺陷管理');
     rerender(<Sidebar {...sidebarProps} currentPage="toolbox" />);
-    expect(selected()).toBe('开发辅助');
+    expect(selected()).toBe('开发');
     expect(navLabels()).toContain('工具箱');
     rerender(<Sidebar {...sidebarProps} currentPage="settings" />);
-    expect(selected()).toBe('密码库'); // 不在任何组 → 第一组
+    expect(selected()).toBe('密码'); // 不在任何组 → 第一组
   });
 
   it('手点 tab 后以手点为准；旧的折叠记忆不再影响也不再被写入', () => {
     localStorage.clear();
     localStorage.setItem('pm.sidebar.collapsed', JSON.stringify({ 测试工作: true }));
     const { rerender } = render(<Sidebar {...sidebarProps} currentPage="codeGen" />);
-    expect(selected()).toBe('开发辅助'); // 旧折叠记忆不参与 tab 初值
+    expect(selected()).toBe('开发'); // 旧折叠记忆不参与 tab 初值
     fireEvent.click(tabs()[1]);
     rerender(<Sidebar {...sidebarProps} currentPage="zentao" />);
-    expect(selected()).toBe('测试工作'); // 手点优先，路由不再拉走
+    expect(selected()).toBe('测试'); // 手点优先，路由不再拉走
     expect(JSON.parse(localStorage.getItem('pm.sidebar.collapsed') || '{}')).toEqual({ 测试工作: true });
   });
 });

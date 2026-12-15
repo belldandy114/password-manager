@@ -429,7 +429,7 @@ const PAGES = [
     label: '笔记与附件', nav: '笔记与附件', min: { pagers: 1 },
     hint: 'pagers=0 说明笔记没超过一页（默认 24 条/页），分页条没渲染',
   },
-  // 1.30.2 新增的 SQL 片段独立页：KPI 三卡（复用 .home-stat）+ 标签栏（.tag-sidebar-item）
+  // 1.30.2 新增的 SQL 片段独立页：KPI 三卡（2026-12-16 起与接口调试共用 .api-stat）+ 标签行（.sql-tag-item）
   // + 表格（.sql-table，2 条样本条目才会渲染行）都要出现，缺一个就说明这一页没真的扫到。
   {
     label: 'SQL 片段',
@@ -571,8 +571,8 @@ const READY_PRED = {
   })()`,
   'SQL 片段': `(() => {
     const q = (x) => document.querySelectorAll(x).length;
-    const state = { skel: !!document.querySelector('.page-skel'), stats: q('.home-stat'),
-      tagItems: q('.tag-sidebar-item'), sqlRows: q('.sql-table tbody tr') };
+    const state = { skel: !!document.querySelector('.page-skel'), stats: q('.api-stat'),
+      tagItems: q('.sql-tag-item'), sqlRows: q('.sql-table tbody tr') };
     return { ok: !state.skel && state.stats === 3 && state.sqlRows >= 2, state };
   })()`,
   // ── 1.33.0（t54/W7-A）：4 个新页 × 2 页签。就绪判据**与当前在哪个页签无关** ──
@@ -701,9 +701,9 @@ const buildScanExpr = (rootSel) => `(() => {
     badges: document.querySelectorAll('.env-badge, .env-badge-table').length,
     primaryBtns: document.querySelectorAll('.btn-primary, .btn-add, .btn-empty-add').length,
     kbds: document.querySelectorAll('kbd').length,
-    // SQL 片段独立页专用（1.30.2）：KPI 卡 / 标签栏项 / 表格行
-    stats: document.querySelectorAll('.home-stat').length,
-    tagItems: document.querySelectorAll('.tag-sidebar-item').length,
+    // SQL 片段独立页专用（1.30.2；2026-12-16 对齐接口调试后改用 .api-stat / .sql-tag-item）
+    stats: document.querySelectorAll('.home-stat, .api-stat').length,
+    tagItems: document.querySelectorAll('.tag-sidebar-item, .sql-tag-item').length,
     sqlRows: document.querySelectorAll('.sql-table tbody tr').length,
     // 分页条（1.32.2）：通用组件 .pager 只有超过一页才渲染，这一项是「这一页真的翻页了」的自证
     pagers: document.querySelectorAll('.pager').length,
