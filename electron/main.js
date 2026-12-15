@@ -138,6 +138,13 @@ const BIN_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 // 「开发态」放行 localhost，否则会把应用自己拦下来。所以开关取同一个表达式。
 const USE_DEV_SERVER = IS_DEV && !process.env.PM_USE_DIST;
 const APP_DIST_DIR = path.join(__dirname, '..', 'dist');
+/**
+ * E5 修订（2026-12-15）：app:// 只在**打包态**启用。
+ * 源码目录 + PM_USE_DIST=1 是 UI 回归（ui-startup / ui-round9）的加载方式：没有 app:// 注册
+ * 失败时的可用回退，GPU 受限环境里 loadURL(app://bundle) 失败后连 file:// 也起不来。
+ * 上游 v0.97.0 同样只在非 dev 态换协议 —— 回归开发目录继续走 file://dist，行为与改造前一致。
+ */
+const USE_APP_PROTOCOL = !IS_DEV;
 
 const { openHttpUrl } = require('./url-open');
 const { spawn: spawnForUrlOpen } = require('child_process');
@@ -155,8 +162,9 @@ const pinManager = createPinManager({
   distDir: APP_DIST_DIR,
   isContentProtection: () => !!(loadSettings() || {}).contentProtection,
   onLog: (m) => console.log(m),
-  // E5：非 dev 态小窗也走 app://bundle/index.html（pin-window 内部做 file:// 回退）
-  appEntryUrl: appProtocol.entryUrl()
+  // E5：仅打包态小窗走 app://bundle/index.html（pin-window 内部做 file:// 回退）；
+  // 源码回归模式留空，继续用 file://dist。
+  appEntryUrl: USE_APP_PROTOCOL ? appProtocol.entryUrl() : ''
 });
 
 /**
@@ -170,6 +178,17 @@ function loadEntryPage(win, search) {
   const q = String(search || '').replace(/^\?/, '');
   if (USE_DEV_SERVER) {
     win.loadURL('http://localhost:5173' + (q ? '?' + q : ''));
+    return;
+  }
+  if (!USE_APP_PROTOCOL) {
+    // 源码目录（PM_USE_DIST=1）回归路径：直接 file://dist，与 E5 改造前逐字一致
+    try {
+      const distIndex = path.join(APP_DIST_DIR, 'index.html');
+      if (q) win.loadFile(distIndex, { search: q });
+      else win.loadFile(distIndex);
+    } catch (e) {
+      console.warn('[file://] 页面加载失败：' + ((e && e.message) || e));
+    }
     return;
   }
   const fallback = (err) => {
@@ -2416,17 +2435,20 @@ function setupIpcHandlers() {
 
 // 预览协议必须在 app ready 之前登记特权，否则 registerSchemesAsPrivileged 无效
 registerPreviewScheme();
-// E5：app:// 协议特权同样必须在 app ready 之前登记（Electron 37：protocol.registerSchemesAsPrivileged）
-appProtocol.registerAppScheme();
+// E5：app:// 协议特权同样必须在 app ready 之前登记（Electron 37：protocol.registerSchemesAsPrivileged）。
+// 只在打包态登记；源码回归模式（PM_USE_DIST=1）走 file://，不注册、也不受 GPU 受限环境影响。
+if (USE_APP_PROTOCOL) appProtocol.registerAppScheme();
 
 app.whenReady().then(() => {
   if (!hasSingleInstanceLock) return;
   registerPreviewProtocol();
   // E5：ready 后挂 app:// 协议处理器（主窗口 / palette / quicknote / pin 小窗从这里加载）
-  try {
-    appProtocol.registerAppProtocol(APP_DIST_DIR, { net, logger: (m) => console.log(m) });
-  } catch (e) {
-    console.warn('[app://] 协议注册失败，窗口将回退 file://：' + ((e && e.message) || e));
+  if (USE_APP_PROTOCOL) {
+    try {
+      appProtocol.registerAppProtocol(APP_DIST_DIR, { net, logger: (m) => console.log(m) });
+    } catch (e) {
+      console.warn('[app://] 协议注册失败，窗口将回退 file://：' + ((e && e.message) || e));
+    }
   }
   // Set app-level icon for Windows taskbar
   if (process.platform === 'win32') {
