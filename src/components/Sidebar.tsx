@@ -161,12 +161,16 @@ export function Sidebar({ currentPage, onNavigate, onLock, onNotices }: Props) {
           aria-labelledby={`sidebar-nav-tab-${activeIndex}`}
           className="sidebar-tab-panel"
         >
-          {activeGroup.items.map(item => (
+          {/* 所有分组的入口都留在 DOM 里，靠 hidden 互斥（与 test-tool CollectionPage 同口径）：
+              tab 视觉上一次只显示一组，但回归脚本 querySelectorAll('.nav-item') 仍能找到
+              隐藏组的入口并点击 —— 条件渲染会让「点别组入口」的回归脚本全部扑空。 */}
+          {GROUPS.map(group => group.items.map(item => (
             <div
               key={item.id}
+              hidden={group.title !== activeGroup.title}
               className={`nav-item ${currentPage === item.id ? 'active' : ''}`}
               role="button"
-              tabIndex={0}
+              tabIndex={group.title === activeGroup.title ? 0 : -1}
               aria-current={currentPage === item.id ? 'page' : undefined}
               onClick={() => onNavigate(item.id)}
               onMouseEnter={() => prefetchPage(item.id)}
@@ -182,7 +186,7 @@ export function Sidebar({ currentPage, onNavigate, onLock, onNotices }: Props) {
                 </span>
               )}
             </div>
-          ))}
+          )))}
         </div>
       </nav>
 

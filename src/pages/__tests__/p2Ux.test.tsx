@@ -112,7 +112,14 @@ describe('P2-2 侧栏分组 tab（2026-12-15 替代折叠记忆）', () => {
   const sidebarProps = { currentPage: 'home', onNavigate: () => {}, onLock: () => {}, onNotices: () => {} };
   const tabs = () => Array.from(document.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
   const selected = () => (tabs().find(t => t.getAttribute('aria-selected') === 'true')?.textContent || '').trim();
-  const navLabels = () => Array.from(document.querySelectorAll('#sidebar-nav-panel .nav-item > span:not(.nav-dot)'))
+  /** 可见入口：hidden 的组仍在 DOM（给回归脚本点），但不算「当前显示」 */
+  const visibleItems = () => Array.from(document.querySelectorAll('#sidebar-nav-panel .nav-item'))
+    .filter(x => !(x as HTMLElement).hidden);
+  const navLabels = () => visibleItems().map(x => {
+    const span = Array.from(x.querySelectorAll(':scope > span')).find(s => !s.classList.contains('nav-dot'));
+    return (span?.textContent || '').trim();
+  });
+  const allLabels = () => Array.from(document.querySelectorAll('#sidebar-nav-panel .nav-item > span:not(.nav-dot)'))
     .map(x => (x.textContent || '').trim());
 
   it('四个分组是 tablist/tab，工作台独立置顶；一次只显示选中组的入口', () => {
@@ -131,7 +138,8 @@ describe('P2-2 侧栏分组 tab（2026-12-15 替代折叠记忆）', () => {
     fireEvent.click(tabs()[1]); // 测试工作
     expect(selected()).toBe('测试工作');
     expect(navLabels()).toEqual(['环境矩阵', 'SQL 片段', '笔记与附件', '用例库', '缺陷管理']);
-    expect(container.textContent).not.toContain('网址管理'); // 别的组不显示
+    expect(navLabels()).not.toContain('网址管理'); // 别的组不显示
+    expect(allLabels()).toContain('网址管理'); // 仍留在 DOM（hidden），回归脚本可点
     expect(container.querySelector('.nav-item-home')?.textContent).toContain('工作台'); // 仍可点
   });
 
