@@ -17,6 +17,7 @@ import type { OpenApiParseOk } from '../../utils/openapi';
 import type { RestAssuredInput } from '../../utils/codegen/restassured';
 import { saveJavaFile, GeneratedFilesView } from './GeneratedFiles';
 import { pathOf, defaultClassName, MAX_SPEC_BYTES_HINT } from './specHelpers';
+import { LineNumberedCode } from '../LineNumberedCode';
 
 /* ================================================================
    页签①：OpenAPI → RestAssured
@@ -193,10 +194,12 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
           label="OpenAPI / Swagger 文本（JSON 或 YAML）"
           hint="两条路都行：点右上「选择文件」真选一个 .json/.yaml/.yml；或把文本粘到下面再点「解析文本」。"
         >
-          <textarea
+          <LineNumberedCode
+            wrapperClassName="line-code--boxed"
+            textareaClassName="code-input"
             className="code-input"
             value={specText}
-            onChange={(e) => setSpecText(e.target.value)}
+            onValueChange={setSpecText}
             onKeyDown={(e) => {
               if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                 e.preventDefault();
@@ -205,6 +208,8 @@ export function OpenApiTab({ addToast }: { addToast: (msg: string, type?: 'info'
             }}
             placeholder={'openapi: 3.0.3\ninfo:\n  title: Pet Store API\n  version: 1.0.0\npaths:\n  /pets:\n    get:\n      operationId: listPets\n      responses:\n        "200":\n          description: OK'}
             spellCheck={false}
+            wrap="off"
+            rows={8}
             aria-label="OpenAPI 文本"
             style={{ minHeight: 150 }}
           />

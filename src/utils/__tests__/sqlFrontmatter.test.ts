@@ -21,6 +21,7 @@ import {
 } from '../sqlFrontmatter';
 import { SqlSnippets } from '../../pages/SqlSnippets';
 import { NotesBody } from '../../pages/Notes';
+import { getTips, __resetTipsForTests } from '../../tip';
 
 /** 老文件：没有 frontmatter，整篇都是 SQL（缩进与空行都有意义） */
 const LEGACY_SQL = 'SELECT *\nFROM t_old\nWHERE a = 1\n  AND b = 2';
@@ -264,12 +265,13 @@ beforeAll(() => {
 
 beforeEach(() => {
   localStorage.clear();
+  __resetTipsForTests();
   localStorage.setItem('pm.notes.dir', 'C:\\notes');
   // 目录也会从 store.settings 读（笔记页）：清空，避免上一个用例漏进来
   useStore.setState({ settings: { ...useStore.getState().settings, notesDir: '' } });
 });
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); __resetTipsForTests(); });
 
 const FM_SQL = [
   '---',
@@ -523,7 +525,7 @@ describe('目录模式：收藏（frontmatter.starred）/ 导出', () => {
     expect(saved[0].content).toContain('## 甲');
     expect(saved[0].content).toContain('## 乙');
     expect(saved[0].name).toMatch(/^SQL片段-\d{8}-\d{4}\.md$/);
-    await waitFor(() => expect(container.textContent).toContain('已导出 2 条'));
+    await waitFor(() => expect(getTips().some(t => t.message.includes('已导出 2 条'))).toBe(true));
 
     // 筛选到 1 条后导出 1 条
     fireEvent.change(container.querySelector('.search input') as HTMLInputElement, { target: { value: 't_order' } });

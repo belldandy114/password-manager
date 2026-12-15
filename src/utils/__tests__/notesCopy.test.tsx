@@ -12,6 +12,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 
+import { getTips, __resetTipsForTests } from '../../tip';
 import type { Note } from '../../types';
 import { NotesBody } from '../../pages/Notes';
 
@@ -66,11 +67,12 @@ beforeAll(() => {
 
 beforeEach(() => {
   localStorage.clear();
+  __resetTipsForTests();
   saved = [];
   copied = [];
 });
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); __resetTipsForTests(); });
 
 /** 两条普通笔记（一条带变量、一条不带）+ 一条 SQL 片段（本页应过滤掉） */
 const FIXTURE: Note[] = [
@@ -105,7 +107,7 @@ describe('笔记页：行内「复制」入口（第三批 D）', () => {
 
     fireEvent.click(within(dlg).getByRole('button', { name: /替换并复制/ }));
     await waitFor(() => expect(copied).toEqual(['普通笔记正文']));
-    await waitFor(() => expect(container.textContent).toContain('已复制'));
+    await waitFor(() => expect(getTips().some(t => t.message.includes('已复制'))).toBe(true));
   });
 
   it('有 {{变量}} 的笔记：出输入框与预览；「复制原文」与「替换并复制」互不影响', async () => {

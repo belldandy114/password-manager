@@ -9,9 +9,9 @@ import { EntryForm } from '../components/EntryForm';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Icons } from '../components/ui';
 import { useToast } from '../hooks/useToast';
-import { ToastContainer } from '../components/Toast';
 import { Modal } from '../components/Modal';
 import { useConfirm } from '../components/confirm';
+import { EntryFilterPopover } from '../components/EntryFilterPopover';
 import { buildSecurityReport, entrySecurityFlags } from '../utils/security';
 import { callIpc } from '../utils/ipc';
 import { isSensitiveLabel } from '../utils/clipboard';
@@ -55,7 +55,7 @@ function groupBy<T>(list: T[], key: (item: T) => string): Record<string, T[]> {
 
 export function Dashboard() {
   const store = useStore();
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const { ask, confirmNode } = useConfirm();
   const [editingEntry, setEditingEntry] = useState<PasswordEntry | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -104,7 +104,7 @@ export function Dashboard() {
   useEffect(() => {
     setPage(1);
   }, [
-    store.searchQuery, store.searchField, store.filterEnv, store.filterTag, store.filterTags,
+    store.searchQuery, store.searchField, store.filterEnv, store.filterEnvs, store.filterTag, store.filterTags,
     store.sortField, store.sortOrder, store.viewMode, pageSize,
   ]);
 
@@ -175,9 +175,15 @@ export function Dashboard() {
   const envOrder = ['production', 'testing', 'development', 'staging'];
   const envLabel: Record<string, string> = { production: '正式', testing: '测试', development: '开发', staging: '预发布' };
 
+  // 生效筛选条件（U2）：新多选集合优先，兼容旧单值字段
+  const activeFilterTags = store.filterTags.size > 0
+    ? Array.from(store.filterTags)
+    : (store.filterTag && store.filterTag !== 'all' ? [store.filterTag] : []);
+  const envFilterActive = store.filterEnvs.size > 0 || (!!store.filterEnv && store.filterEnv !== 'all');
+  const tagFilterActive = activeFilterTags.length > 0;
   // 「最近用过」的 8 条：只在没有任何筛选时露出来。
   // 有搜索词时它只是噪音，还会和下面的结果重复。
-  const hasFilter = !!store.searchQuery || store.filterEnv !== 'all' || store.filterTag !== 'all' || store.filterTags.size > 0;
+  const hasFilter = !!store.searchQuery || envFilterActive || tagFilterActive;
   const recentEntries = (() => {
     if (hasFilter) return [] as PasswordEntry[];
     const ids = getRecentEntries().slice(0, 8).map((r) => r.id);
@@ -414,7 +420,6 @@ export function Dashboard() {
 
   return (
     <>
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
 
       {/* Three-zone toolbar */}
       <div className="toolbar">
@@ -485,15 +490,8 @@ export function Dashboard() {
 
         {/* Zone 2: Filters & Sort */}
         <div className="toolbar-filters">
-          <select value={store.filterEnv} onChange={e => store.setFilterEnv(e.target.value)} aria-label="按环境筛选">
-            <option value="all">全部环境</option>
-            <option value="production">正式</option>
-            <option value="testing">测试</option>
-            <option value="development">开发</option>
-            <option value="staging">预发布</option>
-          </select>
-
-
+          {/* U2：环境/标签筛选收进浮层（多选 OR + 交叉计数），不再平铺 select */}
+          <EntryFilterPopover />
 
           <select className="sort-select" value={store.sortField} onChange={e => store.setSortField(e.target.value as any)} aria-label="排序字段">
             {(Object.keys(sortFieldLabels) as Array<keyof typeof sortFieldLabels>).map(key => (
@@ -642,13 +640,13 @@ export function Dashboard() {
         <OrphanAccounts />
         {filteredEntries.length === 0 ? (
           <div className="empty-state">
-            {store.filterTags && store.filterTags.size > 0 ? (
+            {tagFilterActive ? (
               <>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" width="56" height="56" style={{ color: 'var(--accent)', opacity: 0.6 }}>
                   <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/>
                   <line x1="7" y1="7" x2="7.01" y2="7"/>
                 </svg>
-                <h3>暂无「{Array.from(store.filterTags).join('」、「')}」标签的密码记录</h3>
+                <h3>暂无「{activeFilterTags.join('」、「')}」标签的密码记录</h3>
                 <p>尝试选择其他标签或新增密码记录</p>
               </>
             ) : (
@@ -657,11 +655,12 @@ export function Dashboard() {
               <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
               <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
             </svg>
-            <h3>{store.searchQuery || store.filterEnv !== 'all' || store.filterTag !== 'all' || store.filterTags.size > 0 ? '未找到匹配网址' : '暂无密码记录'}</h3>
-            <p>{store.searchQuery || store.filterEnv !== 'all' || store.filterTag !== 'all' || store.filterTags.size > 0 ? '暂无匹配的网址，试试修改搜索条件或筛选' : '点击右上角「新增」按钮添加你的第一条密码记录'}</p>
-            {(store.searchQuery || store.filterEnv !== 'all' || store.filterTag !== 'all' || store.filterTags.size > 0) ? (
+            <h3>{hasFilter ? '未找到匹配网址' : '暂无密码记录'}</h3>
+            <p>{hasFilter ? '暂无匹配的网址，试试修改搜索条件或筛选' : '点击右上角「新增」按钮添加你的第一条密码记录'}</p>
+            {hasFilter ? (
               <button className="btn-empty-clear" onClick={() => {
                 store.setSearchQuery('');
+                store.setFilterEnvs(new Set());
                 store.setFilterEnv('all');
                 store.setFilterTag('all');
                 store.setFilterTags(new Set());

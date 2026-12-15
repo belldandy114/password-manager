@@ -91,6 +91,18 @@ export declare function buildCodegenArgs(p: {
 }): string[];
 
 /** 收尾事件 → `state`（③-08a：只产 state，不造 code） */
+/** 录制启动失败的 kind 表（封闭集 + unknown 兜底），键见 CODEGEN_FAIL_KINDS */
+export declare const CODEGEN_FAIL_KINDS: Record<string, { text: string; nextStep: string }>;
+
+/** 子进程收尾 → 失败归因（纯函数）：退出码 0 + 有产物 + 非秒退 是唯一 ok:true 路径 */
+export declare function classifyCodegenSpawnFailure(input: {
+  exitCode?: number | null;
+  signal?: string | null;
+  tail?: string;
+  elapsedMs?: number;
+  hasOutput?: boolean;
+}): { ok: boolean; kind: string; text: string; nextStep: string; quick: boolean; exitCode: number | null };
+
 export declare function codegenStateOf(ev: {
   cancelled?: boolean;
   timedOut?: boolean;

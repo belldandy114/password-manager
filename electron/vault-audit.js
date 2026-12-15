@@ -64,7 +64,7 @@ function auditVault(vault, opts = {}) {
   const decryptSample = Number.isFinite(opts.attachmentDecryptSample)
     ? Math.max(0, Math.floor(opts.attachmentDecryptSample))
     : 20;
-  /** @type {Array<{level:string,code:string,message:string,samples:string[]}>} */
+  /** @type {Array<{level:string,code:string,message:string,count:number,samples:string[]}>} */
   const issues = [];
   const add = (level, code, message, samples) => {
     const list = (samples || []).map(String);

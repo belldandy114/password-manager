@@ -6,13 +6,15 @@
   "main": "electron/main.js",
   "scripts": {
     "dev": "concurrently \"npm run dev:renderer\" \"npm run dev:electron\"",
-    "dev:renderer": "vite",
+    "dev:renderer": "node scripts/build-styles.js && vite",
     "dev:electron": "wait-on http://localhost:5173 && electron .",
-    "build:renderer": "vite build",
+    "build:renderer": "node scripts/build-styles.js && vite build",
+    "build:styles": "node scripts/build-styles.js",
     "build:all": "npm run build:renderer",
     "start": "electron .",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "typecheck:main": "tsc -p tsconfig.preflight-main.json",
     "test:unit": "vitest run",
     "pack": "electron-builder --dir",
     "check:ipc": "node scripts/check-ipc-contract.js",
@@ -40,7 +42,8 @@
     "check:debt": "node scripts/check-debt-budget.js",
     "probe:update": "node scripts/probe-update-chain.js",
     "check:selftest": "node scripts/check-selftest.js",
-    "check:docfacts": "node scripts/check-doc-facts.js"
+    "check:docfacts": "node scripts/check-doc-facts.js",
+    "audit:suites": "node scripts/audit-suites.js"
   },
   "build": {
     "appId": "com.passwordmanager.app",

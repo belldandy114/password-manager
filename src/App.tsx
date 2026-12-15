@@ -8,6 +8,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { NoticeCenter } from './components/NoticeCenter';
 import { Modal } from './components/Modal';
 import { UpdateDialog } from './components/UpdateDialog';
+import { TipBar } from './components/TipBar';
 import { applyTheme, watchSystemTheme, applyAccent, applyDensity } from './utils/theme';
 import { BackgroundLayer } from './components/BackgroundLayer';
 import { guessUrlFromInput } from './utils/urlInput';
@@ -671,6 +672,7 @@ function App() {
         data-autolock-suppress={autoLockGate.suppress ? '1' : '0'}
       >
         <Login onLogin={handleLogin} />
+        <TipBar />
       </div>
     );
   }
@@ -823,6 +825,8 @@ function App() {
           {renderPage()}
         </Suspense>
       </div>
+      {/* 全局提示条：根部只挂一次，锁屏态与主界面共用（U1） */}
+      <TipBar />
     </div>
   );
 }

@@ -117,10 +117,14 @@ Key security properties:
 - Encryption changes must be carefully reviewed; vault data loss is unrecoverable
 - CSS uses a CSS custom property theme system — always use `var(--*)` instead of hardcoded colors
 - ⚠️ 三份样式表按 `global.css → pages.css → redesign.css` 顺序加载，同名选择器重复很多
-  （2026-12-19 实测：规则 3,615 条 <!-- fact:css-rules: 3615 --> / 选择器 3,292 个
-  <!-- fact:css-selectors: 3292 -->，**重复 257 个 = 声明冲突 257 + 完全重复 0**）。
+  （2026-12-19 实测：规则 3,672 条 <!-- fact:css-rules: 3672 --> / 选择器 3,365 个
+  <!-- fact:css-selectors: 3365 -->，**重复 245 个 = 声明冲突 245 + 完全重复 0**）。
   按钮变形那次就是后加载的密度规则覆盖了前面的样式。
-  新增/修复样式一律写在 `redesign.css` 末尾并注明原因，不要靠改前面的文件「猜」优先级。
+  新增/修复样式一律写在 `src/styles/redesign/99-additions.css` 末尾并注明原因，不要靠改前面的文件「猜」优先级。
+- `redesign.css`（10,691 行）已按原顺序切成 `src/styles/redesign/01-*.css … 08-*.css` 片段，
+  由 `node scripts/build-styles.js` 拼回聚合文件（`npm run build:styles`）；**不要直接改聚合文件**。
+  `build:renderer` / `dev:renderer` 会自动先拼，`npm run check` 里的 `--check` 会拦住忘了重拼。
+  切片前后聚合文件逐字节一致（仅多 99-additions 的注释头），级联结果零变化。
 - `node scripts/check-css-dup.js`（已进 `npm run check`）会把重复分成两类：
   **声明完全相同**的可以机械清理（保留最后加载的那条，删前面的不影响级联结果）；
   **声明冲突**的必须人工确认。别再用「行首是 `.xxx {`」这种正则做统计，会漏掉约一半规则。

@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 
+import { getTips, __resetTipsForTests } from '../../tip';
 import type { Note } from '../../types';
 import {
   startOfWeek, sqlOnly, countSql, matchSql, filterSql, sortSql, tagsOf, countByTag,
@@ -242,10 +243,11 @@ beforeAll(() => {
 
 beforeEach(() => {
   localStorage.clear();
+  __resetTipsForTests();
   saved = [];
 });
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); __resetTipsForTests(); });
 
 const FIXTURE: Note[] = [
   {
@@ -654,7 +656,7 @@ describe('SQL 片段页：导出按钮与保存通道', () => {
     expect(calls[0].content).toContain('## 账号状态');
     expect(calls[0].content).not.toContain('查未支付订单'); // 被筛掉的不进文件
     expect(calls[0].name).toMatch(/^SQL片段-\d{8}-\d{4}\.md$/);
-    await waitFor(() => expect(container.textContent).toContain('已导出 1 条'));
+    await waitFor(() => expect(getTips().some(t => t.message.includes('已导出 1 条'))).toBe(true));
   });
 
   it('左侧「收藏」筛选同样计入：导出的是收藏那条，而不是全部', async () => {
@@ -694,6 +696,7 @@ describe('SQL 片段页：导出按钮与保存通道', () => {
     // 判据三：handler 内的 rejection 已被 catch —— vitest 会把未处理的 rejection 判为失败。
     expect(container.textContent).not.toContain('导出失败');
     expect(container.textContent).not.toContain('已导出');
+    expect(getTips().some(t => t.message.includes('已导出'))).toBe(false);
     expect(ROWS(container).length).toBe(2);
   });
 
@@ -709,7 +712,7 @@ describe('SQL 片段页：导出按钮与保存通道', () => {
     await waitFor(() => expect(container.textContent).toContain('没有匹配'));
 
     fireEvent.click(exportBtn(container));
-    await waitFor(() => expect(container.textContent).toContain('当前筛选下没有可导出的片段'));
+    await waitFor(() => expect(getTips().some(t => t.message.includes('当前筛选下没有可导出的片段'))).toBe(true));
     expect(calls).toBe(0); // 一次无效的「选路径」都不该发生
   });
 });
@@ -790,7 +793,7 @@ describe('SQL 片段页：填充变量并复制', () => {
     fireEvent.click(within(dlg).getByRole('button', { name: /替换并复制/ }));
     await waitFor(() => expect(copied).toEqual(['select *from 33 where 1333=1']));
 
-    await waitFor(() => expect(container.textContent).toContain('已复制'));
+    await waitFor(() => expect(getTips().some(t => t.message.includes('已复制'))).toBe(true));
     await waitFor(() => expect(dialogOf()).toBeNull());
   });
 
@@ -1093,7 +1096,7 @@ describe('SQL 片段页：选中文字转化为变量', () => {
 
     fireEvent.click(within(dlg).getByRole('button', { name: /转化为变量/ }));
 
-    expect(container.textContent).toContain('选中');
+    expect(getTips().some(t => t.message.includes('选中'))).toBe(true);
     expect(document.querySelectorAll('[role="dialog"]').length).toBe(1);
   });
 

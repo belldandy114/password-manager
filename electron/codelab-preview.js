@@ -98,7 +98,7 @@ function putPreview(html) {
 function registerPreviewIpc() {
   ipcMain.handle('codelab:preview', (_event, html) => {
     const r = putPreview(html);
-    if (!r.ok) return { success: false, error: r.error };
+    if (!r.ok) return { success: false, error: /** @type {any} */ (r).error };
     return { success: true, data: { url: r.url, id: r.id } };
   });
 }

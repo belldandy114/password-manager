@@ -5,8 +5,8 @@ import { useCollection } from '../hooks/useCollection';
 import { useStore } from '../store/useStore';
 import { Modal } from '../components/Modal';
 import { CopyVarsModal } from '../components/CopyVarsModal';
-import { ToastContainer } from '../components/Toast';
 import { useToast } from '../hooks/useToast';
+import { LineNumberedCode } from '../components/LineNumberedCode';
 import { useConfirm } from '../components/confirm';
 import { Page, PageHead, Panel, Empty, IconBtn, SearchBox, Icons } from '../components/ui';
 import { formatRecent } from '../utils/time';
@@ -261,7 +261,7 @@ export function SqlSnippetsBody({ onNavigate }: { onNavigate?: (page: string) =>
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
   /** 页面级提示一律走全局 toast（右上浮层、3 秒自动消失），不再在列表上方插一行文字 */
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const snippetSeed = useStore(s => s.snippetSeed);
   const consumeSnippetSeed = useStore(s => s.consumeSnippetSeed);
 
@@ -887,13 +887,15 @@ export function SqlSnippetsBody({ onNavigate }: { onNavigate?: (page: string) =>
                   title="先在正文里选中一段文字，再把它变成 {{变量}}"
                 >转化为变量</button>
               </div>
-              <textarea
-                ref={sqlRef}
-                className="code-input"
+              <LineNumberedCode
                 value={editing.content}
-                onChange={e => setEditing({ ...editing, content: e.target.value })}
+                onValueChange={content => setEditing({ ...editing, content })}
+                textareaRef={sqlRef}
+                wrapperClassName="line-code--boxed"
+                textareaClassName="code-input"
                 rows={10}
                 spellCheck={false}
+                wrap="off"
                 placeholder="SELECT * FROM t_order WHERE created_at >= '{{today}}';"
                 aria-label="SQL 正文"
               />
@@ -1016,7 +1018,6 @@ export function SqlSnippetsBody({ onNavigate }: { onNavigate?: (page: string) =>
         onCopied={onCopied}
       />
 
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
 
       {confirmNode}
     </>

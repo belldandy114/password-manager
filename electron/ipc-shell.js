@@ -200,7 +200,15 @@ function registerShellIpc(deps) {
  * 依赖会话状态（currentPassword / vaultEpoch），所以在 setupIpcHandlers() 里注册。
  */
 function registerShellSessionIpc(deps) {
-  const { isUnlocked, getEpoch } = deps;
+  const { isUnlocked, getEpoch } = deps || {};
+  const getMainWindow = typeof deps?.getMainWindow === 'function' ? deps.getMainWindow : () => null;
+  /** 把 `app:navigate` 送回主窗口（窗口可能还没建/已销毁） */
+  const sendToMain = (channel, payload) => {
+    const win = getMainWindow();
+    try {
+      if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+    } catch { /* 忽略 */ }
+  };
   ipcMain.handle('palette:epoch', () => ({ epoch: getEpoch(), unlocked: isUnlocked() }));
 
   /**

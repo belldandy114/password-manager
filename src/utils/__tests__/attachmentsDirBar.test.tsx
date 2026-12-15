@@ -13,6 +13,7 @@ import React from 'react';
 
 import { useStore } from '../../store/useStore';
 import { AttachmentsBody } from '../../pages/Attachments';
+import { getTips, __resetTipsForTests } from '../../tip';
 
 interface RecordedCall { channel: string; args: any[] }
 let recorded: RecordedCall[] = [];
@@ -61,6 +62,7 @@ const calls = (channel: string) => recorded.filter(r => r.channel === channel);
 
 beforeEach(() => {
   localStorage.clear();
+  __resetTipsForTests();
   stubElectronApi();
   useStore.setState({
     entries: [],
@@ -70,7 +72,7 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); __resetTipsForTests(); });
 
 const bars = (root: ParentNode) => [...root.querySelectorAll('.att-dir-bar')] as HTMLElement[];
 const noteBar = (root: ParentNode) => root.querySelector('.att-dir-bar-note') as HTMLElement;
@@ -167,7 +169,7 @@ describe('附件页目录条：两个按钮仍触发原通道', () => {
     fireEvent.click(within(noteBar(container)).getByRole('button', { name: '更改目录' }));
 
     await waitFor(() => expect(calls('notesPickDir').length).toBe(1));
-    await waitFor(() => expect(container.querySelectorAll('.toast').length).toBe(0));
+    await waitFor(() => expect(getTips().filter(t => t.type === 'error').length).toBe(0));
     expect(calls('settingsSave').length).toBe(0);
     expect(useStore.getState().settings.notesDir).toBe('fixtures/notes-home');
   });
@@ -179,8 +181,8 @@ describe('附件页目录条：两个按钮仍触发原通道', () => {
 
     fireEvent.click(within(noteBar(container)).getByRole('button', { name: '更改目录' }));
 
-    await waitFor(() => expect(container.querySelector('.toast.error')).toBeTruthy());
-    expect(container.querySelector('.toast.error')!.textContent).toContain('目录不可用');
+    await waitFor(() => expect(getTips().some(t => t.type === 'error')).toBe(true));
+    expect(getTips().filter(t => t.type === 'error').map(t => t.message).join('｜')).toContain('目录不可用');
     expect(calls('settingsSave').length).toBe(0);
     expect(useStore.getState().settings.notesDir).toBe('fixtures/notes-home');
     // 目录条上的「打开目录」title 仍是原路径（UI 没变）

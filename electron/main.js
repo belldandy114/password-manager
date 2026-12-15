@@ -3,6 +3,10 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const XLSX = require('xlsx');
+const settingsSchema = require('./settings-schema');
+const { createRouter } = require('./ipc-rpc');
+const { lockedError } = require('./ipc-errors');
+const appProtocol = require('./app-protocol');
 
 const IS_DEV = !app.isPackaged;
 
@@ -150,8 +154,41 @@ const pinManager = createPinManager({
   preloadPath: path.join(__dirname, 'preload.js'),
   distDir: APP_DIST_DIR,
   isContentProtection: () => !!(loadSettings() || {}).contentProtection,
-  onLog: (m) => console.log(m)
+  onLog: (m) => console.log(m),
+  // E5：非 dev 态小窗也走 app://bundle/index.html（pin-window 内部做 file:// 回退）
+  appEntryUrl: appProtocol.entryUrl()
 });
+
+/**
+ * E5：非 dev 态统一走 app://bundle/index.html（search 原样保留）；失败回退 file:// 并记日志。
+ * dev 态（含 PM_USE_DIST 之外的开发目录）仍用 localhost:5173。
+ *
+ * @param {any} win BrowserWindow
+ * @param {string} [search] 形如 'window=palette'（不带 ?）
+ */
+function loadEntryPage(win, search) {
+  const q = String(search || '').replace(/^\?/, '');
+  if (USE_DEV_SERVER) {
+    win.loadURL('http://localhost:5173' + (q ? '?' + q : ''));
+    return;
+  }
+  const fallback = (err) => {
+    console.warn('[app://] 加载失败，回退 file://：' + ((err && err.message) || err));
+    try {
+      const distIndex = path.join(APP_DIST_DIR, 'index.html');
+      if (q) win.loadFile(distIndex, { search: q });
+      else win.loadFile(distIndex);
+    } catch (e2) {
+      console.warn('[app://] file:// 回退也失败：' + ((e2 && e2.message) || e2));
+    }
+  };
+  try {
+    const p = win.loadURL(appProtocol.entryUrlWithSearch(q));
+    if (p && typeof p.catch === 'function') p.catch(fallback);
+  } catch (e) {
+    fallback(e);
+  }
+}
 
 const navGuardOptions = () => ({
   dev: USE_DEV_SERVER,
@@ -255,7 +292,8 @@ function encrypt(plaintext, password) {
   const iv = crypto.randomBytes(IV_LENGTH);
   const cipher = crypto.createCipheriv(ALGO, key, iv);
   const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
+  // TS 的 Cipheriv 联合类型不含 GCM 专属方法；运行时 ALGO 恒为 aes-256-gcm
+  const tag = /** @type {any} */ (cipher).getAuthTag();
   return Buffer.concat([salt, iv, tag, encrypted]).toString('base64');
 }
 
@@ -268,7 +306,7 @@ function decrypt(ciphertextB64, password) {
     const encrypted = buf.subarray(SALT_LENGTH + IV_LENGTH + TAG_LENGTH);
     const key = getKey(password, salt);
     const decipher = crypto.createDecipheriv(ALGO, key, iv);
-    decipher.setAuthTag(tag);
+    /** @type {any} */ (decipher).setAuthTag(tag);
     return decipher.update(encrypted) + decipher.final('utf8');
   } catch {
     return null;
@@ -802,57 +840,24 @@ function saveSettings(settings) {
   writeFileAtomic(SETTINGS_FILE, JSON.stringify(settings, null, 2));
 }
 
-// Single source of truth for defaults. settings:get always returns a complete object —
-// returning {} used to overwrite the renderer store with an empty object and crash the
-// auto-lock timer (`settings.autoLockDelay * 60000` → NaN).
-const DEFAULT_SETTINGS = {
-  clipboardClearDelay: 30,
-  passwordAutoHideDelay: 10,
-  // 永不锁定：true（缺省）= 沿用自动锁定；false = 渲染层不得启动自动锁定定时器。
-  autoLockEnabled: true,
-  autoLockDelay: 5,
-  defaultViewMode: 'card',
-  defaultEnvFilter: 'all',
-  theme: 'dark',
-  accent: 'teal',
-  density: 'standard',
-  minimizeToTray: false,
-  closeToTray: false,
-  contentProtection: false,
-  launchAtLogin: false,
-  lastPage: 'passwordManager',
-  zentaoNotify: false,
-  zentaoNotifyInterval: 10,
-  // 超期未动提醒（待验证 / 待处理挂太久）
-  zentaoStaleOn: false,
-  zentaoStaleDays: 3,
-  // 环境巡检定时执行（分钟，0 = 关）；只在状态翻转时弹通知
-  envProbeInterval: 0,
-  envProbeNotifyOnFlip: true,
-  /** 环境巡检超时（毫秒）；1.25.0 起落盘，定时巡检也读它 */
-  envProbeTimeoutMs: 8000,
-  backupKeep: 7,
-  // ---- 自定义存储位置（空 = 用数据目录下的默认路径）----
-  /** 附件（截图 / 证书 / 密钥）目录：所有图片与文件附件都存这里，含随手记粘贴的图 */
-  attachDir: '',
-  /** 目录模式测试笔记的存放目录（.md 一篇一个文件） */
-  notesDir: '',
-  /** 周报目录 */
-  weeklyDir: '',
-  // 应用内更新：自定义国内直链前缀（空 = 只走 GitHub）；周期检查小时数（0 = 仅启动查一次）
-  updateMirrorUrl: '',
-  updateCheckIntervalHours: 0,
-  browserPaths: { chrome: '', msedge: '', firefox: '', brave: '', opera: '', vivaldi: '', '360': '', qq: '', quark: '' },
-  keybindings: {
-    newEntry: 'Ctrl+N',
-    search: 'Ctrl+F',
-    settings: 'Ctrl+,',
-    lock: 'Ctrl+Shift+L',
-    trash: 'Ctrl+Shift+T',
-    import: 'Ctrl+Shift+I',
-    export: 'Ctrl+Shift+E',
-  },
-};
+// Single source of truth for defaults (E3): 键 / 默认值 / 归一全部来自 electron/settings-schema.js。
+// 这里只保留变量名与旧对象形状（legacy 29 个键，供各域模块注入 defaultSettings 使用）。
+// settings:get always returns a complete object — returning {} used to overwrite the renderer store
+// with an empty object and crash the auto-lock timer (`settings.autoLockDelay * 60000` → NaN).
+const DEFAULT_SETTINGS = settingsSchema.createDefaultSettings();
+
+// 出厂 keybindings 字面量（单一事实源 = electron/settings-schema.js 的 DEFAULT_KEYBINDINGS）。
+// 这里以注释保留一份字面量，供 src/utils/__tests__/keybindings.test.ts 的源码级 parity 断言解析；
+// 改 schema 里的出厂键位时同步这里（两边不一致单测会红）。
+// keybindings: {
+//   newEntry: 'Ctrl+N',
+//   search: 'Ctrl+F',
+//   settings: 'Ctrl+,',
+//   lock: 'Ctrl+Shift+L',
+//   trash: 'Ctrl+Shift+T',
+//   import: 'Ctrl+Shift+I',
+//   export: 'Ctrl+Shift+E',
+// },
 
 /**
  * 启动免密（R2）：手动锁定后**本次进程内**不再自动解锁（契约 §2.8 E4）。进程重启自动归零。
@@ -1099,6 +1104,44 @@ let appUnlocked = false;
  */
 let currentPassword = null;
 
+// ----------------------------------------------------------------
+// E1：IPC 统一路由（单通道 rpc:invoke + 全部老通道进入方法表）
+// ----------------------------------------------------------------
+// 在 setupIpcHandlers() 注册任何通道之前调用 ensureIpcRouter()：它会接管 ipcMain.handle，
+// 之后 26 个 ipc-*.js 里 231 个 ipcMain.handle 注册（含 pin-window / codelab-preview）
+// 全部自动进入 router 方法表，并保留同名老通道（preload 现有方法零改动）。
+// 详见 electron/ipc-rpc.js。
+let ipcRouter = null;
+
+/** 锁定态下 rpc:invoke 也放行的通道（其余目标方法一律 LOCKED，防止借 rpc 绕过解锁门禁） */
+const RPC_UNLOCKED_ALLOW = new Set([
+  'session:unlock', 'session:is-unlocked', 'session:lock', 'session:touch',
+  'settings:get', 'app:get-path', 'app:relaunch',
+  'log:info', 'log:open', 'log:tail', 'log:renderer',
+  'palette:epoch', 'update:check',
+]);
+
+/** @param {string} method */
+function rpcNeedsUnlock(method) {
+  const m = String(method || '');
+  if (RPC_UNLOCKED_ALLOW.has(m)) return false;
+  if (/^auth:/.test(m)) return false;
+  return true;
+}
+
+function ensureIpcRouter() {
+  if (ipcRouter) return ipcRouter;
+  ipcRouter = createRouter({
+    ipcMain,
+    needsUnlock: rpcNeedsUnlock,
+    assertUnlocked: () => {
+      if (currentPassword === null) throw lockedError();
+    },
+  });
+  ipcRouter.attach(ipcMain);
+  return ipcRouter;
+}
+
 function createSearchWindow() {
   searchWin = new BrowserWindow({
     width: 720,
@@ -1125,11 +1168,8 @@ function createSearchWindow() {
   searchWin.setAlwaysOnTop(true, 'screen-saver');
   if ((loadSettings() || {}).contentProtection) searchWin.setContentProtection(true);
   attachCrashGuard(searchWin, '搜索小窗');
-  if (IS_DEV && !process.env.PM_USE_DIST) {
-    searchWin.loadURL('http://localhost:5173?window=palette');
-  } else {
-    searchWin.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { search: 'window=palette' });
-  }
+  // E5：统一走 app://bundle/index.html?window=palette（dev 态仍用 localhost，失败回退 file://）
+  loadEntryPage(searchWin, 'window=palette');
   // 点到面板外面就收起；真正的退出走 hide，窗口留着下次秒开
   searchWin.on('blur', () => {
     try { if (searchWin && !searchWin.isDestroyed() && searchWin.isVisible()) searchWin.hide(); } catch { /* 忽略 */ }
@@ -1231,11 +1271,8 @@ function createQuickNoteWindow() {
   quickNoteWin.setAlwaysOnTop(true, 'screen-saver');
   if ((loadSettings() || {}).contentProtection) quickNoteWin.setContentProtection(true);
   attachCrashGuard(quickNoteWin, '随手记小窗');
-  if (IS_DEV && !process.env.PM_USE_DIST) {
-    quickNoteWin.loadURL('http://localhost:5173?window=quicknote');
-  } else {
-    quickNoteWin.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { search: 'window=quicknote' });
-  }
+  // E5：统一走 app://bundle/index.html?window=quicknote（dev 态仍用 localhost，失败回退 file://）
+  loadEntryPage(quickNoteWin, 'window=quicknote');
   // 点到别处就收起（内容留在窗口里，下次按快捷键接着写）
   quickNoteWin.on('blur', () => {
     try { if (quickNoteWin && !quickNoteWin.isDestroyed() && quickNoteWin.isVisible()) quickNoteWin.hide(); } catch { /* 忽略 */ }
@@ -1379,10 +1416,11 @@ function buildTrayMenu() {
   const delay = Number(settings.clipboardClearDelay) || 30;
   const entries = (vaultCache.data && Array.isArray(vaultCache.data.entries))
     ? [...vaultCache.data.entries]
-      .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
+      .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime())
       .slice(0, 5)
     : [];
 
+  /** @type {any[]} */
   const template = [];
   if (entries.length > 0) {
     template.push({
@@ -1563,11 +1601,11 @@ function createWindow() {
   if (savedState && savedState.maximized) mainWindow.maximize();
 
   // PM_USE_DIST=1：开发目录下也直接加载已构建的 dist（用于跑 UI 回归，省一次打包）
+  // E5：打包 / dist 态走 app://bundle/index.html（标准安全来源，CSP 'self' 语义正确；
+  // 加载失败自动回退 file:// 并记日志）；dev 态仍用 localhost:5173。
+  loadEntryPage(mainWindow);
   if (USE_DEV_SERVER) {
-    mainWindow.loadURL('http://localhost:5173');
     mainWindow.webContents.openDevTools({ mode: 'detach' });
-  } else {
-    mainWindow.loadFile(path.join(APP_DIST_DIR, 'index.html'));
   }
 
   // 渲染进程崩了不要留白板（详见 attachCrashGuard 的注释）
@@ -1981,7 +2019,7 @@ function netFetchJson(url, timeoutMs = 10000) {
     request.setHeader('Accept', 'application/vnd.github+json');
     request.on('response', (response) => {
       if (response.statusCode >= 400) {
-        try { response.resume(); } catch { /* 忽略 */ }
+        try { /** @type {any} */ (response).resume(); } catch { /* 忽略 */ }
         fin(reject, new Error(`HTTP ${response.statusCode}`));
         return;
       }
@@ -2121,6 +2159,9 @@ function restartAutoUpdateCheck() {
   }
 }
 function setupIpcHandlers() {
+  // E1：先装 router（注册 rpc:invoke + 接管 ipcMain.handle），后续所有域模块的
+  // ipcMain.handle(...) 都会自动进入方法表并保留同名老通道。
+  ensureIpcRouter();
 
   // ---- 会话状态（auth / entries / zentao 等模块都通过 getter 读写它）----
   let lastActivity = Date.now();
@@ -2173,6 +2214,8 @@ function setupIpcHandlers() {
   registerShellSessionIpc({
     isUnlocked: () => currentPassword !== null,
     getEpoch: () => vaultEpoch,
+    // app:notify 点击时把主窗口拉出来 / 跳页（ipc-shell 的 sendToMain 用它）
+    getMainWindow: () => mainWindow,
   });
 
   // ---- 备份 / 数据目录 / 审计日志 / 旧版本数据恢复（实现见 electron/ipc-data.js）----
@@ -2201,7 +2244,6 @@ function setupIpcHandlers() {
     getPassword: () => currentPassword,
     loadSettings,
     saveSettings,
-    attachmentFile,
     decrypt,
   });
 
@@ -2374,10 +2416,18 @@ function setupIpcHandlers() {
 
 // 预览协议必须在 app ready 之前登记特权，否则 registerSchemesAsPrivileged 无效
 registerPreviewScheme();
+// E5：app:// 协议特权同样必须在 app ready 之前登记（Electron 37：protocol.registerSchemesAsPrivileged）
+appProtocol.registerAppScheme();
 
 app.whenReady().then(() => {
   if (!hasSingleInstanceLock) return;
   registerPreviewProtocol();
+  // E5：ready 后挂 app:// 协议处理器（主窗口 / palette / quicknote / pin 小窗从这里加载）
+  try {
+    appProtocol.registerAppProtocol(APP_DIST_DIR, { net, logger: (m) => console.log(m) });
+  } catch (e) {
+    console.warn('[app://] 协议注册失败，窗口将回退 file://：' + ((e && e.message) || e));
+  }
   // Set app-level icon for Windows taskbar
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.passwordmanager.app');
@@ -2454,7 +2504,7 @@ app.on('window-all-closed', () => {
 // Helpers
 // ----------------------------------------------------------------
 function sortByDateDesc(arr) {
-  return arr.sort((a, b) => new Date(b.deletedAt || b.createdAt) - new Date(a.deletedAt || a.createdAt));
+  return arr.sort((a, b) => new Date(b.deletedAt || b.createdAt).getTime() - new Date(a.deletedAt || a.createdAt).getTime());
 }
 
 

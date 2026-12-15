@@ -17,6 +17,10 @@
 const nodePath = require('path');
 const crypto = require('crypto');
 
+/** `state` 封闭五值（③-03；与 codegen-args.d.ts 的 CodegenState 同源）
+ * @typedef {'running'|'done'|'cancelled'|'timeout'|'failed'} CodegenState
+ */
+
 /** 1.39-③-04（D2）：工作目录下的产物子目录 */
 const CODEGEN_DIR_NAME = '.pm-codegen';
 /** 1.39-③-04（D2）：没有合法工作目录时的回落目录名（挂在 `app.getPath('userData')` 下） */
@@ -113,6 +117,7 @@ function validateCodegenStart(input) {
   }
   // 只回白名单里的键：**物证**（别的键进不来，也就不会被后面误用）。
   // 无别名时**不出现该键** —— 形状与 1.39 逐字相同，便于回滚。
+  /** @type {{ ok: true, url: string, workDir: string, accountAlias?: string }} */
   const out = { ok: true, url, workDir };
   if (accountAlias) out.accountAlias = accountAlias;
   return out;
@@ -277,6 +282,7 @@ const CODEGEN_FAIL_KINDS = Object.freeze({
 });
 
 /** 尾部文本 → 失败类型，按**顺序**匹配（越具体越靠前；generic 的放最后） */
+/** @type {ReadonlyArray<readonly [string, RegExp]>} */
 const CODEGEN_FAIL_PATTERNS = Object.freeze([
   ['missing-browser', /executable doesn't exist|please run the following command to download new browsers|playwright install|browserType\.launch:.*chromium/i],
   ['missing-playwright', /cannot find module ['"]?playwright|module_not_found.*playwright|cannot find module ['"]?@playwright/i],
@@ -692,7 +698,7 @@ function findM2JarSet(pkgDir, versions, exists) {
  *   readdir?: (p: string) => string[],
  *   resolve?: (id: string, opts: any) => string, globalRoot?: string
  * }} p
- * @returns {Array<{via: 'node-local'|'node-global'|'jar', cliPath?: string, jarClasspath?: string, jarSource?: 'm2'|'project', printable: string}>}
+ * @returns {Array<{via: 'node-local'|'node-global'|'jar', cliPath?: string, jarClasspath?: string, jarSource?: 'm2'|'project', printable: string, resolved?: boolean, reason?: string}>}
  */
 function resolveRecorderCandidates(p) {
   const opt = p && typeof p === 'object' ? p : {};
@@ -706,6 +712,7 @@ function resolveRecorderCandidates(p) {
   const projectDir = String(opt.projectDir || '').trim();
   const globalRoot = String(opt.globalRoot || '').trim();
 
+  /** @type {any[]} */
   const out = [];
 
   // ① node-local：<workDir>/node_modules/playwright(-core)/cli.js

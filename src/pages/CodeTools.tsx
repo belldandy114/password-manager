@@ -22,7 +22,6 @@
 import { useState } from 'react';
 import { Page, PageHead, Icons } from '../components/ui';
 import { useToast } from '../hooks/useToast';
-import { ToastContainer } from '../components/Toast';
 import { useConfirm } from '../components/confirm';
 import { OpenApiTab } from '../components/codegen/OpenApiTab';
 import { ElementLibTab } from '../components/codegen/ElementLibTab';
@@ -43,12 +42,11 @@ const TABS: { id: CodeToolTab; label: string }[] = [
  */
 export function CodeTools({ initialTab = 'openapi' }: { initialTab?: CodeToolTab }) {
   const [tab, setTab] = useState<CodeToolTab>(initialTab);
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const { ask, confirmNode } = useConfirm();
 
   return (
     <div className="content-area">
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
       <Page>
         <PageHead
           icon={<Icons.terminal size={16} />}

@@ -20,6 +20,7 @@ function createPinManager(deps) {
   const {
     BrowserWindow, ipcMain, path, screen,
     isDev, preloadPath, distDir, isContentProtection, onLog,
+    appEntryUrl,
   } = deps;
 
   /** `${kind}:${id}` -> BrowserWindow */
@@ -77,6 +78,19 @@ function createPinManager(deps) {
     const query = `window=pin&kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}`;
     if (isDev) {
       win.loadURL(`http://localhost:5173?${query}`);
+    } else if (appEntryUrl) {
+      // E5：打包/dist 态走 app://bundle/index.html?...；加载失败回退 file:// 并记日志
+      const fallback = (err) => {
+        if (typeof onLog === 'function') onLog(`[app://] 钉窗加载失败，回退 file://：${(err && err.message) || err}`);
+        try { win.loadFile(path.join(distDir, 'index.html'), { search: query }); } catch { /* 忽略 */ }
+      };
+      try {
+        const base = String(appEntryUrl).replace(/[?].*$/, '');
+        const p = win.loadURL(`${base}?${query}`);
+        if (p && typeof p.catch === 'function') p.catch(fallback);
+      } catch (e) {
+        fallback(e);
+      }
     } else {
       win.loadFile(path.join(distDir, 'index.html'), { search: query });
     }

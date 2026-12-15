@@ -474,7 +474,7 @@ function parseLiteralArgs(argsRaw) {
  * 由上层记成 `trial:'skip'` + 明确文案 —— **不许**当成「0 命中」，也不许硬拼进脚本。
  *
  * @param {string} chain
- * @returns {{ ok: true, expr: string } | { ok: false, reason: string }}
+ * @returns {{ ok: true, plan: Array<{ name: string, args: any[] }> } | { ok: false, reason: string }}
  */
 function pwChainPlan(chain) {
   const src = String(chain || '').trim().replace(/^page\./, '').replace(PW_ACTION_TAIL, '');
@@ -571,7 +571,7 @@ function isInsidePath(base, target) {
 /**
  * 三段超时预算：用调用方给的 `timeoutMs`（可选）压总上限，但**单段上限写死不让突破**。
  * @param {unknown} timeoutMs
- * @returns {{ launch: number, goto: number, items: number, total: number, trialItem: number }}
+ * @returns {{ launch: number, goto: number, items: number, total: number, trialItem: number, waitLogin: number }}
  */
 function computeBudget(timeoutMs) {
   const asked = Number(timeoutMs);
@@ -599,7 +599,7 @@ function computeBudget(timeoutMs) {
  * 文案全部走 `ERR`，单测逐字锁。
  *
  * @param {any} input
- * @returns {{ ok: true, url: string, dir: string, items: Array<{kind: string, locator: string, roleName?: string, name?: string}>, withStyle: boolean, budget: ReturnType<typeof computeBudget> }
+ * @returns {{ ok: true, url: string, dir: string, items: Array<{kind: string, locator: string, roleName?: string, name?: string, pwPlan?: any, skipReason?: string}>, warnings: string[], withStyle: boolean, accountAlias: string, budget: ReturnType<typeof computeBudget> }
  *          | { ok: false, error: string }}
  */
 function validateTrialArgs(input) {
@@ -653,8 +653,8 @@ function validateTrialArgs(input) {
     if (kind === 'pw') {
       // 原链 → 结构化计划（白名单解析）；解析不出就标 skip（**不许**拼进脚本，也不许报成 0 命中）
       const plan = pwChainPlan(locator);
-      if (plan.ok) row.pwPlan = plan.plan;
-      else row.skipReason = plan.reason;
+      if (plan.ok) row.pwPlan = /** @type {any} */ (plan).plan;
+      else row.skipReason = /** @type {any} */ (plan).reason;
     }
     if (isStr(it.name)) row.name = str(it.name).slice(0, 200);
     out.push(row);
@@ -1119,7 +1119,7 @@ function parseTrialOutput(stdout) {
 /**
  * 两盏灯（node / playwright 包）。**只回脱敏后的目录**，不回任何真实绝对路径。
  *
- * @param {{ workDir: string, nodePath?: string|null, playwrightOk?: boolean|null, playwrightDetail?: string }} input
+ * @param {{ workDir: string, nodePath?: string|null, playwrightOk?: boolean|null, playwrightLocal?: boolean|null, playwrightDetail?: string }} input
  * @returns {{ lamps: Array<{id: string, label: string, state: 'green'|'red', detail: string, fixHint?: string}>, dir: string, ready: boolean }}
  */
 function buildDeps(input) {
@@ -1127,6 +1127,7 @@ function buildDeps(input) {
   const workDir = str(raw.workDir);
   const nodeOk = isStr(raw.nodePath) || raw.nodePath === true;
   const pwOk = raw.playwrightOk === true;
+  /** @type {Array<{id: string, label: string, state: 'green'|'red', detail: string, fixHint?: string}>} */
   const lamps = [
     {
       id: 'node',
@@ -1268,7 +1269,7 @@ const ERR_AUTH = Object.freeze({
 /**
  * 体检的三段预算（调用方只能压小；契约 v2 §4.4）。
  * @param {unknown} timeoutMs
- * @returns {{ launch: number, goto: number, detect: number, total: number }}
+ * @returns {{ launch: number, goto: number, detect: number, total: number, waitLogin: number }}
  */
 function computeAuthBudget(timeoutMs) {
   const asked = Number(timeoutMs);
@@ -1289,10 +1290,11 @@ function computeAuthBudget(timeoutMs) {
 /**
  * 归一一条「特征定位器」（kind 复用 `KINDS` 10 值，不另写清单；§4.2 第 ⑤ 步）。
  * @param {unknown} criterion
+ * @returns {{ ok: true, value: null } | { ok: true, value: { kind: string, locator: string, roleName?: string }, warnings?: string[] } | { ok: false, code: string, error: string }}
  */
 function normalizeAuthCriterion(criterion) {
   if (criterion == null) return { ok: true, value: null };
-  const c = typeof criterion === 'object' ? criterion : {};
+  const c = /** @type {any} */ (typeof criterion === 'object' ? criterion : {});
   // 1.41.2（K-16）：大小写与试跑 / 点验同口径；未知值仍**拒绝**（与点验的「脏值当 css」有意不同）
   const kind = str(c.kind).toLowerCase();
   if (!KINDS.includes(kind)) return { ok: false, code: 'bad-args', error: ERR.badKind(kind) };
@@ -1305,6 +1307,7 @@ function normalizeAuthCriterion(criterion) {
   const locator = kind === 'testid' ? normalizeTestId(locatorRaw) : locatorRaw;
   if (!locator.trim()) return { ok: false, code: 'bad-args', error: ERR.emptyLocator };
   if (locator.length > MAX_LOCATOR_LEN) return { ok: false, code: 'bad-args', error: ERR.longLocator };
+  /** @type {any} */
   const row = { kind, locator };
   if (kind === 'role') {
     const roleName = str(c.roleName);

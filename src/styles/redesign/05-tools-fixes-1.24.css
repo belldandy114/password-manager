@@ -1,0 +1,820 @@
+/* =============================================================
+   1.24.4 修复
+   ============================================================= */
+
+/* ---- 紧凑密度下 select 文字被截半（用户截图：主题 / 界面密度下拉） ----
+   select 此前用固定 height: var(--d-control-h)，compact 档 28px。
+   Chromium 原生 select 有固有内边距，28px 装不下 13px 中文的完整行框，
+   下半截被裁掉。改 min-height + 显式垂直 padding，让高度自适应字号线。 */
+select {
+  height: auto;
+  min-height: var(--d-control-h);
+  padding-block: 3px;
+  line-height: 1.45;
+}
+
+/* ---- 测试数据页密度接入（此前全是固定值，不跟随「界面密度」设置） ----
+   只覆盖 .tdg-* 作用域，不牵连其它页面的 .tbl 表格。 */
+html[data-density='compact'] .tdg-types { padding: 4px; }
+html[data-density='compact'] .tdg-type { padding: 2px 6px; }
+html[data-density='compact'] .tdg-group + .tdg-group { margin-top: 4px; padding-top: 4px; }
+html[data-density='compact'] .tdg-form { gap: 6px; }
+html[data-density='compact'] .tdg-preset { padding: 1px 7px; }
+html[data-density='compact'] .tdg-result-tools { gap: 6px; }
+
+html[data-density='cozy'] .tdg-types { padding: 10px; }
+html[data-density='cozy'] .tdg-type { padding: 7px 9px; }
+html[data-density='cozy'] .tdg-group + .tdg-group { margin-top: 10px; padding-top: 10px; }
+html[data-density='cozy'] .tdg-form { gap: 14px; }
+html[data-density='cozy'] .tdg-preset { padding: 5px 12px; }
+
+/* 表格行高：.tbl 的 padding 写死在 pages.css，这里让 tdg 的结果表
+   跟着 --d-row-py（紧凑 5px / 标准 10px / 宽松 16px）走。 */
+.tdg-table-wrap .tbl th,
+.tdg-table-wrap .tbl td { padding-block: var(--d-row-py); }
+
+/* 提醒中心：一键清除工具行 */
+.notice-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 8px;
+  border-bottom: 1px dashed var(--line);
+  margin-bottom: 6px;
+}
+.notice-toolbar .notice-sub { padding: 0; }
+
+/* ================================================================
+   复选框被拉成蓝色长条（用户截图：工具箱 / 文本对比、正则提取、JSON 提取…）
+   ----------------------------------------------------------------
+   根因：global.css:4056 与 pages.css:1159 各有一条
+     `.tool-inline input { flex: 1; min-width: 200/220px }`
+   本意是给文本框用的，但用的是后代选择器，把 label 里的 checkbox 也选中了。
+   本文件 :71 的 `appearance:none; width:15px; flex:none` 压得住 width / flex，
+   唯独没管 min-width —— CSS 中 min-width 优先于 width，于是 15px 的方块被
+   撑成 220px 的纯蓝长条，勾选标记还居中，看起来像一根进度条。
+   这是「通用 input 规则误伤原生控件」第二次（上次是 min-height，见 :1518），
+   故在最后加载的样式表里对所有 checkbox / radio 做尺寸兜底，一次覆盖全站：
+   工具箱 .tool-inline 的 4 处、JSON 转化、数据校验、设置、表格全选等。
+   .switch 里的隐藏 input 仍排除，开关组件不受影响。
+   ================================================================ */
+input[type='checkbox']:not(.switch input),
+input[type='radio']:not(.switch input) {
+  min-width: 0;
+  flex: none;
+}
+
+/* ---------------- 测试数据：数据类型列表字号对齐全站 ----------------
+   1.24.3 收敛密度时把主标签压到 --fs-xs(11.5px)、说明压到 10px、
+   分组标题压到 10.5px，比其它页面的列表主文案（12.5px / 13.5px）小一档，
+   10px 也低于设计系统最小字号 --fs-xs。这里统一成
+   主标签 --fs-sm(12.5px) / 说明与分组标题 --fs-xs(11.5px)，
+   与 .api-side .api-item-name(12.5px) 和 .api-item-sub(11.5px) 同层级。
+   说明文字已有 ellipsis + button title，放大后不会撑破 190px 侧栏。 */
+.tdg-group-title { font-size: var(--fs-xs); }
+.tdg-type-label { font-size: var(--fs-sm); font-weight: 500; }
+.tdg-type-hint { font-size: var(--fs-xs); }
+
+/* ---------------- 工具箱：高亮色跟随主题 ----------------
+   global.css:4129-4130 / 4139-4140 把浅色主题的绿红 rgba 写死了，
+   暗色主题下文字用 --ok/--bad，底色却还是浅色那组，两者不是同一色系。
+   改由语义 token 现调，深浅主题 + 6 套强调色都自动跟随（AGENTS.md 要求用 var(--*)。 */
+.diff-add, .validate-result.ok {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+.diff-del, .validate-result.bad {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+/* 视口外 tab 的占位高度：redesign.css:1200 给所有列表统一 44px，
+   但 .tb-rail-item 实际是 34px，滚动条会跳 ~29%。 */
+.tb-rail-item { contain-intrinsic-size: auto 34px; }
+
+/* 复选框键盘焦点环：:where(...) 那条是 0 特异性，会被
+   .tb-main input:focus (0,2,1) 的 box-shadow 盖掉，用更高特异性钉回来。 */
+input[type='checkbox']:not(.switch input):focus-visible,
+input[type='radio']:not(.switch input):focus-visible {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ================================================================
+   1.24.6 导出数据页：整套表单收回设计系统
+   ----------------------------------------------------------------
+   旧页面直接复用「设置」的 .settings-section / .setting-row：
+   - 没有 .set-main 作用域，h3 用浏览器默认字号/上下 margin，三块之间空一大截；
+   - .setting-row 的 space-between 把下拉推到 600px 列的最右，标签与控件隔了半屏；
+   - .setting-control select 的 padding 简写把 select 的箭头预留位（28px）盖掉，
+     带 emoji 的长选项文字被箭头压住（用户截图红框）。
+   这里只在导出页作用域里重排，不动设置页与其它子页。
+   ================================================================ */
+.export-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 700px;
+  margin: 0 auto;
+  padding: 4px 0 12px;
+}
+.export-page .settings-section {
+  max-width: none;
+  margin: 0;
+  padding: 14px 18px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.export-page .settings-section > h3 {
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text-1);
+}
+.export-page .settings-section > p { margin: 0 0 12px; }
+.export-page .setting-row {
+  justify-content: flex-start;
+  gap: 20px;
+  padding: 6px 0;
+}
+.export-page .setting-row > div:first-child { flex: 0 0 200px; min-width: 0; }
+.export-page .setting-label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-1);
+}
+.export-page .setting-desc {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.export-page .setting-control {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 420px;
+}
+.export-page .setting-control select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--d-control-h);
+  padding-right: 30px;
+}
+.export-page .setting-control input[type='checkbox'] { width: 15px; height: 15px; }
+.export-page .form-group { max-width: 420px; margin-bottom: 12px; }
+.export-page .form-group > input { width: 100%; }
+.export-page .settings-section > .btn { margin-top: 4px; }
+.export-page .export-warn {
+  max-width: 640px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn);
+  border-radius: var(--r-sm);
+  background: var(--surface-inset);
+}
+.export-page .export-warn p { margin: 0; color: var(--warn); }
+.export-page .export-warn ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+/* ================================================================
+   1.24.6 新增网址弹窗：收藏开关 / 滚动留白 / 稳定宽度
+   ----------------------------------------------------------------
+   截图里「★ 收藏」是裸的原生 checkbox 贴在表单右上角、被滚动条挤住，
+   而旁边的「生成」「+ 添加」早已是 .entry-mini-btn 那套小按钮；
+   TOTP 字段又恰好卡在滚动区底边，看起来像被页脚截断。
+   ================================================================ */
+.entry-form-modal { width: min(560px, 90vw); }
+.entry-form-modal .modal-body {
+  padding: 16px 20px 22px;
+  scrollbar-gutter: stable;
+}
+.entry-form-modal .modal-body > .form-group:last-child { margin-bottom: 4px; }
+.entry-form-modal .field-label-row { margin-bottom: 8px; }
+.entry-form-modal .favorite-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--d-control-h);
+  padding: 0 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+.entry-form-modal .favorite-toggle.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+/* 全局 checkbox 规则是 input[type='checkbox']:not(.switch input)（0,2,2），
+   .favorite-toggle input 只有 (0,2,1)，15px 的方块会抢回来把星星挤开。
+   这里把特异性抬到 (0,3,1)，真正做成视觉隐藏但可聚焦的开关。 */
+.entry-form-modal .favorite-toggle > input[type='checkbox'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-sizing: border-box;
+  opacity: 0;
+  pointer-events: none;
+  flex: none;
+}
+.entry-form-modal .favorite-toggle:focus-within {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ================================================================
+   1.24.6 附件管理：目录可见 + 缩略图可缩放
+   ----------------------------------------------------------------
+   附件统一放在 DATA_DIR/attachments 下，以前界面只显示 id/大小，
+   用户没法知道文件落在哪个文件夹；缩略图也只是一张静态图，点不开。
+   这里补一条目录栏（可复制 / 可打开）、每张卡片的所在目录与定位按钮，
+   并把缩略图改成可点击的 button，交给与测试笔记同一个灯箱。
+   ================================================================ */
+.att-dir-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-inset);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.att-dir-bar > svg { flex: 0 0 auto; color: var(--text-3); }
+.att-dir-label { flex: 0 0 auto; font-weight: 600; color: var(--text-1); }
+.att-dir-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--font-code);
+  color: var(--text-2);
+}
+.att-dir-btn { flex: 0 0 auto; }
+.att-grid .att-card-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-inset);
+  cursor: zoom-in;
+}
+.att-grid .att-card-thumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.att-card-dir {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.att-card-dir svg { flex: 0 0 auto; opacity: 0.7; }
+
+/* ---- 附件：非图片文件与文本预览（1.24.7）---- */
+.att-card-thumb .att-thumb.is-broken.is-file {
+  border-style: solid;
+  border-color: var(--line-strong, var(--line));
+  background: var(--surface-inset);
+  color: var(--text-2);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.att-preview-modal {
+  width: min(760px, calc(100vw - 80px));
+}
+.att-text-view {
+  max-height: min(60vh, 520px);
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-inset);
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.att-dir-warn {
+  color: var(--warning);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+/* ============================================================================
+   1.25.0 渲染层缺陷修复：新增元素样式
+   ----------------------------------------------------------------------------
+   为什么加在 redesign.css 末尾：三份样式表按 global → pages → redesign 加载，
+   同名选择器重复很多（见 AGENTS.md「样式类改动怎么验」）。新样式一律追加在最后，
+   不靠改前面的文件「猜」优先级。全部用 var(--*) token，不硬编码颜色。
+   ============================================================================ */
+
+/* ---- 列表视图：动态码 / 附件 两列（1.25.0）----
+   以前列表视图既没有 TOTP 也没有附件数量，切到列表就取不到验证码、看不到附件。 */
+.entry-table .col-totp {
+  width: 110px;
+  min-width: 96px;
+  white-space: nowrap;
+}
+.entry-table .col-attach {
+  width: 72px;
+  min-width: 64px;
+  text-align: center;
+}
+.entry-table .cell-empty {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+.entry-table .attach-count-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition: color var(--transition), border-color var(--transition);
+}
+.entry-table .attach-count-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* ---- 卡片：附件 / 自定义字段 / 备注 一行小字（1.25.0）----
+   密度对齐 .card-totp-row：一行、小字、不撑高卡片。 */
+.entry-card .card-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 3px 0 2px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  line-height: 1.5;
+}
+.entry-card .card-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.entry-card .card-meta-notes {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+/* ---- 卡片：+N 角色账号改成可点按钮（1.25.0）----
+   以前只是个带 title 的 span，鼠标悬停能看到角色名但复制不了。 */
+.entry-card .cred-more {
+  cursor: pointer;
+  background: none;
+  font-family: inherit;
+  transition: color var(--transition), border-color var(--transition);
+}
+.entry-card .cred-more:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* ---- 多角色账号面板（1.25.0）---- */
+.role-acc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(56vh, 480px);
+  overflow: auto;
+}
+.role-acc-row {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.role-acc-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.role-acc-role {
+  font-weight: 600;
+  color: var(--text-1);
+  font-size: var(--fs-sm);
+}
+.role-acc-note {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.role-acc-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.role-acc-label {
+  flex: 0 0 34px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.role-acc-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+.role-acc-pwd {
+  letter-spacing: 0.08em;
+}
+
+/* ---- 附件管理：批量导出多选（1.25.0）---- */
+.att-bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.att-bulk-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.att-bulk-all input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.att-bulk-count {
+  color: var(--accent);
+  font-weight: 600;
+}
+.att-card {
+  position: relative;
+}
+.att-card.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.att-card-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: var(--z-card-local);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-xs);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+.att-card-check input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* ---- 孤儿账号：挂到条目下拉（1.25.0）---- */
+.orphan-attach-select {
+  width: 100%;
+  max-width: 210px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--input-line, var(--line));
+  border-radius: var(--r-xs);
+  background: var(--surface-1);
+  color: var(--text-1);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.orphan-attach-select:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* ============================================================
+   今日工作台（1.25.0）
+   ------------------------------------------------------------
+   为什么写在 redesign.css 末尾：三份样式表按 global → pages → redesign
+   顺序加载，同名选择器重复很多（见 AGENTS.md「CSS 级联」章节）。
+   新页面的样式一律追加在最后，避免被前面更早加载的规则覆盖，
+   也不去改前面文件里已有的声明。
+   ============================================================ */
+.nav-item-home {
+  margin-bottom: 6px;
+}
+
+
+/* ---- 笔记关联（1.25.0）----
+   写在末尾的原因同上：三份样式表级联顺序 global → pages → redesign，
+   新组件样式一律追加，不改前面文件里已有的声明。 */
+.note-link-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.note-link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-inset);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.note-link-kind {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-2xs);
+}
+.note-link-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-1);
+}
+.note-link-x {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.note-link-x:hover {
+  background: color-mix(in srgb, var(--bad) 16%, transparent);
+  color: var(--bad);
+}
+.note-link-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.note-link-add select,
+.note-link-add input {
+  min-width: 0;
+}
+.note-link-add select {
+  max-width: 200px;
+}
+.note-link-add input {
+  flex: 1 1 140px;
+}
+.note-link-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* 条目详情里的「相关笔记」 */
+.entry-note-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.entry-note-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-inset);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.entry-note-link span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entry-note-link:hover {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+/* ---- 测试数据：数据集列表 + SQL 表名输入（1.25.0）---- */
+.tdg-sql-ident {
+  width: 108px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--input-line, var(--line));
+  border-radius: var(--r-sm);
+  background: var(--input-bg, var(--surface-inset));
+  color: var(--text-1);
+  font-family: var(--font-code);
+  font-size: var(--fs-xs);
+}
+.tdg-sql-ident:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tdg-ds-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(46vh, 380px);
+  overflow: auto;
+}
+.tdg-ds-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-inset);
+}
+.tdg-ds-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tdg-ds-name {
+  font-size: var(--fs-sm);
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tdg-ds-meta {
+  margin-top: 2px;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
+/* ---- 周报片段库（1.25.0）---- */
+.wk-snip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(46vh, 380px);
+  overflow: auto;
+}
+.wk-snip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-inset);
+}
+.wk-snip-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.wk-snip-name {
+  font-size: var(--fs-sm);
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wk-snip-preview {
+  margin-top: 2px;
+  font-size: var(--fs-2xs);
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wk-snip-meta {
+  margin-top: 2px;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
+/* ---- 定时任务 › 接口回归卡（1.25.0）---- */
+.task-reg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 10px;
+}
+.task-reg-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-inset);
+  font-size: var(--fs-xs);
+}
+.task-reg-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-1);
+}
+.task-reg-status {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: var(--fs-2xs);
+  border: 1px solid var(--line);
+  color: var(--text-3);
+}
+.task-reg-status.is-ok {
+  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok);
+}
+.task-reg-status.is-bad {
+  border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  color: var(--bad);
+}
+.task-reg-when,
+.task-reg-due {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .task-reg-row { flex-wrap: wrap; }
+  .task-reg-when,
+  .task-reg-due { flex: 1 1 auto; }
+}
+

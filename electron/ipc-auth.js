@@ -471,7 +471,7 @@ function registerAuthIpc(deps) {
     const parsed = autologin.parseAutologin(raw);
     if (!parsed.ok) {
       // 版本不认识：停用但**保留文件**（§2.7，降级一次不能把凭据烧掉）
-      if (parsed.reasonCode === 'autologin-version-unsupported') {
+      if (/** @type {any} */ (parsed).reasonCode === 'autologin-version-unsupported') {
         return notUnlocked('autologin-version-unsupported');
       }
       // E5：文件损坏 / blob 不是 base64 → 自清，且不卡在启动态

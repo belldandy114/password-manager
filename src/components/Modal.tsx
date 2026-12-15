@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { createOverlayToken, isTopOverlay, pushOverlay, removeOverlay } from './overlayStack';
+import { dialogWidthOf, type DialogSize } from '../dialogWidth';
 
 interface Props {
   open: boolean;
@@ -12,6 +13,8 @@ interface Props {
   closeOnOverlay?: boolean;
   /** 没有可见标题时给读屏用的名字（有 title 时忽略） */
   ariaLabel?: string;
+  /** 宽度档位（U3a）：不传保持 .modal 现有默认宽度；传了按四档统一宽度 */
+  size?: DialogSize;
 }
 
 /** 可聚焦元素。`:not([disabled])` 之外还要排掉 `tabindex="-1"` 与隐藏元素。 */
@@ -41,7 +44,7 @@ function focusablesIn(root: HTMLElement | null): HTMLElement[] {
   });
 }
 
-export function Modal({ open, onClose, title, children, footer, className, closeOnOverlay = true, ariaLabel }: Props) {
+export function Modal({ open, onClose, title, children, footer, className, closeOnOverlay = true, ariaLabel, size }: Props) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
@@ -138,6 +141,8 @@ export function Modal({ open, onClose, title, children, footer, className, close
     >
       <div
         className={`modal ${className || ''}`}
+        data-size={size || undefined}
+        style={size ? { width: dialogWidthOf(size) } : undefined}
         ref={dialogRef}
         role="dialog"
         aria-modal="true"

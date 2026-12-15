@@ -395,12 +395,18 @@ async function ztLoginAttempt(cfg, style) {
   return { ok: false, error: `登录失败（HTTP ${rc.status}），未返回预期的响应` };
 }
 
+/**
+ * 确保当前实例已登录（每个 base 独立判断）。
+ * @param {any} cfg
+ * @returns {Promise<{ ok: boolean, error?: string }>}
+ */
 async function ztEnsureLogin(cfg) {
   const base = String(cfg.baseUrl || '').replace(/\/+$/, '');
   // 每个实例独立判断：A 公司已登录不影响 B 公司
   if (ztJar(base) && ztJar(base).size > 0 && ztLoggedInBases.has(base)) {
     return { ok: true };
   }
+  /** @type {{ ok: boolean, error?: string }} */
   let last = { ok: false, error: '登录失败' };
   for (const style of ['path', 'query']) {
     try {
@@ -409,9 +415,9 @@ async function ztEnsureLogin(cfg) {
         ztLoggedInBases.add(base);
         return { ok: true };
       }
-      last = r;
+      last = /** @type {any} */ (r);
       // 账号密码错误就没必要再试另一种地址风格
-      if (/密码|用户名|账号/.test(r.error || '')) break;
+      if (/密码|用户名|账号/.test(/** @type {any} */ (r).error || '')) break;
     } catch (e) {
       last = { ok: false, error: e.message };
     }
@@ -428,7 +434,7 @@ ipcMain.handle('zentao:login', async (_event, cfg) => {
     // 手动点「登录」时强制走一次完整校验，避免复用已建立的会话导致错误密码也显示成功
     ztForgetSession(String(cfg.baseUrl || '').replace(/\/+$/, ''));
     const r = await ztEnsureLogin(cfg);
-    if (!r.ok) return { success: false, error: r.error };
+    if (!r.ok) return { success: false, error: /** @type {any} */ (r).error };
     // 用「我的地盘」探一次会话，顺便验证权限
     const probe = await ztFetch(cfg, 'my-work.html');
     if (probe.status >= 300 && probe.status < 400 && /user-login/i.test(probe.loc || '')) {
@@ -1116,8 +1122,9 @@ async function ztHtmlProducts(cfg) {
       trace.push(`${p}:len=${page.text.length}/rows=${rows.length}`);
       for (const r of rows) {
         if (!r || typeof r !== 'object') continue;
-        const id = r.id != null ? r.id : r.product;
-        const name = r.name || r.title || r.productName;
+        const rr = /** @type {any} */ (r);
+        const id = rr.id != null ? rr.id : rr.product;
+        const name = rr.name || rr.title || rr.productName;
         if (id != null && name) found.set(String(id), { id: String(id), name: ztStripTags(name) });
       }
       if (found.size) {

@@ -4,7 +4,6 @@ import type { CasesDir, CasesFile, CasesListing, CasesPreview, CasesSearchHit } 
 import { Page, PageHead, Panel, Empty, IconBtn, Icons, SearchBox, Pill } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { useConfirm } from '../components/confirm';
-import { ToastContainer } from '../components/Toast';
 import { useToast } from '../hooks/useToast';
 import { callIpc } from '../utils/ipc';
 import { formatRecent } from '../utils/time';
@@ -44,7 +43,7 @@ export function Cases() {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   /** 页面级提示改用全局 toast（右上浮层、3 秒自动消失） */
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const [busy, setBusy] = useState(false);
   const [dlg, setDlg] = useState<{ kind: 'mkdir' | 'rename'; value: string; rel?: string; parent?: string } | null>(null);
   // 左侧树：系统（一级）展开后加载模块（二级），两级封顶
@@ -1053,6 +1052,7 @@ export function Cases() {
           onClose={() => setPreview(null)}
           title={preview ? `预览 · ${preview.name}` : '预览'}
           className="modal-wide"
+          size="lg"
           footer={
             preview ? (
               <>
@@ -1146,7 +1146,6 @@ export function Cases() {
             );
           })()}
         </Modal>
-        <ToastContainer toasts={toasts} onRemove={removeToast} />
 
         {confirmNode}
       </Page>

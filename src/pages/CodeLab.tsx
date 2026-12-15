@@ -3,6 +3,7 @@ import { Page, PageHead, Pill, Icons } from '../components/ui';
 import type { CodelabDetect, CodelabDone, CodelabSnippet } from '../types';
 import { useToast } from '../hooks/useToast';
 import { useStore } from '../store/useStore';
+import { LineNumberedCode } from '../components/LineNumberedCode';
 
 /**
  * 代码调试：写一段代码、在本机跑、看输出。
@@ -147,7 +148,6 @@ export function CodeLab() {
   const cmdSignal = useStore(s => s.cmdSignal);
   const lastCodeOpenAt = useRef(0);
   const codeRef = useRef<HTMLTextAreaElement | null>(null);
-  const gutterRef = useRef<HTMLDivElement | null>(null);
 
   const lineCount = useMemo(() => code.split('\n').length, [code]);
   const langMeta = LANGS.find(l => l.id === lang);
@@ -270,10 +270,6 @@ export function CodeLab() {
   useEffect(() => {
     if (outRef.current) outRef.current.scrollTop = outRef.current.scrollHeight;
   }, [lines]);
-
-  const syncGutter = () => {
-    if (gutterRef.current && codeRef.current) gutterRef.current.scrollTop = codeRef.current.scrollTop;
-  };
 
   const runnable = isHtml || (!!detect && ((lang === 'javascript' && detect.node.ok) || (lang === 'python' && detect.python.ok) || (lang === 'java' && detect.java.ok)));
 
@@ -407,23 +403,17 @@ export function CodeLab() {
               片段库{snips.length > 0 ? `（${snips.length}）` : ''}
             </button>
           </header>
-          <div className="codelab-editor">
-            <div className="codelab-gutter" ref={gutterRef}>
-              {Array.from({ length: Math.max(lineCount, 1) }, (_, i) => (
-                <div key={i}>{i + 1}</div>
-              ))}
-            </div>
-            <textarea
-              ref={codeRef}
-              className="codelab-code"
-              value={code}
-              onChange={e => setCode(e.target.value)}
-              onKeyDown={onKeyDown}
-              onScroll={syncGutter}
-              spellCheck={false}
-              wrap="off"
-              placeholder="在这里粘贴/编写代码，Ctrl+Enter 运行" aria-label="在这里粘贴/编写代码，Ctrl+Enter 运行" />
-          </div>
+          <LineNumberedCode
+            value={code}
+            onValueChange={setCode}
+            textareaRef={codeRef}
+            wrapperClassName="codelab-editor"
+            gutterClassName="codelab-gutter"
+            textareaClassName="codelab-code"
+            onKeyDown={onKeyDown}
+            spellCheck={false}
+            wrap="off"
+            placeholder="在这里粘贴/编写代码，Ctrl+Enter 运行" aria-label="在这里粘贴/编写代码，Ctrl+Enter 运行" />
 
           {snipOpen && (
             <div className="snip-drawer">

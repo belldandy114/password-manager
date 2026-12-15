@@ -7,11 +7,15 @@
  * **纯搬运**：逻辑、文案、IPC 调用一字未改；除本文件头与 import 外，剩下的行都来自原文件对应行段。
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Icons, CodeBlock } from '../ui';
 import { copyPlain } from '../../utils/clipboard';
 import { langFromPath } from '../../utils/codeHighlight';
 import type { GeneratedFile } from '../../utils/codegen/escape';
+import { lintGeneratedCode, RULE_LABELS } from '../../utils/codegen/codeLint';
+
+/** 静态体检明细最多展示多少条（超出必须说明「另有 X 条未展示」，不许静默截断） */
+const LINT_SHOW_MAX = 20;
 
 /* ================================================================
    保存（两页签共用）
@@ -66,6 +70,11 @@ export function GeneratedFilesView({
   const [idx, setIdx] = useState(0);
   const safeIdx = Math.min(idx, Math.max(0, files.length - 1));
   const file = files[safeIdx];
+  // 静态体检（F3）：只提示，不改生成内容。按文件名排序，展示全部文件的提示（含文件名）
+  const lintFindings = useMemo(
+    () => lintGeneratedCode((Array.isArray(files) ? files : []).map((f) => ({ name: f.path, content: f.content }))),
+    [files],
+  );
   if (!file) return null;
 
   const base = file.path.split('/').pop() || defaultSaveName;
@@ -98,6 +107,37 @@ export function GeneratedFilesView({
           它的直接子元素，包装不能交给调用方 —— 见 ui.tsx 里 CodeBlock 的注释）。
           所以这里不再包一层、也不再写内联 maxHeight。 */}
       <CodeBlock code={file.content} lang={langFromPath(file.path)} />
+
+      {/* F3 静态体检：有提示才展开成提示条（复用 .dev-banner is-warn），0 条只留一行极淡文字，不喧宾夺主 */}
+      {lintFindings.length > 0 ? (
+        <div className="dev-banner is-warn mt-8" role="status" data-el="codegen-lint">
+          <Icons.bug size={14} />
+          <div className="text-sm">
+            <div>
+              静态体检（仅提示，不改生成内容）：{lintFindings.length} 条
+            </div>
+            <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              {lintFindings.slice(0, LINT_SHOW_MAX).map((f, i) => (
+                <li key={`${f.file}-${f.ruleId}-${f.line}-${i}`} data-rule={f.ruleId} data-lint-line={f.line}>
+                  <span className="text-muted">{f.file.split('/').pop() || f.file}:{f.line}</span>
+                  {' · '}
+                  <b>{RULE_LABELS[f.ruleId]}</b>（{f.ruleId}）：{f.message}
+                  <span className="text-muted"> 建议：{f.hint}</span>
+                </li>
+              ))}
+            </ul>
+            {lintFindings.length > LINT_SHOW_MAX && (
+              <div className="text-muted">
+                另有 {lintFindings.length - LINT_SHOW_MAX} 条未展示（最多展示 {LINT_SHOW_MAX} 条）
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="text-sm text-muted mt-8" data-el="codegen-lint-ok">
+          静态体检：0 条提示
+        </div>
+      )}
 
       {/* `.tool-inline` 自带 display:flex / align-items:center / gap:8 / flex-wrap:wrap
           （pages.css:820），原来那四行内联里只有 marginTop 是它没覆盖的 → 换 `.mt-8`。

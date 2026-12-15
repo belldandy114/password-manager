@@ -102,6 +102,7 @@ function createProfileLock(opts) {
   // 锁键一律「路径归一 + NUL 分隔」（R3）：同一目录的大小写 / 尾分隔符 / 分隔符方向差异必须同键
   const rootOf = (root) => normalizeLockRoot(root, platform);
   const keyOf = (root, hash) => `${rootOf(root)}${KEY_SEP}${String(hash == null ? '' : hash).trim().toLowerCase()}`;
+  /** @returns {{ ok: false, code: 'busy', error: string }} */
   const busy = () => ({ ok: false, code: 'busy', error: BUSY_TEXT });
   const kindOf = (kind) => (LOCK_KINDS.includes(kind) ? kind : 'trial');
 
@@ -129,6 +130,7 @@ function createProfileLock(opts) {
    * 持**根锁**跑 fn（清理整根 / 索引重建）。忙 → 立即 busy，**不排队**。
    * @param {string} root
    * @param {() => any} fn
+   * @returns {Promise<{ ok: true, value: any } | { ok: false, code: 'busy', error: string }>}
    */
   async function withRoot(root, fn) {
     const r = rootOf(root);
@@ -148,6 +150,7 @@ function createProfileLock(opts) {
    * @param {string} hash 桶 hash（16 hex）
    * @param {() => any} fn
    * @param {'trial'|'auth'} [kind] 只用于 `openSession` 回显用途分类
+   * @returns {Promise<{ ok: true, value: any } | { ok: false, code: 'busy', error: string }>}
    */
   async function withBucket(root, hash, fn, kind) {
     const r = rootOf(root);

@@ -141,3 +141,9 @@ export declare function validateJmeterPath(p: string): CheckResult;
 export declare function parseSummary(text: string): JmeterSummary | null;
 export declare function parseJtl(csvText: string): JmeterJtlStats | null;
 export declare function splitCsvLine(line: string): string[];
+/** 子进程输出按行解码：先严格 UTF-8，不是再按 GBK（中文 Windows cmd 输出） */
+export declare function decodeOutputLine(bytes: Uint8Array | number[]): string;
+/** 找 JDK 目录里的 java 可执行文件（不存在返回空串） */
+export declare function javaExeInHome(home: string): string;
+/** 校验 JDK 目录结构（是否真能跑 java 由调用方另行验证） */
+export declare function validateJavaHome(home: string): { ok: true; home: string; exe: string } | { ok: false; error: string };

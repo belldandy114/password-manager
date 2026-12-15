@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { useStore } from '../store/useStore';
 import { useToast } from '../hooks/useToast';
 import { callIpc } from '../utils/ipc';
-import { ToastContainer } from '../components/Toast';
 import { Modal } from '../components/Modal';
 import { Page, PageHead, Icons } from '../components/ui';
 import type { KeybindingId, AppSettings, ThemeMode, BackupFile, AccentColor, Density, NotifyStatus, AuditEntry, DataLocationInfo, HotkeyInfo, VaultAuditReport, RestoreDrillResult, ElDepsResult } from '../types';
@@ -157,7 +156,7 @@ export function Settings() {
     addToast('已恢复默认背景', 'success');
   };
 
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   // 1.36.0（B8）：清空登录状态 / 清理遗留数据都要二次确认（原生 confirm 与应用样式不一致）
   const { ask, confirmNode } = useConfirm();
 
@@ -2562,7 +2561,6 @@ export function Settings() {
   return (
     <div className="content-area">
       {confirmNode}
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
       <Page>
         <PageHead
           icon={<Icons.tool size={16} />}
@@ -2693,6 +2691,7 @@ export function Settings() {
         onClose={() => setLogOpen(false)}
         title="运行日志"
         className="log-modal"
+        size="xl"
         footer={
           <>
             <button className="btn btn-secondary" onClick={() => void openLogViewer()} disabled={logBusy}>

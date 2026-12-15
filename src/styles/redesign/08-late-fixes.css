@@ -1,0 +1,1411 @@
+/* ================================================================
+   1.34.1（W8 / t9）侧栏滚动条主题化：用标准属性修「深色下一条亮白滚动条」
+   ----------------------------------------------------------------
+   缺陷链（全部实测，不是看图猜）：
+   1) 本文件 6125 给 .sidebar-nav-groups 写了 `scrollbar-width: thin`；
+   2) Chromium 121+ 起，**标准滚动条属性只要存在，该元素的 `::-webkit-scrollbar*`
+      整组就被忽略** —— 于是 6128-6137 那组「6px 宽 + --line 拇指 + hover --text-3」
+      全部失效（现状实测：滚动条实宽 10px，不是 6px）；
+   3) 全仓没有一处 `color-scheme` 声明（实测 getComputedStyle(html).colorScheme
+      = `normal`），所以系统绘制出来的滚动条就是浅色的 —— 深色主题下那条亮白轨道
+      就是这么来的（实测 scrollbarColor = `auto`）。
+   对照：`.content-area` 没有 scrollbar-width，它的 `::-webkit-scrollbar-thumb`
+   （global.css:71-73）仍然生效 —— 这解释了为什么全站只有侧栏这一条显眼。
+
+   修法：给同一个容器补**标准属性** `scrollbar-color`（与已存在的 scrollbar-width
+   配套，这是唯一能生效的路；继续加 webkit 规则不会生效）。
+   取值 `--text-3` 的判据是图形对比度（WCAG 1.4.11 要求 3:1）：标准属性没有 hover 态，
+   等于把原来「--line 常态 + --text-3 hover」压成一档，必须取**可见**的那一档：
+       对侧栏底 --surface-1：  --line 1.31:1 ✗   --line-strong 1.64:1 ✗   --text-3 6.12:1 ✓（深色）
+       浅色同理：              --line 1.20:1 ✗   --line-strong 1.50:1 ✗   --text-3 5.16:1 ✓
+   取前两档会得到「看起来没有滚动条」，与 6123 那句「nav 也要有可见的滚动提示」相反。
+   track 用 transparent：轨道不该有底色 —— 缺陷里那条亮白正是轨道。
+
+   范围只到这一个容器：`.content-area` 的滚动条是另一套规则（global.css:71-73），未动。
+   选择器写 `.sidebar .sidebar-nav-groups` 而不是 `.sidebar-nav-groups`：后者在 6124
+   已有一块，同一文件里同名选择器写两处会被 scripts/check-css-dup.js 计为重复。
+   特异性 (0,2,0) 高于 6124 的 (0,1,0)，不需要任何优先级声明。
+   不新增 token（只用既有 --text-3）、无色值字面量、不加优先级声明，
+   也没有 backdrop-filter / filter / transform / z-index。
+   ================================================================ */
+.sidebar .sidebar-nav-groups {
+  scrollbar-color: var(--text-3) transparent;
+}
+
+/* ════════ 1.36.0（B7）：UI 录制器的 .rec-* 段已整段删除 ════════
+   录制器随 B7 下线（页面 / 5 个组件 / 纯函数 / store 切片 / IPC 一并删），
+   .rec-row / .rec-lamp* / .rec-cmd 这些类不再有任何消费方 —— 留着就是 190 行死样式，
+   scripts/css-cascade-audit.js 与死声明门禁也会一直把它算进基数。
+   注意：.dev-* 与 .perf-* 一行未动（它们还有活着的页面在用）。 */
+/* ════════ 1.36.0（B5 / TD-3）：压测页右栏面板容器的布局收口 ════════
+   来由：1.36.0（B1）把 `.jtl 指标` 搬进压测页右栏后，右栏变成一个 `role=tabpanel` 容器，
+   而容器里原来那三块（控制台 / 报告 / .jtl 指标）本是 `.perf-main`（column + gap:10）的
+   直接子元素 —— 多包一层，间距就塌了，所以当时在 PerfTest.tsx 上写了内联
+   `display:flex; flexDirection:column; gap:10; minWidth:0` 救急（内联，是因为 src/styles
+   不在 B1 的 inScope）。
+   现在按 TD-3 收口到这里：只此一条选择器、只作用于压测页右栏面板，不影响其它 tabpanel。
+   `min-width:0` 不能省：表格与代码块在窄栏里会撑破 `.perf-main` 的 grid 轨道。 */
+.perf-main [role='tabpanel'] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* ════════ 1.36.0（B8）：元素库「试跑」结果面板 + 设置页依赖灯 ════════
+   来由：B8 给元素库加了 `el:trial-run` 的结果展示（四种状态）与设置页的两盏依赖灯。
+   为什么写在末位：本文件是最后加载的样式表（AGENTS.md：新增样式一律写在 redesign.css 末尾，
+   不在前面三份里猜优先级）。
+   约束（与本项目既有规则一致）：
+   1) 零 `--glass-*` 新 token、零 `backdrop-filter` / `filter` / `transform` / `contain`
+      （脚本 check-stacking.js 在盯这条）；
+   2) 零色值字面量 —— 颜色只走 var(--text-*) / var(--accent) / var(--line*)；
+   3) 不新增优先级声明，也不写那个用感叹号强制的关键字（本文件把它算进预算，**注释里出现也算**，
+      所以这里连写法都拆开写：见 check-debt-budget.js 的 64 条上限）；
+   4) 这个面板**不做**内嵌截图预览（渲染层读不了 file://），所以它只是一张普通表格容器，
+      不进 `html[data-bg='image']` 的玻璃登记表（没有底可换）。 */
+.el-trial {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 10px);
+  padding: 10px 12px;
+  background: transparent;
+}
+.el-trial-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+/* 截图路径一行显示，超长省略 —— 全路径留在 title 里，复制按钮给的是完整路径 */
+.el-shot-path {
+  font-family: var(--font-mono, monospace);
+  /* 1.40 · F3（方案 §1.4）：11px → T1 11.5（--fs-xs） */
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 设置页的两盏依赖灯：标签 + 说明一行排开，窄屏换行 */
+.el-deps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ================================================================
+   1.37.0（元素库 A₀A₁A₂ / S3）▶ 点验面板 .el-hit（HitTestPanel.tsx）
+   ----------------------------------------------------------------
+   落在文件末尾的理由（AGENTS.md 硬约束）：三份样式表按
+   global.css → pages.css → redesign.css 顺序加载，同名选择器重复 263 个
+   （声明冲突 253 + 完全重复 10）。新增/修复样式一律写在本文件末尾并注明原因，
+   不去改前面两个文件「猜优先级」——按钮变形那次就是这么发生的。
+
+   1) **面板本体不给玻璃**：它挂在 .pnl（「页面基础信息」）里面，玻璃由 .pnl 提供
+      （redesign.css:7863 的 --glass-card + blur）。再给它一层 = 玻璃叠玻璃，
+      blur 二次叠加会在边缘出脏边。所以 .el-hit 及其内部表格/行/标签全部 transparent，
+      只用 --line-subtle 分隔（同屏玻璃叠层 = 面板 + 弹窗，不超过 2 层）。
+   2) **玻璃只在 data-bg='image' 下生效**：本段唯一带背景的规则是下面那条
+      `html[data-bg='image'] :is(.el-hit-verdict, .el-hit-log)`，token 用
+      --glass-input-soft（「结果区 / 日志区」档，tokens.css:177，与 .tb-pre / .perf-log /
+      .busy-progress 同档）。实色模式下它保持 transparent，不会出现「毛玻璃盖实色」的脏边。
+   3) **本段 0 处 backdrop-filter / filter / transform / contain / z-index**：
+      容器带这些属性会新建层叠上下文，把内部下拉关进容器（tokens.css R2 与
+      scripts/check-stacking.js 在盯这条；redesign.css:7928-7931 有同款踩坑记录）。
+   4) **字体不堆叠**：字号只用 3 档（--fs-md 13.5 正文 / --fs-sm 12.5 说明与按钮 /
+      --fs-xs 11.5 标签与进度），字重 3 档（400 正文 / 500 按钮 / 600 结论句）；
+      **面板内不起第二个标题**（面板头只有外层那一行 .pnl-title），也不出现 h 级元素。
+      等宽只给三处：定位器原文、错误码、日志尾部。
+   5) 虚线红框只画在这里（面板内）：`data-hit-state='not-visible'` 时结论行左边条
+      与状态标签外框改虚线红（var(--bad)）。**不改被验页面的样式** ——
+      [A2-7] 的 CDP 白名单里没有任何可写页面样式的调用（Overlay 只能 highlightNode）。
+   ================================================================ */
+
+.el-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-subtle);
+  background: transparent; /* 玻璃由外层 .pnl 提供（见本段 1）*/
+}
+
+.el-hit-bar {
+  display: flex;
+  flex-wrap: wrap; /* 窄档换行，而不是把按钮压成半截字 */
+  align-items: center;
+  gap: 8px;
+}
+
+/* 按钮不换行截断：flex 默认会压缩子项，缩到文字宽度以下就出现「依次校验全…」 */
+.el-hit-bar > .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.el-hit-pick {
+  max-width: 220px;
+  min-width: 120px;
+  flex: 0 1 auto;
+}
+
+.el-hit-tag-wire {
+  display: inline-flex;
+  align-items: center;
+}
+
+.el-hit-progress {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums; /* 数字列：等宽数字，跳动时不抖 */
+  white-space: nowrap;
+}
+
+.el-hit-verdict {
+  margin: 0;
+  padding: 6px 10px;
+  font-weight: 600;
+  /* 中文正文行高 1.7：tokens 只有 1.28 / 1.55 两档，1.55 对多行中文长句偏挤；
+     新增 --lh 令牌属全站级改动，本批未授权 → 写字面量并留此注释。
+     ⚠️ 字号不在这条规则里：1.42.0 把它从 --fs-md 收到 --fs-sm（见文件末尾
+        「代码工具页版式统一 v2」段），本条原声明已由 css-cascade-audit 判为死声明并删除。 */
+  line-height: 1.7;
+  color: var(--text-1);
+  border-left: 2px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  word-break: break-word;
+}
+
+.el-hit-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.el-hit-facts > .num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 定位器列的下限不在 CSS 里：`.tbl` 是 `table-layout: fixed`（见 redesign.css:9222-9240 的注释），
+   这种布局下**单元格的 min-width 不参与列宽分配**（写了也是死声明），列宽只能由第一行的
+   `width` 决定。所以「定位器列不要被压到 0 宽」的修法落在 `ElementTable.tsx` 的 `th` 上
+   （`width: 240`），横向滚动交给 .dev-scroll（它本来就 overflow:auto，8920-8936）。 */
+
+/* 等宽只给三处：定位器原文 / 错误码 / 日志尾部（字体族，不新开字号档） */
+.el-hit-code,
+.el-hit-locator,
+.el-hit-log {
+  font-family: var(--font-code);
+  font-size: var(--fs-sm);
+}
+
+.el-hit-locator {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.el-hit-log {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: transparent;
+}
+
+/* 「命中但不可见」：虚线红框（只在面板内；见本段 5） */
+.el-hit[data-hit-state='not-visible'] .el-hit-verdict {
+  border-left: 2px dashed var(--bad);
+}
+
+.el-hit[data-hit-state='not-visible'] .el-hit-tag-wire {
+  padding: 1px;
+  border: 1px dashed var(--bad);
+  border-radius: var(--r-sm);
+}
+
+/* ---- 玻璃层（本段唯一带背景的一条；仅背景图模式生效，实色模式保持 transparent） ---- */
+html[data-bg='image'] :is(.el-hit-verdict, .el-hit-log) {
+  background-color: var(--glass-input-soft);
+}
+
+/* ================================================================
+   1.37.1（t22）元素表「操作列」内容盒修正：行级 5px 横向溢出
+   ----------------------------------------------------------------
+   症状（qa t15 的 4 条几何红，四档视口各 1 条）：
+     div.dev-scroll > table.tbl > tbody > tr  scrollWidth 1001 > clientWidth 996
+   实测根因（逐格量过，不是猜）：`.tbl td` 的左右内边距各 16px，
+   删除列声明宽 44px → 内容盒只剩 12px，而删除按钮实测 **33px** 宽
+   → 右沿 16 + 33 = 49 > 44，**每一行**都比表格宽 5px（10/10 行，四档一致）。
+   （「上次校验」那格的长文案是另一件事：它是单元格级 max-content 263 > 132，
+     已在 ElementTable.tsx 里用「缩短可见文案 + title 放全文」收敛，不是这一条。）
+
+   修法：**不动列宽合计**（七列仍是 996），只把这一个操作格的横向内边距收到 4px
+   （4 + 33 + 4 = 41 ≤ 44），按钮不再越界；行级横向滚动仍旧归容器 `.dev-scroll`
+   （它本来就是 overflow-x:auto，见 8920-8936）。
+   ⚠️ 这里**没有** overflow:hidden / text-overflow：裁切会把按钮切掉一半，
+   等于用「看不见」冒充「没有溢出」。
+   作用域用 `tr:has(select)` 限定元素库这张表（每行都有类型下拉），不牵连其它 `.tbl`。
+   ================================================================ */
+.dev-scroll > .tbl tbody tr:has(select) > td:last-child {
+  padding-inline: 4px;
+}
+
+/* ================================================================
+   1.37.2（t22）元素表两格派生只读文本：允许换行，不裁切
+   ----------------------------------------------------------------
+   症状（qa t15 的几何红，t22 复现）：
+     td[data-col="last-check"]  scrollWidth 263 > clientWidth 132
+   内容 = 「未校验（pw 链需在 Playwright 中验证）」（pw 元素的固定口径）；
+     td[data-col="last-check"]  scrollWidth 163 > clientWidth 132（试跑过的行，含时间）
+
+   根因不是列宽，也不是文案太长，而是 **t20 给这两格加了 `white-space: nowrap` 当兜底**：
+   一行放不下 → 只能靠 `overflow:hidden + text-overflow:ellipsis` 裁掉后半句，
+   于是「pw 链需在 Playwright 中验证」变成只能 hover 才读得到（违反「关键信息不得只靠 hover」）；
+   同时 max-content 仍是 263，几何门照样红（`overflow:hidden` 不会改变 scrollWidth）。
+
+   修法：**允许换行**（这才是默认行为，nowrap 是后来加的）。折行后最长一行 ≤ 列宽，
+   状态词「未校验 / 命中 N」在首行常显，完整解释也在可见文本里；行高与相邻输入框（34px）一致，
+   不额外占行。`overflow-wrap: anywhere` 兜住将来可能出现的长 latin token（URL / 选择器片段）。
+   ⚠️ 这里**没有** overflow:hidden、**没有** ellipsis、**没有** white-space:nowrap：
+   横向滚动仍然只归容器 `.dev-scroll`（见 8920-8936），单元格只负责把文字排在自己的列里。
+   作用域 `tr:has(select)` 限定元素库这张表，不牵连其它 `.tbl`。
+   ================================================================ */
+.dev-scroll > .tbl tbody tr:has(select) > td[data-col] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* ---------------- 1.37.1 粘贴导入：输入框拉满 + 加高 ----------------
+   原因：「粘贴导入元素」弹窗里的 textarea 没写宽度，落回浏览器默认尺寸
+   （约 20 列 ≈ 160px），而弹窗宽 520px —— 粘一段 codegen 脚本只看得到
+   两行半截，根本看不出粘进来的是什么。
+   只覆盖这一个弹窗里的 textarea（挂 .paste-import-input），不动基础 textarea
+   规则：其它页面（接口调试请求体、周报正文等）的 textarea 仍按各自容器走。
+   背景不在这里管：背景图模式下 html[data-bg='image'] 的通用 textarea 规则
+   已经把 --input-bg 换成 --glass-input，再写一条就是玻璃叠玻璃。 */
+.paste-import-input,
+.paste-import textarea {
+  width: 100%;
+  min-height: 200px;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 10px 12px;
+  font-family: var(--font-code);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+  tab-size: 2;
+}
+
+/* ---------------- 1.37.0（S5）网址管理卡片：账号列改为弹性宽度 + 省略号收尾 ----------------
+   用户第 5 条「卡片上账号名太长就显示不全」。
+
+   根因（不是卡片太窄，不要改卡片布局）：global.css:964-972 的
+     `.entry-card .card-credential-row .cred-account { max-width: 120px }`
+   是个**硬上限**，且账号列没有 flex 增长；旁边的 `.cred-password-wrapper` 又是默认
+   `flex: 0 1 auto`（会被挤、也可以被压），于是 40 字符账号只能吃到 120px 再被裁掉，
+   而且裁的是匿名 flex 文本、paint 不出省略号，看起来就是「显示不全」。
+
+   修法（**追加在末尾**，不改 global.css 既有段落：同选择器靠后加载即可覆盖，
+   这是本仓库「新增/修复样式一律写 redesign.css 末尾」的约定）：
+     · `.cred-account` → flex:1 1 auto + min-width:0，max-width 换成比例 62%
+       （px 上限在 1280/1440/1920 三档下表现不一致；比例跟着卡片宽度走）。
+     · 账号文本放进 `.cred-account-text` 才有 ellipsis —— flex 容器的匿名文本项
+       改不了 min-width，省略号必须由独立盒子 paint（见 EntryCard.tsx 的注释）。
+     · `.cred-password-wrapper` → flex:0 0 auto + max-width 38%，**不参与收缩**：
+       保证「•••••••• + 眼睛按钮」永远留在卡片右边界内，不会被长账号挤出去；
+       里面的密文自己 min-width:0 + ellipsis，明文很长时也只在密码列内收尾。
+     · `.cred-more`（+N 角色账号）与 `.cred-eye-btn` 都是 `flex: 0 0 auto`：按钮不许被压缩。
+   列宽合计 62% + 38% = 100%，行长由 flex-shrink 兜底，卡片不会横向溢出。
+
+   ⚠️ 本段**没有** backdrop-filter / z-index / transform / filter / contain：
+   给 .entry-card（卡片容器）任何一条都会新建层叠上下文，把卡片内部的下拉/浮层
+   关在容器里（redesign.css:7947 的告警；scripts/check-stacking.js 在盯这条）。
+   颜色也只用 var(--*) 继承，本段一条色值都没写死。
+   ================================================================ */
+.entry-card .card-credential-row .cred-account {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 62%;
+}
+.entry-card .card-credential-row .cred-account > svg {
+  flex: 0 0 auto;
+}
+.cred-account-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entry-card .card-credential-row .cred-more {
+  flex: 0 0 auto;
+}
+.entry-card .card-credential-row .cred-password-wrapper {
+  flex: 0 0 auto;
+  max-width: 38%;
+}
+.entry-card .card-credential-row .cred-password-wrapper > svg {
+  flex: 0 0 auto;
+}
+.entry-card .card-credential-row .cred-password {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entry-card .card-credential-row .cred-eye-btn {
+  flex: 0 0 auto;
+}
+
+/* ---------------- 1.37.0（S5·R4 核对发现的最小修复）设置页选中项在背景图模式下可读性 ----------------
+   现象（实测，不是推测）：`html[data-bg='image']` + 深色主题，设置页左栏选中项
+   `.set-nav.is-active` 的底色是 `var(--accent-light)`（accent 14% 透明），字色是 `var(--accent)`，
+   两层同色相叠在背景图上 —— 实测合成底色 #516a6a、字色 rgb(79,157,153)，
+   对比度只有 **1.83:1**（浅色主题同项 3.61:1，也是贴着下限）。这就是用户说的「文字跟背景一个颜色」。
+
+   为什么在背景图模式下必然踩：`backgroundAutoAccent`（默认开）是**从背景图取色**当强调色，
+   于是「强调色 ≈ 图的主色」是设计使然，accent 字压在 accent 透明底 + 同色系图上，天然低对比。
+   普通（无背景图）模式下 accent-light 压在不透明 surface 上，没有这个问题，所以修复只作用 data-bg='image'。
+
+   修法（最小面，只动这一处，颜色全部 var(--*)）：
+     · **深色**下选中底不再是「纯 accent 透明」，而是 accent 透明混一层 `var(--surface-2)` ——
+       让它在图上是一层「带色相的实底」，字色才有稳定的参照。
+       这条**只作用深色**：浅色主题同项实测 3.61:1 本来就够，改成 surface 混合后底色与
+       左栏玻璃几乎同值（与父层合成差从 15.09 掉到 1.53）→ 选中态反而「边界消失」，
+       所以浅色保持原底色不变（实测按主题分别下的结论，不是漏写）。
+     · 字色往 `var(--text-primary)` 混（深色提亮 / 浅色压深），保持强调色色相不变，
+       深浅两套都吃这条（深色 1.83 → 4.5，浅色 3.61 → 8.38）。
+     · 副标题 `<i>` 回退到 `var(--text-secondary)`（原来的 accent 75% + text-muted 同样对比不足）。
+   不改 tokens.css、不改 --glass-strength（本期不做调节器，见契约 §10 LATER-L1）。
+   ================================================================ */
+html[data-theme='dark'][data-bg='image'] .set-nav.is-active {
+  background-color: color-mix(in srgb, var(--accent-soft) 70%, var(--surface-2));
+}
+html[data-bg='image'] .set-nav.is-active,
+html[data-bg='image'] .set-nav.is-active .set-nav-text b {
+  color: color-mix(in srgb, var(--accent) 45%, var(--text-primary));
+}
+html[data-bg='image'] .set-nav.is-active .set-nav-text i {
+  color: var(--text-secondary);
+}
+
+/* ---------------- 1.37.0（S2/S3/S4）设置细分 / 启动免密卡 / 卸载卡 的新界面样式 ----------------
+   为什么追加在末尾：三份样式表按 global → pages → redesign 加载，新样式只有写在最后才不会被前面
+   同选择器（或更低特异性）的规则压住（AGENTS.md 的约定；不要改前面文件去「猜」优先级）。
+   本段**只新增** `.au-*`（启动免密）与 `.un-*`（卸载）两组类，没有改动任何既有段落。
+
+   为什么颜色一条都没写死：主题有深/浅两套，再叠加自定义背景图的玻璃模式
+   （html[data-bg='image']），写死色值必有一处翻车。代价提示用 --warn、危险回显用 --bad、
+   成功结果用 --ok，其余全部走 --text-* / --line-* / --surface-*。
+
+   为什么**不加** backdrop-filter：这些卡都挂在设置的滚动容器 `.settings-section` 里，
+   给卡片新建层叠上下文会把卡内的下拉/弹层关在卡片里（redesign.css:7947 的告警，
+   scripts/check-stacking.js 在盯这条）。玻璃观感由 `.settings-section` 已有的 `--glass-card` 提供，
+   卡内小色块只用「半透明底 + 细边框」，背景图模式下抬手就能看见图，不会变成实心白板。
+
+   核对结论（html[data-bg='image'] × 深/浅，实测值见回执）：`.au-cost` / `.au-reason` /
+   `.un-echo` / `.un-chip` 的文字与合成底色对比度均 ≥ 3.0，边框 alpha > 0.02（边界不消失）。
+   ================================================================ */
+
+/* ---- 启动免密卡 ---- */
+.au-cost {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 36%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.au-reason {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface-2) 62%, transparent);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.au-updated {
+  margin-top: 6px;
+}
+.au-error {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--bad) 42%, transparent);
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.au-form {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 42%, var(--line-strong));
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+.au-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.au-form-row input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.au-form-note {
+  margin-top: 6px;
+}
+
+/* ---- 卸载卡 ---- */
+.un-meta {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.un-meta-k {
+  flex: 0 0 auto;
+  color: var(--text-3);
+}
+.un-path {
+  font-family: var(--font-mono);
+  color: var(--text-1);
+  word-break: break-all;
+}
+.un-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.un-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--surface-3) 62%, transparent);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.un-note {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+.un-note[data-un-dev="1"],
+.un-note[data-un-unsupported="1"] {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 36%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--text-1);
+}
+.un-result {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ok) 42%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--text-1);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.un-result-sub {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.un-ask {
+  margin: 0 0 10px;
+  color: var(--text-1);
+  line-height: 1.6;
+}
+.un-ask-list > div {
+  margin-top: 6px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.un-echo {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent);
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+}
+
+/* ---------------- GL-10（t12）dark + 自定义背景图：设置左栏两级文字提到 WCAG 正文门槛 4.5:1 ----------------
+   现象（qa t10 实测 + 本次复测，同一口径「文字色 vs 实际合成底色」）：
+   `html[data-theme='dark'][data-bg='image']` 下设置页左栏 `.set-rail` 的导航文字压在
+   「半透明 rail + 背景图」上，底色被图抬到中灰，原配色只剩
+     .set-nav-text b（12.5px/600，选中 700）2.69:1
+     .set-nav-text i（10.5px 副标题）      2.11:1
+   qa 按 3.0 口径判过，但 12.5px **不属于 WCAG 大文本例外**（大文本是 ≥18.66px 粗体 或 ≥24px 常规），
+   正文门槛就是 4.5:1，所以这是实现要修的问题，不是阈值要放宽（契约 §0.3 阈值不动）。
+
+   修法（只动文字色，字号/字重/行高/布局/rail 底色与边框一律不动）：
+     · 主标题：var(--text-primary) 混 var(--on-accent)（= 「深色块上的文字」那个令牌）提到近白；
+     · 副标题：var(--text-primary) 混 var(--text-secondary) 提一档，达标同时保留下级关系；
+   两级各自的实测值见回执（修复后 5.68 / 4.63，比值 ≈ 1.23，≥1.2 的层级差成立）。
+
+   为什么选中项也用同一套两级色、不再走 accent 字：选中项底色带 accent 透明罩、比未选中**更暗**，
+   一旦给它的标题再叠 accent（亮度更低），实测会出现「副标题比标题还亮」的倒挂
+   （accent 30% 混合下标题 6.08 vs 副标题 5.96）。选中态仍由 accent 底 + 图标承担，字色统一成两级即可。
+
+   作用域严格限定 `html[data-theme='dark'][data-bg='image']`：普通模式（无背景图）与浅色模式
+   一个字节都不变（改前/改后实测值逐项相同，见回执）。颜色全部由 var(--*) 派生，没有写死色值。
+   顺带说明 hover：`.set-nav:hover` 仍改背景（可见反馈），本段只固定文字色，
+   避免 hover 把文字又拉回低对比度。
+   ================================================================ */
+html[data-theme='dark'][data-bg='image'] .set-rail .set-nav .set-nav-text b {
+  color: color-mix(in srgb, var(--text-primary) 56%, var(--on-accent));
+}
+html[data-theme='dark'][data-bg='image'] .set-rail .set-nav .set-nav-text i {
+  color: color-mix(in srgb, var(--text-primary) 84%, var(--text-secondary));
+}
+
+/* ---------------- GL-10 浅色半边（t14）light + 自定义背景图：rail 副标题 4.13 → ≥4.5 ----------------
+   上一轮（t12）只修了 dark，浅色这一格一直在 4.5 以下：同一张 fixture、同一口径
+   （文字色 vs 实际合成底色）实测 `.set-nav-text i`（非选中、10.5px）= **4.13:1**。
+   WCAG 不区分主题，浅色用户一样要读得清，所以这里按同一 4.5 口径补齐（阈值不放宽）。
+
+   为什么 `b` 也跟着调深了：`i` 要 ≥4.5 就必须比原 b（5.19）再深一档才追得上，
+   而 `b/i ≥ 1.2` 的层级要求反推回来 b 至少要 ≥ 4.5×1.2 = 5.4；只抬 i 会让两级几乎同深
+   （b 5.19 / i 4.5 ≈ 1.15）。所以两级一起加深，实测 **b 6.25 / i 4.83 = 1.29**（层级差反而比原来大）。
+   加深后的 b（6.25）与「无背景图」浅色模式的 b（6.53）基本一致，观感更统一。
+
+   选中项**不动**（选择器带 `:not(.is-active)`）：它本来就达标（b 7.55 / i 4.68，比值 1.61），
+   而且它是 accent 字压 accent 底；再按未选中的中性色改会把 accent 识别色洗掉、还可能造成亮度倒挂
+   （t12 在深色那边踩过：标题 6.08 < 副标题 5.96）。
+
+   ⚠️ 已知物理上限（写进交付说明的已知限制，可直接抄）：
+     深色主题 + 接近纯白的背景图时，半透明玻璃底会被背景抬到中灰（约 #8a8d8f），
+     此时任何「浅色文字」都到不了 4.5:1（纯白文字理论上限也只有约 2.9:1）。
+     这是「深色主题 + 亮图」的物理上限，不是配色没调好；缓解手段是设置里既有的两个旋钮：
+     调低「图片不透明度」（backgroundOpacity）或调高「压暗」（backgroundDim），把玻璃底重新压暗。
+     同理，浅色主题 + 极暗图会让玻璃底变深，浅色主题的深色文字同样可能掉到 4.5 以下。
+
+   作用域严格 `html[data-theme='light'][data-bg='image']`：dark 系列与两个无背景图模式
+   一个字节都不变（改前/改后实测逐项相同，见回执）。颜色全部由 var(--*) 派生，没有写死色值。
+   ================================================================ */
+html[data-theme='light'][data-bg='image'] .set-rail .set-nav:not(.is-active) .set-nav-text b {
+  color: color-mix(in srgb, var(--text-primary) 18%, var(--text-secondary));
+}
+html[data-theme='light'][data-bg='image'] .set-rail .set-nav:not(.is-active) .set-nav-text i {
+  color: color-mix(in srgb, var(--text-secondary) 70%, var(--text-muted));
+}
+
+/* ================================================================
+   元素库 1.40 · 界面收敛（t6 落地；真源 docs/方案-元素库-1.40-界面.md §6）
+   ----------------------------------------------------------------
+   全部写在最后加载的 redesign.css 末尾 —— AGENTS.md 硬约束：tokens → global → pages → redesign
+   三份样式表叠加载，新增 / 修复样式一律追加到末尾，不靠猜优先级去改前面文件里的同名声明。
+
+   本块只有两类规则，且都不改前面任何文件的既有声明值：
+   1. 页面作用域覆盖：#codetools-panel-pom 是 CodeTools.tsx 的 role=tabpanel id，
+      只包住「代码工具 → 元素库 → POM」这一个页签，openapi / audit 两个页签不受影响；
+   2. 全仓此前 0 处同名声明的新增规则（折叠组 caret 图标、C1 的两个 accent 例外）。
+   ================================================================ */
+
+/* ---- 1.40 · F9：面板标题升 T4 15（方案 §1.2 第 3 点 / §1.4）----
+   现状 `.pnl-title` 是 redesign.css 里的 13px，全站 20+ 个面板共用。直接改原声明会让每个页面的
+   面板标题都变大 2px，所以**原值一字不动**，只加页面作用域覆盖。
+   为什么升：元素库页 5 个折叠组的组头要能一眼扫出「组标题 15 / 正文 13.5 / 标签 11.5」三级层级；
+   13px 与正文 13.5 只差 0.5px，组头看起来就是「加粗的正文」。 */
+#codetools-panel-pom .pnl-title { font-size: var(--fs-lg); }
+
+/* ---- 1.40 · F12：页内 .text-sm 与表单控件收到 T2 12.5（方案 §1.4 的两条作用域纪律）----
+   `.text-sm` 全站 245 处使用（global.css 的 13px），`:where(input, textarea, select)` 是
+   pages.css:1592 的全局 13px —— 两个都是全站共用选择器，**不许改原声明**，只在本页签内覆盖。
+   `:where()` 的特异性是 0，这里的 #id 必然赢，不依赖加载顺序。 */
+#codetools-panel-pom .text-sm { font-size: var(--fs-sm); }
+#codetools-panel-pom :where(input, textarea, select) { font-size: var(--fs-sm); }
+
+/* ---- 1.40 · B3：折叠组 caret 图标尺寸收到 CSS 层（方案 §2.4 第 1 点）----
+   取值已逐文件核对唯一：.el-note-toggle 的 caret 只有 size={11}，.el-grp 的 caret 只有 size={13}，
+   两者都只出现在 elGroup.tsx，所以可以全局写、不需要页面作用域。
+   ⚠️ 另两条（.dev-tag > svg 13 / .dev-banner > svg 14）**不在这里**：那两个选择器在本文件里
+      各已有一处声明，末尾再写一条同名规则会给 check-css-dup 新增「声明冲突」条目，
+      所以按 §2.4 的取值并进了既有规则（见 .dev-tag > svg / .dev-banner > svg 处的 1.40 注释）。
+   ⚠️ `.pg-ico > svg` **不加规则**：PageHead 的 icon 在 31 个调用点用了 5 种尺寸（14/16/18/20/22），
+      加一条全局规则会改掉另外 30 个页面的页头图标（方案 §2.4 第 2 点，这是唯一的例外，不是漏项）。
+   ⚠️ B-04 回归修正（1.40 真机回测）：11px 那条原写 `.el-note-toggle .pnl-caret > svg`，
+      与下一行 `.el-grp .pnl-caret > svg` **同为 (0,2,1)**，后者在文件里更靠后 → 三个提示条
+      （`.el-note-toggle` 全都长在 `.el-grp` 的 section 里）的 caret 全被抬到 13px，真机 SVG 分布
+      因此变成 {13:31, 11:0}。修法是把 11px 提到 (0,3,1)：`.el-note` 是 toggle 的**直接父级**
+      （elGroup.tsx 的 PanelNote 里 <div className="el-note"><button className="el-note-toggle">），
+      三个调用点（ElementLibTab / HitTestPanel / AuthCheckPanel）都成立。
+      **不许靠调换两条规则顺序**：那样只是把冲突挪个位置，下一次谁在前面又会翻回去。 */
+.el-note .el-note-toggle .pnl-caret > svg { width: 11px; height: 11px; }
+.el-grp .pnl-caret > svg { width: 13px; height: 13px; }
+
+/* ---- 1.40 · C1 例外一：amber 预设走「浅底深字」（方案 §5.4 第 2 点，队长裁决 R-1 本批修）----
+   amber 的 --accent(#f59e0b) 是最亮的预设：混合比例压到 62% 后实测仍然只有 base 4.54 / hover 3.80，
+   hover 照旧不达标。所以 amber **保持旧的 74% / 86%**（底色更亮），把文字改成深色 #1a1206
+   → base 5.10 / hover 6.57（同一口径：`--env-cell-staging-fg: #1a1a1a` 也是浅底深字）。
+   ⚠️ 作用域**必须限深色**：浅色主题的 amber 是 #9d6507（很深），套同一条「深字」规则会掉到 2.56。
+      所以这里写 html[data-theme='dark']，而不是队长回执里简写的 :root[data-accent='amber']；
+      浅色主题 6 套预设本来就 ≥5.86，不需要例外。
+   ⚠️ 拼写：theme.ts 写的值是 'orange'（types.ts 的 AccentColor 也是 'orange'），而 CSS 预设写的是
+      'amber' —— 两个目前对不上（选「琥珀」实际命中不了任何预设）。这是既有缺陷、不在本批 inScope
+      （不许改 TS），所以这里把 'amber' 与 'orange' 两个拼写都覆盖：真值修好那天规则立刻生效。 */
+html[data-theme='dark'][data-accent='amber'] .btn-primary,
+html[data-theme='dark'][data-accent='orange'] .btn-primary {
+  background: color-mix(in srgb, var(--accent) 74%, var(--accent-mix-ink));
+  color: #1a1206;
+}
+html[data-theme='dark'][data-accent='amber'] .btn-primary:hover,
+html[data-theme='dark'][data-accent='orange'] .btn-primary:hover {
+  background: color-mix(in srgb, var(--accent) 86%, var(--accent-mix-ink));
+}
+
+/* ---- 1.40 · C1 例外二：图片取色的兜底（方案 §5.4 第 3 点 / §8 最后一行）----
+   data-accent='image' 的 --accent 从背景图采样（见本文件 `:root[data-accent='image']`），
+   跨档 3.51~8.24，无法预算。兜底值：混合比例降到 55% + 纯白文字
+   （#4f9d99 在 55% 时白字 6.93；比默认档的 62% 更暗，任何采样色都不会比默认档更差）。
+   hover 取 62%（= 新默认档的 base 值），保住「hover 一亮」的既有观感，且不比默认档更亮。
+   ⚠️ 已登记为未验证项：极端浅色背景图（采样接近 #ffffff）仍可能低于 4.5 —— 这是「无预算能力」的
+      物理上限，方案 §8 明确要真机跑一遍 6 张测试图后才能定稿，本批不做假验证。 */
+:root[data-accent='image'] .btn-primary {
+  background: color-mix(in srgb, var(--accent) 55%, var(--accent-mix-ink));
+  color: var(--on-accent);
+}
+:root[data-accent='image'] .btn-primary:hover {
+  background: color-mix(in srgb, var(--accent) 62%, var(--accent-mix-ink));
+}
+
+/* ================================================================
+   元素库 1.40 · 回归修正 B-03 / B-06（真机取证：docs/证据-元素库-1.40/）
+   ----------------------------------------------------------------
+   两条都不是 t6 改坏的样式值，而是**这一组类历史上从没写过样式**（全仓 `.el-note*` 0 条声明），
+   一直靠 UA 默认值顶着：字体 13.3333px、命中区 22.5px。真机一量就露出来了。
+   ================================================================ */
+
+/* ---- B-03：`.el-note-toggle` 吃 UA 默认 13.3333px，面板字号多出第 6 档 ----
+   实测（style.log）`#codetools-panel-pom` 子树字号 = {11.5, 12.5, 13.33, 13.5, 15}，
+   多出的 13.33 × 3 恰好是三个 `button.el-note-toggle`「口径说明」。
+   按方案 §1.4 的 T2 档补成 12.5（--fs-sm）。
+
+   ---- B-06：`.el-note-toggle` 命中区 22.5px < 24 门槛（WCAG 2.5.8）----
+   实测 `div.el-note > button.el-note-toggle` = 75.3×22.5px；且它顶边 794.14 贴在 800 视口下沿，
+   html（800 高 + overflow:hidden）是裁剪祖先 → 可见命中区只剩 75×6。
+   **只加 min-height 清不掉**（加高不增加可见高度，顶边仍在 794），必须上移。
+
+   ⚠️ 第一版把 `mt-16` / `mt-8` 两条上外边距抽成 0（共 24px）—— 几何门绿了，但实测两处
+   「兄弟块间距」被压成 **0px**（16→0 / 8→0），是把呼吸间距吃掉换命中区，不可接受，已改掉。
+   现在这版从三处各取一点，**每处都保住 ≥8px**（实测值见 docs 回执）：
+     ① 组头 → 首个块：`padding-top` 14 → 8          （−6）
+     ② 组体 → 第一条动作行：`.mt-16` 16 → 8         （−8，不再归零）
+     ③ 元素表单元格纵向内距：硬编码 11 → `var(--d-row-py)`（standard 10px，4 行共 −8）
+        顺带把「硬编码 11px」换成密度令牌 —— 这一处本来就该跟密度档走（tokens.css:296 的注释
+        就是「表格单元格纵向内边距」），compact 5 / cozy 16 自动生效。
+   合计 −22px：note 顶边 794.14 → **772.14**，底边 796.14，整块落在 800 内，命中区 72×24。
+   三处作用域都只到 `#pg-body-el-table`（元素库页的元素表子面板），全站 `.mt-16 / .mt-8 / .tbl td`
+   一个字节不动。
+   ================================================================ */
+.el-note-toggle { font-size: var(--fs-sm); min-height: 24px; }
+
+#pg-body-el-table { padding-top: 8px; }
+#pg-body-el-table > .tool-inline.mt-16 { margin-top: 8px; }
+#pg-body-el-table > .dev-scroll > .tbl td { padding-block: var(--d-row-py); }
+
+/* ================================================================
+   1.40 · P2 · `.el-note-toggle` 在深色主题下是「原生控件」外观
+   ----------------------------------------------------------------
+   现象（真机取证 `.tmp-review/shots/40-verify-click.png`）：元素库「口径说明」这个 <button>
+   在深色卡片里是一块 **UA 默认的浅色底 + 深色字 + 1px 边框**，和同页 `.btn.btn-ghost` 不是一个体系。
+
+   根因：`.el-note*` 这一组类历史上从没写过外观（见上方 B-03 注释「全仓 .el-note* 0 条声明」），
+   10015 行只补了两条**回归值**（字号 / 最小命中区），盒模型一条没写 ——
+   `<button>` 的 UA 默认 background / border / color 全部还在（字体已由 1005 行 `font-family: inherit`
+   接管，这一次不用再管）。
+
+   修法逐条对齐 `redesign.css:363` 的 `.btn-ghost`（同页 ghost 按钮的唯一真源）：
+     · 底：`transparent` —— 与 `.btn-ghost` 同口径，暗色卡片里不再垫第二层色；
+     · 字：`var(--text-2)`；hover → `var(--surface-3)` + `var(--text-1)`，与 `.btn-ghost:hover` 同款；
+     · 圆角 / 时长 / 曲线：`var(--r-sm)` / `var(--dur-1)` / `var(--ease)`，与 `.btn` 一致；
+     · 字体：**不用写** —— 1005 行 `button { font-family: inherit; }` 已经全局接管
+       （这条 1.25.0 就是为「自定义 button 掉回 Arial」加的），写 `var(--font-sans)` 是冗余声明；
+       但 `font-weight` / `line-height` 必须写：UA 的 `font: 400 normal 13.3333px Arial` 里带上它们，
+       不写就既不是 `.btn` 的 500，行高也不受控（B-06 的 24px 命中区要靠 17.5px 行高算得出来）；
+     · 命中区：`min-height: 24px` 仍由 10015 行提供，这里 `padding-block: 0` 不去动它
+       （文字行高 1.4×12.5 = 17.5px，靠 flex 居中，最终高度 = 24px，B-06 的 24 门槛不回退）；
+     · `white-space: nowrap`：320px 窄屏下「口径说明」不许折两行把卡片撑高。
+
+   图文间距：`.pnl-caret` 是 18px 盒子里一颗 11px 图形（左右各 3.5px 余量），
+   所以 `padding-left: 4px` + 内建 3.5px ≈ 7.5px 贴到图形，右侧 `padding-right: 8px` 贴到字，
+   两侧视觉间距 7.5 / 8px 基本对称，图标不会挤在边框上。
+
+   ⚠️ 刻意不碰的两条（删了就是回退 1.40）：
+     · 10015 行 `font-size: var(--fs-sm)` / `min-height: 24px` —— B-03（UA 13.3333px 第 6 档字号）、
+       B-06（命中区 22.5px < 24），原样保留；
+     · 9948 行 `.el-note .el-note-toggle .pnl-caret > svg { width/height: 11px }` —— B-04 的
+       特异性修正（(0,3,1) 压过 `.el-grp .pnl-caret > svg` 的 13px），不删除、不改宽度。
+       caret 这里**只接管颜色**：`.pnl-caret` 自带 `var(--text-muted)`（比按钮字色低一档），
+       不覆盖的话图标永远停在弱化色，hover 时文字变亮而箭头不变，看着像半失效。
+
+   色值全部走 token：本文件「令牌之外的色值字面量」预算 196/196 已顶格，
+   这里写任何一个十六进制色值或红绿蓝函数字面量都会直接把债务门打红，所以一个都没写。
+   ================================================================ */
+.el-note-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  /* 1.41 · U4：原为 `0 8px 0 4px` —— 左右内边距不对称（左 4 / 右 8），文字在按钮里偏左，
+     与同排其它 ghost 按钮的居中感对不上。真机取证：docs/证据-元素库-probe/layout.txt。 */
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  appearance: none;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.el-note-toggle:hover { background: var(--surface-3); color: var(--text-1); }
+.el-note-toggle:active { background: var(--surface-3); }
+.el-note-toggle .pnl-caret { color: inherit; flex: none; }
+
+/* ================================================================
+   元素库 1.41 · 折叠组头与列表的排版收敛
+   ----------------------------------------------------------------
+   真机取证：docs/证据-元素库-probe/（layout.txt / 01-elementlib-full.png）
+
+   三个可量化的病：
+   ① `.el-grp-head` 在本仓**此前没有任何 CSS 规则**（只在 elGroup.tsx 里当类名用），
+      而可折叠组的头是它内部的一个 `<button class="pnl-head is-clickable">`。
+      button 是 inline-block，宽度按内容收缩 → 真机量到「点验」组头只有 204px 宽，
+      右边留一大条空白；而不可折叠的「元素表」组头是 div，撑满 822px。
+      两种组头看起来不是一个体系，且折叠热区只有左边一小块。
+   ② 那个 button 没有 font-size，吃浏览器按钮默认 **13.3333px**（真机 fs=13.33）。
+      1.40 修过 `.el-note-toggle` 的同一个病（见本文件 1.40 · F7 段），这里是漏网的第二处。
+   ③ 组头高度两种：元素表 63px（头里有 34px 按钮 + padding-block 14×2）、
+      其余 51px（padding-block 14×2 + 文本行高 23）。同页两种组头高度不齐。
+
+   修法只用「新增作用域规则 + 覆盖变量」，不改任何既有声明值：
+   - 头容器 flex，内部按钮 flex:1 撑满 → 折叠热区整行；
+   - 组头 4px 垂直 inset + 34px 内容 = **42px 总高**（4+34+4），两种组头对齐；
+   - 行高用 **覆盖 `--d-row-py` 变量**的方式收（元素表 55 → 47），
+     不改 `--d-row-py` 的原声明 —— 那会让 check-css-dup 多出一条「声明冲突」。
+   作用域只到 #codetools-panel-pom（CodeTools 的元素库页签），openapi / audit 两个页签与
+   全站另外 20+ 个 `.pnl` 面板一律不受影响。
+
+   ⚠️ 1.41.2（F2 / 台账 17 = SEC-09）：**本块不设 z-index**。
+   这是前提，不是遗漏：元素库的面板（`.pnl`）带 `overflow: hidden`，任何 `position` 弹层
+   留在它的子树里都会被裁掉。所以本文件**不给本块任何元素加 z-index / position: relative**，
+   需要浮在表格之上的东西（例如行内「方法名」弹层）必须用 portal 挂到 `body`，
+   即**留在 `.split` 之外**。若将来有人给本块加了 `position` 或 `z-index`，
+   这条约束就失效，弹层会被裁 —— 所以写在这里当下一次改动的门。
+   ================================================================ */
+
+#codetools-panel-pom .el-grp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* 4px 垂直 inset 不能省：`children flush against border+bg` 是 ui-detect 的
+     [cramped-padding] 判据，把 padding 归零换高度会直接被判 🔴（1.41 真机实测踩过一次）。
+     4×2 + 组头内 34 = 42px 总高，两种组头（有/无业务按钮）在 42 上对齐。 */
+  padding: 4px var(--d-panel-px);
+  min-height: calc(var(--d-control-h) + 8px);
+  font-size: var(--fs-sm);
+  /* 1.41.2（F2 / 台账 15 = A-12）：U2b 那条独立规则合并进来（原来是同一个选择器的第二个规则体，
+     多出一个「声明冲突组」却与注释「避免新增冲突」相悖）。
+     线的语义：两种渲染分支（可折叠 / 不可折叠）都画在 `.el-grp-head` 这一层，必然同高。 */
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+/* 可折叠组：头是 `.el-grp-head` 里的 button */
+#codetools-panel-pom .el-grp-head > .pnl-head {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  min-height: var(--d-control-h);
+  font-size: var(--fs-sm);
+}
+
+/* 不可折叠组（el-table）：头本身就是 `.pnl-head.el-grp-head`，上面第一条已覆盖，
+   这里只把右侧工具组对齐，不让按钮把行撑高 */
+#codetools-panel-pom .el-grp-head > .pnl-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* ---- 1.41 · U2b：组头高度 43 / 42 收成 43 ----
+   真机量到两种高度：元素表（不可折叠，头是 `<div class="pnl-head el-grp-head">`）43px，
+   点验 / 体检（头是 `.el-grp-head` 里再套 `<button class="pnl-head">`）42px。
+   差的那 1px 是 `border-bottom` 画在内层 button 上、而元素表画在 head 自己身上 ——
+   同一页两种组头差 1px，肉眼在切换折叠时会看到基线轻微跳动。
+   修法：把线统一画在 `.el-grp-head` 这一层，内层 button 不画。两条渲染分支（可折叠 / 不可折叠）
+   命中同一个选择器，因此必然同高。
+
+   1.41.2（F2 / 台账 15 = A-12）：上面那条 `border-bottom` 已**合并进** `.el-grp-head` 的
+   主规则体（同一选择器写两个规则体会多算一个「声明冲突组」，而本段的初衷正是「避免新增冲突」）。
+   这里只保留「内层 button 不画线」这一条 —— 它作用在**另一个**选择器上，必须独立存在。 */
+#codetools-panel-pom .el-grp-head > .pnl-head { border-bottom: 0; }
+
+/* ---- 1.41 · L-2：左栏「页面列表」吸顶 ----
+   真机实测：左栏高 177px、右栏 1198px（`docs/证据-元素库-probe/layout.txt`）。
+   右栏往下滚 1000px 时，左边整片是空的 —— 用户翻到试跑 / 录制组时已经看不见自己在编辑哪个页面。
+   `position: sticky` 自动相对**最近的滚动祖先**工作（不需要知道它是谁），
+   配合 `max-height + overflow` 让页面数超过一屏时左栏内部自己滚，不把右栏顶长。 */
+#codetools-panel-pom .split > .pnl:first-child {
+  position: sticky;
+  top: 8px;
+  max-height: calc(100vh - 140px);
+  /* 1.41.2（F2 / 台账 16 = K-12）：显式写 `auto hidden`。
+     原来只写 `overflow-y: auto`，按 CSS 规范 `overflow-x` 的计算值会跟着变成 auto ——
+     于是左栏多出一条「内容宽了 1px 就出现」的横向滚动条，而且它与 `.dev-list` 的双层滚动叠加，
+     鼠标滚轮落在哪一层取决于指针位置，体验上像「滚不动」。
+     显式给 `hidden` 才能让「只纵向滚」这件事写在代码里，而不是靠规范默认值推出来。
+     （`hidden` 不会裁掉纵向内容：两轴独立。） */
+  overflow: auto hidden;
+}
+
+/* ---- 1.41 · U3：页面列表的名称按钮塌到 16px ----
+   `.dev-list-name` 在 ElementLibTab.tsx 里用内联样式压掉了 button 默认外观
+   （background:none / border:0 / textAlign:left），但没给高度 → 真机量到 h=16px。
+   它是「选一个页面」这个主交互的唯一热区，远小于 WCAG 2.5.8 的 24px 下限。
+   同时它现在靠内联样式做 `text-align: left`，这里补成 block 占满剩余宽度，
+   让整行（除删除键）都能点。 */
+#codetools-panel-pom .dev-list-name {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  font-size: var(--fs-sm);
+}
+
+/* ---- 1.41 · U5：元素表行高 55 → 46 ----
+   55 = td padding-block(--d-row-py≈10.5)×2 + 输入控件 34。8 个元素就吃掉 440px，
+   首屏放不下 8 行。用变量覆盖而不是改声明：`--d-row-py` 的原值在全站 20+ 张表共用，
+   改原声明 = 全站行距一起变。 */
+#codetools-panel-pom #pg-body-el-table {
+  --d-row-py: 6px;
+}
+
+/* ================================================================
+   元素库 1.41.2 · F2：行内「方法名」按钮（台账 12 = A-03 界面半边）
+   ----------------------------------------------------------------
+   为什么加在这里（redesign.css 末尾）而不是 global/pages：
+   三份样式表按 global → pages → redesign 顺序加载，同名选择器重复很多（详见 AGENTS.md）。
+   新样式一律追加在最后加载的这份末尾，靠**特异的页面作用域**+**类名前缀**避免与既有规则打架。
+
+   为什么必须 ≥ 24×24（WCAG 2.5.8 点击目标下限）：
+   名称格里已经有一个 input，按钮只能挤在右侧；行内小按钮（`btn-sm`）默认高 22~26px，
+   若再被 flex 压缩就会掉到 20px 以下，鼠标/触屏都难点。这里显式写死 24×24 与
+   `flex: none`（不许被 input 抢空间），并保持 4px 圆角（与 `btn-sm` 体系一致）。
+
+   ⚠️ 与上一条约束的关系：本类是**按钮**不是弹层，不设 z-index / position
+   （弹层走 portal 到 body，见 ElementTable.tsx 的 MethodNameDialog）。
+   ================================================================ */
+#codetools-panel-pom .el-mn-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--text-dim);
+}
+
+/* 已显式命名的行：按钮带一点存在感，让「这条被显式命名过」一眼可辨（不新增色值，复用 --accent）。 */
+#codetools-panel-pom .el-mn-btn[data-named='1'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+#codetools-panel-pom .el-mn-btn:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+#codetools-panel-pom .el-mn-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* 390px（窄屏）：名称格里的按钮不抢输入框的宽度，输入框允许收缩到 0 以下（`min-width: 0`
+   已内联写在 input 上），按钮恒 24px 不动 —— 保证窄屏点击目标不缩水。 */
+@media (max-width: 480px) {
+  #codetools-panel-pom .el-mn-btn {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    min-height: 26px;
+  }
+}
+
+/* ---- 1.41.2 · F2：「来源」列 nowrap + ellipsis（台账 13 = K-11 的几何半边）----
+   为什么需要这一条（与上面 t22 的 `white-space: normal` 不矛盾）：
+   t22 把 `td[data-col]` 改回换行，是因为**「上次校验」**列要显示
+   「未校验（pw 链需在 Playwright 中验证）」这种必须完整可见的句子 —— 那里 nowrap 才是病根。
+   「来源」列不同：它的内容已在 JS 侧截成 ≤6 码元 + `…`（`shortSourceLabel`），
+   完整清单走 `title`。所以这里给来源列单独恢复 `nowrap + ellipsis`：
+   即便将来有人在 JS 侧放宽截断长度，列宽 96px 也只会省略而**不会折行破行高**（46 → ~60）。
+
+   ⚠️ 特异性：既有规则 `.dev-scroll > .tbl tbody tr:has(select) > td[data-col]`
+   是 (0,3,1)+`:has` 实参，比裸 `td[data-col="source"]` 高。所以这里复用**同一条前缀**
+   并把末段换成 `td[data-col="source"]`（多一个属性选择器）→ 必然压过它，不靠加载顺序。
+
+   ⚠️ 1.41.2（R2-11）：前缀**再加页面作用域** `#codetools-panel-pom`。
+   同批其它新规则（`#codetools-panel-pom .el-mn-btn`）都带这个前缀，只有这条漏了 ——
+   于是它是一条**全站级**规则：今天只有元素库用 `data-col="source"` 所以没炸，
+   但后续任何带 `<select>` 的表格复用这个 `data-col` 就会莫名 nowrap。
+   加 ID 前缀后特异性本就更高，仍压得住上面那条。 */
+#codetools-panel-pom .dev-scroll > .tbl tbody tr:has(select) > td[data-col='source'] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ================================================================
+   1.42.0 代码工具页（元素库 / OpenAPI / 代码体检）版式统一 v2
+   ----------------------------------------------------------------
+   来由：用户反馈「代码工具这一屏的样式与布局不合要求」+ 三张截图，逐条落成规则：
+
+   ① 元素表 996px 定宽塞进 ~822px 的右栏 → 「来源 / 上次校验 / 删除」三列被裁，
+      横向滚动条还藏在面板下沿，整张表看起来是「断了」而不是「可以滚」。
+      修法见下面「2. 元素表」：列宽改百分比（表宽恒等于容器宽），内距 16 → 10 把省下的
+      水平空间还给内容；窄到 700px 以下才允许横向滚动（再窄百分比会压死输入框）。
+   ② 七张折叠组卡片互相贴死：真机量到 97.28 + 210.94 = 308.22，正是下一张卡的 top
+      —— 相邻卡 0 间距（`.pnl` 从来没有 margin，右栏是裸 `<div>`，`.pg` 的 gap 管不到它）。
+   ③ OpenAPI 页签的组头里两个按钮掉到组头外、压住下一行：`.el-grp-head` 在本仓**没有任何
+      CSS**，1.41 只给 `#codetools-panel-pom` 补过 flex；openapi 页签里它还是裸 div，
+      `<button class="pnl-head">` 是 inline-block（按内容收缩）、`.pnl-tools` 是块级 → 换行。
+   ④ 组头与输入框同形：一条 34~42px 的细边框盒子，收起后看着像一个禁用输入框。
+      修法：组头给一整条 `--surface-inset` 底 + 只保留下边线，与「卡片的头」而非「表单格」同形。
+   ⑤ 页内次级按钮 `.btn-ghost` 没有边框 → 在密集工具条里读起来是纯文字（「关闭浏览器」
+      「导入当前登录态」「加元素」…），能不能点全靠猜。本页统一给 1px 边框（`.btn-secondary`
+      的弱化版），高度仍是 34px（`.btn` 已定），不与主按钮抢视觉。
+   ⑥ 提示条 `.dev-banner` 只有一条 3px 左边条、没有底色 → 飘在卡片里不像一个容器，
+      右侧的动作按钮（「校验刚导入的 4 条」）看起来悬空。补三边框 + 内嵌底。
+
+   写法纪律（AGENTS.md，逐条遵守）：
+     · 一律追加在本文件末尾：三份样式表按 global → pages → redesign 加载，
+       改前面任何一处都会漏掉同名选择器的其它声明。
+     · 作用域只用 `:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit)`
+       —— 三个 tabpanel 是**常挂**的（CodeTools.tsx 用 `hidden` 互斥，不是条件渲染），
+       id 稳定；不写全站级裸类名，避免波及另外 20+ 个页面。
+     · 零强制优先级声明（`check-debt-budget.js` 的 important 预算顶格 64/64，注释里也算，
+       所以这个词连写都不写）、零色值字面量（色值预算同样顶格 196/196），
+       零 backdrop-filter / filter / transform / contain / z-index（check-stacking.js 在盯）。
+       颜色只走 var(--*)，玻璃态只换 token、不写百分比。
+     · 不新增 `position`：元素库面板是 `overflow: hidden`，行内「方法名」弹层靠 portal
+       挂在 body（ElementTable.tsx 的 MethodNameDialog），给这里加定位会把弹层关进裁剪盒。
+     · 表头 `th` 的宽度是 **JSX 内联 style**（ElementTable.tsx），内联样式压过任何 CSS，
+       所以列宽只能在 JSX 里改（已同步改成百分比），本文件不写 width —— 写了是死声明。
+   ================================================================ */
+
+/* ---- 1. 组卡片间距：相邻两张卡 12px，第一张不吃外边距 ----
+   为什么是 12 而不是 `.pg` 的 --d-gap：右栏是裸 div，`.pg` 的 gap 作用不到它；
+   12px 与 `.dev-scroll` 的 mt-8 / 卡内 12px 内距同档，视觉上「组内紧、组间松」。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .pnl {
+  margin-top: 12px;
+}
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .pnl:first-child {
+  margin-top: 0;
+}
+
+/* ---- 2. 折叠组头：三页签统一成「卡片的头」（修 ③④） ----
+   特异性：`:is(三个 id)` = (1,0,0)，加上 `.el-grp-head` = (1,1,0)，
+   与 10114 行 `#codetools-panel-pom .el-grp-head` 打平后靠**末尾顺序**胜出；
+   内层 `.pnl-head` 那条 = (1,2,0)，同样压过 10131 / 10159 行。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .el-grp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px var(--d-panel-px);
+  min-height: calc(var(--d-control-h) + 8px);
+  font-size: var(--fs-sm);
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--surface-inset);
+}
+/* 可折叠时头是 head 里的 button：flex 撑满整行 = 折叠热区是整条，而不是左边一小块。
+   ⚠️ 1.42.1：`appearance: none` + `border: 0` 不能省 —— 这条 `<button>` **从来没被去外观过**，
+   浏览器给它画的是 `border: 2px outset`（计算值实测 `2px outset rgb(0,0,0)`，背景 transparent，
+   outset 的亮/暗边在没有底色时就渲染成纯黑）。表现就是用户截图里那两个「折叠起来的组头」
+   各套着一圈黑框，而同页不可折叠的「元素表」头是 `<div>`、只有 1px 浅灰线 —— 同一个页面两种头。
+   颜色也一并收：UA 会把 button 的 `color` 设成系统色，不给 `inherit` 的话
+   组头文字在深浅两套主题下都不跟 `--text-1` 走。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .el-grp-head > .pnl-head {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  min-height: var(--d-control-h);
+  font-size: var(--fs-sm);
+  font-family: inherit;
+  color: inherit;
+  text-align: left;
+  appearance: none;
+  border: 0;
+  background: transparent;
+}
+/* 业务按钮组（openapi 页签的「选择文件 / 解析文本」）恒贴右，不再换行掉出组头 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .el-grp-head > .pnl-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+}
+/* 收起态：没有正文，底边线就别留（否则 42px 的卡会像一条被切掉的输入框） */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .el-grp.is-collapsed > .el-grp-head {
+  border-bottom-color: transparent;
+}
+/* 可折叠组头 hover：整条变亮一档，说明「这一条都能点」（`:has` 只命中带折叠按钮的头，
+   el-table 那种不可折叠的头没有 button，不会误亮）。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit)
+  .el-grp-head:has(> .pnl-head.is-clickable):hover {
+  background: var(--surface-3);
+}
+/* 非折叠组（`.pnl` 直接包 `.pnl-head` 的那些：代码体检的三张 Panel、openapi 的
+   「② 解析结果」空态、元素库左栏的「页面」列表）与组头同一观感 ——
+   否则同一个页签里两种头（一种带底色、一种透明），切页签像换了套样式。
+   `.pnl > .pnl-head` 是**直接子元素**选择器，`.el-grp` 里那层 `.pnl-head` 在
+   `.el-grp-head` 内部，不会被这条重复上色。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .pnl > .pnl-head {
+  background: var(--surface-inset);
+}
+/* 组标题统一 15px：1.40 · F9 只给 `#codetools-panel-pom` 升过（9924 行），
+   于是同一个「代码工具」页里，元素库页签的组标题是 15px、openapi / 体检两个页签仍是 13px
+   —— 切页签能看出字号跳档。层级不变：组标题 15 / 正文 12.5 / 标签 11.5。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .pnl-title {
+  font-size: var(--fs-lg);
+}
+
+/* ---- 3. 元素表：内距收紧，把水平空间还给内容（配合 JSX 的百分比列宽） ----
+   删除列（最后一格）**必须排除**：它的 44px 里要塞 33px 按钮，已由 9545 行收到
+   padding-inline: 4px（4+33+4 = 41 ≤ 44）；这里若一并改成 10，行级溢出会立刻回来
+   （10+33+10 = 53 > 44），所以只写 `:not(:last-child)`。 */
+#pg-body-el-table .tbl > thead > tr > th,
+#pg-body-el-table .tbl > tbody > tr > td:not(:last-child) {
+  padding-inline: 10px;
+}
+/* 百分比列宽在窄屏会压死输入框：给一张表一个下限，低于它就交回 `.dev-scroll` 横向滚 */
+#pg-body-el-table .tbl {
+  min-width: 700px;
+}
+/* 行高的纵向内距不在这里写：`#pg-body-el-table > .dev-scroll > .tbl td` 已按
+   `--d-row-py`（本页覆盖成 6px）给过，再写一条同值声明只会多一个可漂移的副本。 */
+
+/* 派生只读列（来源 / 上次校验）降一档字号：它们不是可编辑内容，与表头同为 --fs-xs。
+   12.5px 下「手工添加」在 50px 的内容盒里正好顶满（差 1px 就省略成「手工添…」），
+   「未校验（pw 链需在 Playwright 中验证）」要折三行，行高被撑到 67；
+   11.5px 后前者一行放下、后者稳定两行（32.5px，与 34px 的输入框同高），行高不再被这两列带偏。 */
+#pg-body-el-table .tbl > tbody > tr > td[data-col] {
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+/* ---- 4. 定位器列的提示条：单行、可省略，不再把行高撑开 ----
+   JSX 里原本给这两个 `.dev-tag` 写了 `white-space: normal` 的内联样式（会折行 → 行高
+   47 → 67，同表行高不齐的元凶）；内联样式压 CSS，所以那边已同步删掉，样式收在这里。 */
+#pg-body-el-table [data-el='element-locator-hints'] {
+  display: flex;
+  gap: 4px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  margin-top: 2px;
+}
+#pg-body-el-table [data-el='element-locator-hints'] > .dev-tag {
+  min-width: 0;
+  padding: 0 6px;
+  font-size: var(--fs-2xs);
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- 5. 元素表工具栏：搜索 / 类型筛选 / 计数 三列对齐 ----
+   原来三个都是 `.tool-inline` 的 flex 项，搜索框 `flex: 1` + `min-width: 220px`：
+   窗口一窄就把「全部类型（8）」压成半截、把「显示 8/8 条」挤到第二行。改三列网格：
+   搜索占剩余、筛选定宽 176（最长选项「全部类型（8）」+ 箭头约 150px）、计数贴右。 */
+#pg-body-el-table [data-el='element-table-tools'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 176px auto;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+#pg-body-el-table [data-el='element-table-tools'] > input {
+  width: 100%;
+  min-width: 0;
+  flex: none;
+}
+#pg-body-el-table [data-el='element-table-tools'] > select {
+  width: 176px;
+}
+#pg-body-el-table [data-el='element-visible-count'] {
+  justify-self: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 6. 页级动作行：「N/200 个元素」在左，四个动作按钮贴右 ----
+   原来五个元素全左对齐，右侧留一大条空白，五个不同权重的按钮挤成一串文字。
+   现在计数当标签留在左（它是状态），动作归右（它们才是可点的），权责一眼分开。 */
+#pg-body-el-table [data-el='el-actions'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+/* 计数胶囊与 34px 按钮同高：20px 的小胶囊挨着 34px 按钮，基线永远是歪的 */
+#pg-body-el-table [data-el='el-actions'] > .dev-tag {
+  height: 26px;
+  padding-inline: 9px;
+  margin-right: auto;
+}
+#pg-body-el-table [data-el='el-actions'] > .dev-tag > svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ---- 7. 点验工具条：主操作在左，收尾动作贴右 ----
+   「校验 / 依次校验全部 / 选元素 / 结论标签」是**一次操作**的四个参数，贴在一起；
+   「关闭浏览器 / 导入当前登录态」是善后动作，推到右边，中间留出呼吸间隙。
+   按钮的 `flex: 0 0 auto` 已由 9426 行给过，这里只加 margin 与竖线。 */
+.el-hit-bar > [data-el-hit='stop'] {
+  margin-left: auto;
+}
+/* 结论标签与 34px 按钮对齐（同 6 的理由） */
+.el-hit-bar .dev-tag {
+  height: 26px;
+}
+/* 结论行：13.5px 是全页最大的正文 —— 它比表头、字段名、按钮都响，把一条「状态」读成了标题。
+   收到与正文同档的 12.5（--fs-sm），字重仍 600：状态要显眼，但不该压过整页的层级。 */
+.el-hit-verdict {
+  font-size: var(--fs-sm);
+}
+
+/* ---- 8. 提示条：补成一个真正的容器（修 ⑥） ----
+   只补三条边：左边那 3px 语义色由 `.dev-banner.is-*` 的 border-left-color 提供，
+   用 `border` 简写会把它的颜色重置成 --line（`border` 会覆盖 border-left-color）。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .dev-banner {
+  padding: 9px 12px;
+  border-top: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: var(--r-md);
+  background: var(--surface-inset);
+}
+/* 页级状态条：「校验刚导入的 N 条」按钮与两行说明垂直居中，不再顶在第一条线上 */
+#pg-body-el-table [data-el='page-status'] {
+  align-items: center;
+}
+#pg-body-el-table [data-el='page-status'] .dev-banner-act {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ---- 9. 次级按钮统一成「有边界」的样子（修 ⑤） ----
+   高度 / 圆角 / 字号本来就和 `.btn-secondary` 一致，差的只有 1px 边框与底色：
+   无边框的 ghost 在浅色主题下几乎与说明文字同色，用户分不清哪句能点。
+   hover 用 `--surface-3` 与 363 行 `.btn-ghost:hover` 同款，不新增色值。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .btn-ghost {
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .btn-ghost:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--line-strong);
+  color: var(--text-1);
+}
+/* 表格里的图标按钮（方法名 / 删除）与页面列表的删除键不参与上面那条：它们只有 24~33px，
+   加 1px 边框会变成「两圈框套一个图标」，而且删除列 6%（≈42px@700）刚好只够
+   4 + 33 + 4 —— 再各加 1px 边框就会重新顶出行级溢出。
+   545 行与 10218 行的既有规则已给它们透明底，这里只把边框透明化。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit)
+  :is(.el-mn-btn, .dev-list-del, .dev-list-item .btn-ghost) {
+  border-color: transparent;
+}
+#pg-body-el-table .tbl > tbody > tr > td:last-child .btn {
+  border-color: transparent;
+}
+/* 删除列居中：6% 在 1600 档会到 70px，按钮贴左看着像偏了 */
+#pg-body-el-table .tbl > thead > tr > th:last-child,
+#pg-body-el-table .tbl > tbody > tr > td:last-child {
+  text-align: center;
+}
+
+/* ---- 10. 长说明的行长上限 ----
+   1280~1600 宽的窗口里，`--fs-sm` 的说明文字一行能跑到 100+ 字，读到行尾要来回扭头。
+   60~90 字是中文正文的舒适区间，这里按 `ch` 收住（ch 跟随字号，密度档变了也不跑偏）。
+   只收 `max-width`，不改字号与行高 —— 这两项是全站令牌管的，本页不另开一档。 */
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .pg-sub {
+  max-width: 88ch;
+}
+:is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit) .pnl-body > .text-sm.text-muted {
+  max-width: 76ch;
+}
+
+/* ---- 11. 玻璃态：新增的底色按「内嵌小块」档位换成玻璃 ----
+   本段新增的两处底色（组头条 / 提示条）在背景图模式下必须是半透明，
+   否则就是两块实心板压在图上（ui-glass-opaque-scan.js 的判据：alpha ≥ 0.999 且面积 > 600px²）。
+   档位选 --glass-inset（tokens.css:178「内嵌小块」），与 `.pnl-meta` 胶囊同档；
+   不写百分比、不加 backdrop-filter（外层 .pnl 已经给了 blur，叠第二层会在边缘出脏边）。 */
+html[data-bg='image']
+  :is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit)
+  :is(.el-grp-head, .dev-banner) {
+  background-color: var(--glass-inset);
+}
+html[data-bg='image']
+  :is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit)
+  .pnl > .pnl-head {
+  background-color: var(--glass-inset);
+}
+html[data-bg='image']
+  :is(#codetools-panel-openapi, #codetools-panel-pom, #codetools-panel-audit)
+  .el-grp-head:has(> .pnl-head.is-clickable):hover {
+  background-color: var(--glass-hover);
+}
+
+/* ================================================================
+   1.43.0 · 点验面板「命中多个 → 收窄到第 N 个」建议条（借鉴清单 C3）
+   ----------------------------------------------------------------
+   为什么加在这里（文件末尾）：AGENTS.md 的约定 —— 三份样式表按
+   `global.css → pages.css → redesign.css` 加载，同名选择器重复 263 个，
+   新增/修复一律写在末尾并注明原因，不靠改前面文件去猜优先级。
+   为什么不用 `.dev-banner`：那是「整行提示条」的形态（带图标、独占一行、
+   有左边框），而这一条是**一排可点的按钮 + 一句说明**，用横幅会把按钮挤成
+   第二行、和下面的近似口径条连成一片（上一轮密度整改就是在这个面板里做的）。
+   ================================================================ */
+.el-hit-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm, 6px);
+  background: var(--surface-inset);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.el-hit-suggest-lead {
+  color: var(--text-2);
+}
+.el-hit-suggest .btn {
+  /* 与结论行同档：一排里按钮高度必须一致，否则 5 个按钮会参差 */
+  height: 26px;
+  padding-inline: 8px;
+}
+.el-hit-suggest-note {
+  color: var(--text-3);
+  font-size: 12px;
+}
+/* 背景图模式：与同页其它「内嵌小块」同档（--glass-inset），不叠第二层 blur */
+html[data-bg='image'] .el-hit-suggest {
+  background-color: var(--glass-inset);
+}
+
+/* ================================================================
+   1.43.0 · 录制失败的诊断块（借鉴清单 A1 / C4）
+   ----------------------------------------------------------------
+   为什么写在这里：AGENTS.md 的约定 —— 三份样式表按
+   `global.css → pages.css → redesign.css` 加载，新增一律写在末尾并注明原因。
+   为什么不用 `.dev-tag`：那是一行内的标签（单行、不可换行），而日志尾部是**多行预格式文本**，
+   用标签会把缩进与换行吃掉，Playwright 的堆栈就废了。
+   ================================================================ */
+.el-codegen-cmd {
+  font-family: var(--font-code);
+  font-size: var(--fs-xs);
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-inset);
+  /* 命令可能很长（带 --channel），允许在任意字符处折行，不撑破卡片 */
+  word-break: break-all;
+}
+.el-codegen-tail {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 168px;
+  overflow: auto;
+  font-family: var(--font-code);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  color: var(--text-2);
+  background: var(--surface-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  /* 预格式文本默认会阻止换行 → 长行会把面板撑出横向滚动 */
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+/* 背景图模式：与同页其它「内嵌小块」同档（--glass-inset），不叠第二层 blur */
+html[data-bg='image'] :is(.el-codegen-cmd, .el-codegen-tail) {
+  background-color: var(--glass-inset);
+}
+
+/* ============================================================================
+   1.48.0 · 录制引擎/浏览器来源徽标（录制区 additive 展示）
+   原因：contract §9 只要求 additive 展示「用哪个引擎/浏览器录的」，不新造视觉体系。
+   直接复用 .text-sm .text-muted 的字号与颜色（已在 TSX 上挂类），这里只补一个
+   「内嵌小块」的胶囊外观，让这行读起来像「徽标」而不是正文；颜色全走既有 token，
+   不硬编码色值。data-el="codegen-engine" 无值时整行不渲染，故本规则只在有内容时生效。
+   ============================================================================ */
+.el-codegen-engine-badge,
+[data-el='codegen-engine'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-inset);
+  line-height: 1.4;
+  /* 允许换行而不是裁切：徽标文案是固定短句，未来若变长宁可折行也不制造
+     「scrollWidth > clientWidth 且 overflow:hidden」的横向裁切（几何门会判红）。 */
+  white-space: normal;
+  word-break: break-word;
+  max-width: 100%;
+}

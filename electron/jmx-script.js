@@ -242,7 +242,6 @@ ${useSync ? syncTimerXml(threads) : ''}        <HTTPSamplerProxy guiclass="HttpT
   return { ok: true, xml, domain: u.hostname, path: pathWithQuery };
 }
 
-module.exports = { inspectJmx, isJmxName, JMX_EXTS, buildJmxTemplate };
 
 // ---------------------------------------------------------------------------
 // 2.1 接口集合 → 批量 .jmx（契约 C-75〜C-77）
@@ -270,7 +269,9 @@ function normalizeHttpMethod(raw) {
   if (!ALLOWED_HTTP_METHODS.includes(upper)) return { ok: false, detail: rawText.slice(0, 120) };
   return { ok: true, method: upper };
 }
+/** @type {[number, number]} */
 const THREADS_RANGE = [1, 100000];
+/** @type {[number, number]} */
 const THINK_TIME_RANGE = [0, 60000];
 const CSV_VAR_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -367,7 +368,7 @@ ${indent}  <hashTree/>
  *           csvVars?: {name: string, column: string}[], assertCode?: string,
  *           rampUpSec?: number, syncTimer?: boolean }} plan
  * @returns {{ ok: true, xml: string, name: string, interfaces: number, csvFileName: string }
- *          | { ok: false, reason: 'no-interface'|'too-many-interfaces'|'threads-out-of-range'|'think-time-out-of-range'|'bad-url'|'bad-csv-var'|'bad-assert-code'|'ramp-up-out-of-range', detail?: string }}
+ *          | { ok: false, reason: 'no-interface'|'too-many-interfaces'|'threads-out-of-range'|'think-time-out-of-range'|'bad-url'|'bad-csv-var'|'bad-assert-code'|'ramp-up-out-of-range'|'bad-method', detail?: string }}
  */
 function buildJmxFromPlan(plan) {
   const p = plan && typeof plan === 'object' ? plan : {};

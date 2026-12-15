@@ -6,9 +6,8 @@ import { Modal } from '../components/Modal';
 import { CopyVarsModal } from '../components/CopyVarsModal';
 import { Pager } from '../components/Pager';
 import { useConfirm } from '../components/confirm';
-import { ToastContainer } from '../components/Toast';
 import { useToast } from '../hooks/useToast';
-import { Page, PageHead, Panel, Empty, IconBtn, SearchBox, Icons } from '../components/ui';
+import { Page, PageHead, Panel, Empty, IconBtn, SearchBox, Icons, CodeBlock } from '../components/ui';
 import { formatRecent } from '../utils/time';
 import { attImageMarkdown, extractAttIds } from '../utils/attachRefs';
 import { clipboardImageFiles, insertAtCaret } from '../components/pasteImage';
@@ -16,6 +15,7 @@ import { MarkdownView, AttImage } from '../components/MarkdownView';
 import { ImageLightbox } from '../components/ImageLightbox';
 import { copyPlain } from '../utils/clipboard';
 import { planDirKinds, kindDecidedByName, type DirNoteKind } from '../utils/noteKind';
+import { LineNumberedCode } from '../components/LineNumberedCode';
 
 const LS_DIR = 'pm.notes.dir';
 /** 旧「SQL 片段」集合并入笔记的迁移标记。旧集合**不删**，留作兜底。 */
@@ -271,7 +271,7 @@ export function NotesBody({ afterHead }: { afterHead?: React.ReactNode } = {}) {
   /** 复制入口（与 SQL 片段页共用一个弹窗）：只带标题 + 正文；目录模式下正文可能还没读 */
   const [copyTarget, setCopyTarget] = useState<{ title: string; content: string } | null>(null);
   /** 页面级提示改用全局 toast（右上浮层、3 秒自动消失） */
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const notify = (msg: string) => addToast(msg, 'success');
   const snippetSeed = useStore(s => s.snippetSeed);
   const consumeSnippetSeed = useStore(s => s.consumeSnippetSeed);
@@ -971,12 +971,14 @@ export function NotesBody({ afterHead }: { afterHead?: React.ReactNode } = {}) {
             </div>
             <div className="form-group">
               <label>内容（支持 Markdown）</label>
-              <textarea
+              <LineNumberedCode
                 value={editing.content}
-                onChange={e => setEditing({ ...editing, content: e.target.value })}
+                onValueChange={content => setEditing({ ...editing, content })}
                 onPaste={e => void pasteImages(e, v => setEditing(prev => (prev ? { ...prev, content: v } : prev)))}
                 rows={16}
-                className="code-input"
+                wrapperClassName="line-code--boxed"
+                textareaClassName="code-input"
+                wrap="off"
                 placeholder={'## 现象\n\n## 原因\n\n## 结论'}
                 aria-label="内容（支持 Markdown）"
               />
@@ -1007,7 +1009,7 @@ export function NotesBody({ afterHead }: { afterHead?: React.ReactNode } = {}) {
         }
       >
         {preview && kindOf(preview) === 'sql'
-          ? <pre className="code-block note-sql-block">{preview.content}</pre>
+          ? <CodeBlock code={preview.content} lang="sql" collapseAt={30} />
           : <MarkdownView md={preview?.content || ''} />}
       </Modal>
 
@@ -1037,9 +1039,9 @@ export function NotesBody({ afterHead }: { afterHead?: React.ReactNode } = {}) {
             </div>
             <div className="form-group">
               <label>内容（Markdown）</label>
-              <textarea
+              <LineNumberedCode
                 value={dirEditing.content}
-                onChange={e => setDirEditing({ ...dirEditing, content: e.target.value })}
+                onValueChange={content => setDirEditing({ ...dirEditing, content })}
                 onPaste={e => void pasteImages(
                   e,
                   v => setDirEditing(prev => (prev ? { ...prev, content: v } : prev)),
@@ -1047,7 +1049,9 @@ export function NotesBody({ afterHead }: { afterHead?: React.ReactNode } = {}) {
                   'note',
                 )}
                 rows={16}
-                className="code-input"
+                wrapperClassName="line-code--boxed"
+                textareaClassName="code-input"
+                wrap="off"
                 placeholder={'## 现象\n\n## 原因\n\n## 结论'}
                 aria-label="内容（Markdown）" />
               <div className="input-hint">
@@ -1106,7 +1110,7 @@ export function NotesBody({ afterHead }: { afterHead?: React.ReactNode } = {}) {
           <span className="text-sm text-muted" style={{ marginLeft: 'auto' }}>{formatRecent(dirPreview?.mtime || '')}</span>
         </div>
         {dirPreview && (dirKinds[dirPreview.name] || 'note') === 'sql'
-          ? <pre className="code-block note-sql-block">{dirPreview.content}</pre>
+          ? <CodeBlock code={dirPreview.content} lang="sql" collapseAt={30} />
           : <MarkdownView md={dirPreview?.content || ''} />}
       </Modal>
 
@@ -1122,7 +1126,6 @@ export function NotesBody({ afterHead }: { afterHead?: React.ReactNode } = {}) {
         }}
       />
 
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
 
       {confirmNode}
     </>

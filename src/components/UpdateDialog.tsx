@@ -271,6 +271,7 @@ export function UpdateDialog({
       onClose={onClose}
       title={`发现新版本 v${shown?.latest || ''}`}
       className="update-dlg"
+      size="sm"
       footer={(
         <div className="update-dlg-foot">
           <span className="update-dlg-foot-hint">

@@ -1,7 +1,6 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { useStore } from '../store/useStore';
 import { useToast } from '../hooks/useToast';
-import { ToastContainer } from '../components/Toast';
 import type { ConflictStrategy } from '../types';
 import {
   parsePomImport, findPomConflicts, mergePomPages,
@@ -62,7 +61,7 @@ function sortSourceKeys(keys: string[]): string[] {
 }
 
 export function ImportPage() {
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const [step, setStep] = useState<'select' | 'preview' | 'done' | 'enc-password'>('select');
   const [filePath, setFilePath] = useState('');
   const [fileName, setFileName] = useState('');
@@ -406,7 +405,6 @@ export function ImportPage() {
         <h3 style={{ margin: 0 }}>导入数据</h3>
       </div>
       <div className="content-area">
-        <ToastContainer toasts={toasts} onRemove={removeToast} />
         <div className="import-section">
 
         {step === 'select' && (

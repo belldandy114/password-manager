@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { PasswordEntry, VaultData, ViewMode, SortField, SortOrder, AppSettings, SearchField, SortOption } from '../types';
-import { fuzzyMatch } from '../utils/search';
+import { filterEntries } from '../utils/filterEntries';
 
 
 interface AppState {
@@ -18,8 +18,11 @@ interface AppState {
   viewMode: ViewMode;
   searchQuery: string;
   searchField: SearchField;
+  /** 旧单值字段：保持兼容（同步镜像；新界面用 filterEnvs 多选） */
   filterEnv: string;
   filterTag: string;
+  /** 环境维度多选（同维 OR，空 = 不限） */
+  filterEnvs: Set<string>;
   filterTags: Set<string>;
   tagSidebarCollapsed: boolean;
   sortField: SortField;
@@ -101,6 +104,7 @@ interface AppState {
   setSearchQuery: (q: string) => void;
   setSearchField: (f: SearchField) => void;
   setFilterEnv: (env: string) => void;
+  setFilterEnvs: (envs: Set<string>) => void;
   setFilterTag: (tag: string) => void;
   setFilterTags: (tags: Set<string>) => void;
   setTagSidebarCollapsed: (v: boolean) => void;
@@ -175,6 +179,7 @@ export const useStore = create<AppState>((set, get) => ({
   searchField: 'all',
   filterEnv: 'all',
   filterTag: 'all',
+  filterEnvs: new Set(),
   filterTags: new Set(),
   tagSidebarCollapsed: false,
   sortField: 'updatedAt',
@@ -253,9 +258,25 @@ export const useStore = create<AppState>((set, get) => ({
   },
   setSearchQuery: (q) => set({ searchQuery: q }),
   setSearchField: (f) => set({ searchField: f }),
-  setFilterEnv: (env) => set({ filterEnv: env }),
-  setFilterTag: (tag) => set({ filterTag: tag }),
-  setFilterTags: (tags) => set({ filterTags: tags }),
+  // 旧单值 setter 与新多选集合保持同步：外部旧调用/旧测试只改单值也能生效
+  setFilterEnv: (env) => set({
+    filterEnv: env,
+    filterEnvs: env && env !== 'all' ? new Set([env]) : new Set<string>(),
+  }),
+  setFilterEnvs: (envs) => {
+    const next = new Set<string>();
+    for (const e of envs) if (e && e !== 'all') next.add(e);
+    set({ filterEnvs: next, filterEnv: next.size === 1 ? Array.from(next)[0] : 'all' });
+  },
+  setFilterTag: (tag) => set({
+    filterTag: tag,
+    filterTags: tag && tag !== 'all' ? new Set([tag]) : new Set<string>(),
+  }),
+  setFilterTags: (tags) => {
+    const next = new Set<string>();
+    for (const t of tags) if (t && t !== 'all') next.add(t);
+    set({ filterTags: next, filterTag: next.size === 1 ? Array.from(next)[0] : 'all' });
+  },
   setTagSidebarCollapsed: (v) => set({ tagSidebarCollapsed: v }),
   setSortField: (field) => set({ sortField: field }),
   setSortOrder: (order) => set({ sortOrder: order }),
@@ -276,36 +297,21 @@ export const useStore = create<AppState>((set, get) => ({
 
   getFilteredEntries: () => {
     const state = get();
-    let result = [...state.entries];
+    // 新多选集合优先；集合为空时回落到旧单值字段（兼容只设了 filterEnv / filterTag 的调用方）
+    const envs: Set<string> = state.filterEnvs && state.filterEnvs.size > 0
+      ? state.filterEnvs
+      : (state.filterEnv && state.filterEnv !== 'all' ? new Set([state.filterEnv]) : new Set<string>());
+    const tags: Set<string> = state.filterTags && state.filterTags.size > 0
+      ? state.filterTags
+      : (state.filterTag && state.filterTag !== 'all' ? new Set([state.filterTag]) : new Set<string>());
 
-    // Search with field scope (支持拼音首字母/全拼模糊匹配)
-    if (state.searchQuery) {
-      const field = state.searchField;
-      const q = state.searchQuery.trim();
-      const hit = (v: string) => fuzzyMatch(v || '', q);
-      result = result.filter(e => {
-        if ((field === 'all' || field === 'name') && hit(e.name)) return true;
-        if ((field === 'all' || field === 'url') && hit(e.url)) return true;
-        if ((field === 'all' || field === 'username') && hit(e.username)) return true;
-        if ((field === 'all' || field === 'tags') && (e.tags || []).some(t => hit(t))) return true;
-        return false;
-      });
-    }
-
-    // Filter by env
-    if (state.filterEnv !== 'all') {
-      result = result.filter(e => e.envType === state.filterEnv);
-    }
-
-    // Filter by tag (sidebar multi-select takes priority, then dropdown)
-    if (state.filterTags && state.filterTags.size > 0) {
-      result = result.filter(e => {
-        if (!e.tags || e.tags.length === 0) return false;
-        return Array.from(state.filterTags).every(t => e.tags.includes(t));
-      });
-    } else if (state.filterTag !== 'all') {
-      result = result.filter(e => e.tags && e.tags.includes(state.filterTag));
-    }
+    // 关键词 ∧ 环境（同维 OR） ∧ 标签（同维 OR）：统一谓词在 utils/filterEntries.ts
+    const result = filterEntries(state.entries, {
+      searchQuery: state.searchQuery,
+      searchField: state.searchField,
+      envs,
+      tags,
+    });
 
     // Sort using field + order
     // 1.25.0：新增 envType / url / username 三列。以前这三列靠 EntryList 内部本地排序，

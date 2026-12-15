@@ -82,6 +82,21 @@ const HIGHLIGHT_CONFIG_REST = Object.freeze({
    模块级单例状态（[A2-5]：只能有一份「现在到底有没有会话」的判断）
    ================================================================ */
 
+/** @type {{
+ *   dataDir: string,
+ *   findBrowser: (id: any) => any,
+ *   spawn: any,
+ *   spawnSync: any,
+ *   fetch: any,
+ *   now: () => number,
+ *   uuid: () => string,
+ *   log: (...args: any[]) => void,
+ *   audit: (entry: any) => void,
+ *   isUnlocked: () => boolean,
+ *   findElement: (pageId: any, elementId: any) => any,
+ *   focus: () => void,
+ *   which: (name: string) => any
+ * }} */
 let deps = {
   dataDir: '',
   findBrowser: () => '',
@@ -507,7 +522,7 @@ async function waitForDevTools(profileDir, budget, expectedUrl) {
       if (found.ok) {
         return { ok: true, port, browserWsPath: parseBrowserWsPath(text), target: found.target };
       }
-      lastCode = String((found && found.code) || '');
+      lastCode = String(/** @type {any} */ (found).code || '');
       // 缺少期望地址是**入参错误**，不是「还没就绪」：立刻失败，不要轮询到超时
       if (lastCode === 'CDP_NO_EXPECTED_URL') {
         return { ok: false, error: ERR_HIT.attachFailed, code: 'attach-failed' };
@@ -812,7 +827,7 @@ async function handle(input) {
     unlocked: !!deps.isUnlocked(),
     findElement: (pageId, elementId) => deps.findElement(pageId, elementId),
   });
-  if (!v.ok) return fail(v.error, v.code);
+  if (!v.ok) return fail(/** @type {any} */ (v).error, /** @type {any} */ (v).code);
   /**
    * 1.41.2（K-04 / R2-03）：把校验层的 `warnings` 带到渲染层。
    * 三个 op **都带**（`status` / `stop` 带上但恒为 `[]`）：形状固定，渲染层不用按 op 分支判字段。
@@ -979,7 +994,7 @@ async function stopSession(reason) {
   if (canL1) {
     const closed = await closeBrowser(s.port, s.browserWsPath, { timeout: 2000 });
     if (closed.ok) level = 'browser-close';
-    else stopReasons.push(`L1：${closed.code || 'close-failed'}`);
+    else stopReasons.push(`L1：${/** @type {any} */ (closed).code || 'close-failed'}`);
   } else {
     // browserWsPath 为空 = 没有优雅关闭的端点，不再空等一轮，直接进 L2/L3。
     stopReasons.push('L1：没有 browserWsPath，跳过 Browser.close');

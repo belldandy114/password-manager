@@ -85,7 +85,7 @@ function isClosedError(err) {
 }
 
 function cdpError(message, code, extra) {
-  const err = new Error(message);
+  const err = /** @type {any} */ (new Error(message));
   err.code = code;
   if (extra) Object.assign(err, extra);
   return err;
@@ -178,7 +178,7 @@ async function getJson(url, timeoutMs, fetchImpl) {
  * **不猜端口**：port 一定来自 `<profile>/DevToolsActivePort` 第一行（调用方读）。
  *
  * @param {number} port
- * @param {{timeout?: number, fetch?: Function}} [opts]
+ * @param {{timeout?: number, fetch?: Function, expectedUrl?: string}} [opts]
  * @returns {Promise<{ok:true, target:object} | {ok:false, error:string, code:string}>}
  */
 async function discoverPageTarget(port, opts) {
@@ -257,7 +257,7 @@ function attach(wsUrl, options) {
   try {
     // 唯一一处建连（[A2-16] 第 2 条）：有注入实现就用注入的（测试），否则用运行时全局的。
     // 这一行是整个 electron/ 目录里唯一构造 WebSocket 的地方，别在别处再建连接。
-    socket = opt.WebSocketImpl ? new opt.WebSocketImpl(url) : new WebSocket(url);
+    socket = opt.WebSocketImpl ? new (/** @type {any} */ (opt.WebSocketImpl))(url) : new WebSocket(url);
   } catch (e) {
     return Promise.reject(cdpError('创建 WebSocket 失败：' + ((e && e.message) || e), 'CDP_CONNECT'));
   }
@@ -446,7 +446,7 @@ function attach(wsUrl, options) {
  * @param {number} port
  * @param {string} browserWsPath DevToolsActivePort 第二行
  * @param {{timeout?: number, WebSocketImpl?: Function}} [opts]
- * @returns {Promise<{ok:boolean, maybe?:boolean, error?:string}>}
+ * @returns {Promise<{ok:boolean, maybe?:boolean, error?:string, code?:string}>}
  */
 async function closeBrowser(port, browserWsPath, opts) {
   const o = opts || {};

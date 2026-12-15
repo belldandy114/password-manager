@@ -5,7 +5,6 @@ import { getTagHue } from '../utils/tagColors';
 import { Modal } from './Modal';
 import { Icons } from './ui';
 import { useToast } from '../hooks/useToast';
-import { ToastContainer } from '../components/Toast';
 import { callIpc } from '../utils/ipc';
 
 const TAG_PRESET_COLORS = [
@@ -44,7 +43,7 @@ export function TagSidebar() {
   const collapsed = useStore(s => s.tagSidebarCollapsed);
   const setCollapsed = useStore(s => s.setTagSidebarCollapsed);
   const setFilterTag = useStore(s => s.setFilterTag);
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const selectAll = useStore(s => s.selectAll);
   const clearSelected = useStore(s => s.clearSelected);
 
@@ -431,7 +430,6 @@ export function TagSidebar() {
 
   return (
     <>
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
 
       <div className={`tag-sidebar ${collapsed ? 'collapsed' : ''}`}>
         <button className="tag-sidebar-toggle" onClick={() => setCollapsed(!collapsed)} title={collapsed ? '展开标签' : '收起标签'}>

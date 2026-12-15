@@ -15,7 +15,6 @@
      混在一起会出现「紫色控件 + 青色底纹」。这里补齐成同一色系。 */
   --accent-soft: rgba(99, 102, 241, 0.14);
   --accent-line: rgba(99, 102, 241, 0.34);
-  --danger-hover: #dc2626;
   --tag-bg: hsla(var(--tag-hue, 240), 50%, 50%, 0.12);
   --tag-text: hsl(var(--tag-hue, 240), 50%, 72%);
   --tag-border: hsla(var(--tag-hue, 240), 50%, 55%, 0.15);
@@ -69,8 +68,6 @@ body {
 }
 
 /* Scrollbar */
-.content-area::-webkit-scrollbar-thumb { background: var(--border-light); }
-.content-area::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
 
 /* Layout */
 .app-layout {
@@ -124,7 +121,7 @@ body {
   padding: 0 5px;
   border-radius: 9px;
   background: var(--danger);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
   line-height: 17px;
   text-align: center;
@@ -135,7 +132,7 @@ body {
 .nav-item .nav-badge {
   margin-left: auto;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 8px;
@@ -696,16 +693,11 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  background: var(--accent);
   border: none;
   font-weight: 600;
   cursor: pointer;
   transition: all var(--transition);
   box-shadow: 0 2px 8px rgba(124, 92, 252, 0.3);
-}
-
-.toolbar-actions .btn-add:hover {
-  background: var(--accent-hover);
 }
 
 .toolbar-actions .btn-add svg {
@@ -826,7 +818,7 @@ body {
   margin-top: 8px;
   padding: 8px 20px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   border: none;
   border-radius: var(--radius-sm);
   font-size: 13px;
@@ -1613,7 +1605,7 @@ body {
   left: 50%;
   transform: translateX(-50%);
   font-size: 11px;
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
   white-space: nowrap;
   pointer-events: none;
@@ -1843,13 +1835,7 @@ mark {
 
 .btn:active { transform: scale(0.97); }
 .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-.btn-primary { background: var(--accent); }
-.btn-primary:hover { background: var(--accent-hover); }
 .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; box-shadow: none; }
-
-.btn-danger { background: var(--danger); }
-.btn-danger:hover { background: var(--danger-hover); }
 .btn-danger:active { box-shadow: 0 1px 4px rgba(239, 68, 68, 0.2); }
 
 .btn-block { width: 100%; }
@@ -1994,12 +1980,9 @@ mark {
 .tags-input input {
   flex: 1;
   min-width: 60px;
-  border: none;
   outline: none;
-  background: transparent;
   color: var(--text-primary);
   font-size: 13px;
-  padding: 2px 0;
 }
 
 /* Tag suggestions dropdown */
@@ -2723,8 +2706,7 @@ mark {
   height: 15px;
   padding: 0 3px;
   border-radius: 8px;
-  background: var(--danger);
-  color: #fff;
+  color: var(--text-on-bad);
   font-size: 10px;
   line-height: 15px;
   text-align: center;
@@ -2741,8 +2723,6 @@ mark {
   vertical-align: middle;
   border: 1px solid currentColor;
 }
-
-.sec-flag-weak { color: var(--danger); }
 .sec-flag-dup { color: var(--warning); }
 
 /* ---- Security report modal ---- */
@@ -3075,13 +3055,6 @@ mark {
   flex-direction: column;
   overflow-y: auto;
   padding-bottom: 8px;
-}
-
-.sidebar-group-title {
-  font-size: 11px;
-  letter-spacing: 0.5px;
-  color: var(--text-muted);
-  text-transform: uppercase;
 }
 
 /* ---- 模块页通用 ---- */
@@ -3482,9 +3455,6 @@ mark {
 .diff-add { background: rgba(34, 197, 94, 0.12); color: var(--success); }
 .diff-del { background: rgba(239, 68, 68, 0.12); color: var(--danger); }
 .diff-sign { display: inline-block; width: 14px; opacity: 0.7; }
-
-.validate-result.ok { background: rgba(34, 197, 94, 0.12); }
-.validate-result.bad { background: rgba(239, 68, 68, 0.12); }
 
 /* ---- 强调色选择 ---- */
 .accent-picker {

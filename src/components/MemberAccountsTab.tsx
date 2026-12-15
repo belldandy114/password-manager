@@ -4,7 +4,6 @@ import { useStore } from '../store/useStore';
 import { Modal } from './Modal';
 import { useConfirm } from './confirm';
 import { useToast } from '../hooks/useToast';
-import { ToastContainer } from './Toast';
 import { Icons } from './ui';
 import { callIpc } from '../utils/ipc';
 import { copySensitive } from '../utils/clipboard';
@@ -111,7 +110,7 @@ export function MemberAccountsTab({
   /** 点「网址」列打开详情抽屉（A 片的 EntryDetailDrawer，由宿主页渲染） */
   onOpenDetail?: (entry: PasswordEntry, trigger: HTMLElement | null) => void;
 }) {
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const { ask, confirmNode } = useConfirm();
   const [entryId, setEntryId] = useState('all');
   const [q, setQ] = useState('');
@@ -205,7 +204,6 @@ export function MemberAccountsTab({
 
   return (
     <div className="mem-acc">
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
 
       <div className="mem-acc-bar">
         <select

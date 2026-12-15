@@ -16,7 +16,7 @@ const JPEG_QUALITY = 88;
 module.exports = { registerBgIpc };
 
 /**
- * @param {{ ipcMain: import('electron').IpcMain; dialog: import('electron').Dialog; nativeImage: import('electron').NativeImage; dataDir: string; getWindow: () => import('electron').BrowserWindow | null; loadSettings: () => any; saveSettings: (s: any) => void; }} deps
+ * @param {{ ipcMain: import('electron').IpcMain; dialog: import('electron').Dialog; nativeImage: typeof import('electron').nativeImage; dataDir: string; getWindow: () => import('electron').BrowserWindow | null; loadSettings: () => any; saveSettings: (s: any) => void; }} deps
  */
 function registerBgIpc(deps) {
   const { ipcMain, dialog, nativeImage, dataDir, loadSettings, saveSettings } = deps;

@@ -14,6 +14,8 @@ export interface PinManagerDeps {
   distDir: string;
   isContentProtection?: () => boolean;
   onLog?: (message: string) => void;
+  /** E5：非 dev 态加载地址（app://bundle/index.html），不传回落 file:// */
+  appEntryUrl?: string;
 }
 
 export interface PinManager {

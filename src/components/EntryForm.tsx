@@ -150,7 +150,7 @@ export function EntryForm({ open, entry, tags, onSave, onClose, seed }: Props) {
 
   return (
     <Modal open={open} onClose={onClose} title={entry ? '编辑网址' : '新增网址'} closeOnOverlay={false}
-      className="entry-form-modal"
+      className="entry-form-modal" size="sm"
       footer={
         <>
           <button className="btn btn-secondary" onClick={onClose}>取消</button>

@@ -77,9 +77,10 @@ function registerUpdateIpc(deps) {
 
       request.setHeader('User-Agent', 'password-manager-app');
       request.on('response', (response) => {
-        const status = response.statusCode;
+        const res = /** @type {any} */ (response);
+        const status = res.statusCode;
         if (status >= 400) {
-          try { response.resume(); } catch { /* 忽略 */ }
+          try { res.resume(); } catch { /* 忽略 */ }
           fin(reject, new Error(`HTTP ${status}`));
           return;
         }
@@ -96,13 +97,13 @@ function registerUpdateIpc(deps) {
         let windowBytes = 0;
         let windowAt = Date.now();
         let speed = 0;
-        response.on('data', (chunk) => {
+        res.on('data', (chunk) => {
           received += chunk.length;
           windowBytes += chunk.length;
           if (!out.write(chunk)) {
             try {
-              response.pause();
-              out.once('drain', () => response.resume());
+              res.pause();
+              out.once('drain', () => res.resume());
             } catch { /* 忽略 */ }
           }
           const now = Date.now();
@@ -146,9 +147,10 @@ function registerUpdateIpc(deps) {
       request.setHeader('User-Agent', 'password-manager-app');
       request.setHeader('Range', `bytes=${start}-${end}`);
       request.on('response', (response) => {
-        if (response.statusCode >= 400) {
+        const res = /** @type {any} */ (response);
+        if (res.statusCode >= 400) {
           clearTimeout(timer);
-          try { response.resume(); } catch { /* 忽略 */ }
+          try { res.resume(); } catch { /* 忽略 */ }
           fin(reject, new Error(`HTTP ${response.statusCode}`));
           return;
         }
@@ -161,13 +163,13 @@ function registerUpdateIpc(deps) {
           fin(reject, e);
         });
         let received = 0;
-        response.on('data', (chunk) => {
+        res.on('data', (chunk) => {
           received += chunk.length;
           onChunk(chunk.length);
           if (!out.write(chunk)) {
             try {
-              response.pause();
-              out.once('drain', () => response.resume());
+              res.pause();
+              out.once('drain', () => res.resume());
             } catch { /* 忽略 */ }
           }
         });
@@ -202,12 +204,13 @@ function registerUpdateIpc(deps) {
       request.setHeader('User-Agent', 'password-manager-app');
       request.setHeader('Range', 'bytes=0-0');
       request.on('response', (response) => {
+        const res = /** @type {any} */ (response);
         clearTimeout(timer);
-        const cr = String(response.headers['content-range'] || '');
+        const cr = String(res.headers['content-range'] || '');
         const m = cr.match(/bytes\s+\d+-\d+\/(\d+)/i);
         const total = m ? Number(m[1]) : 0;
-        try { response.resume(); } catch { /* 忽略 */ }
-        fin({ ok: response.statusCode === 206 && total > 0, total });
+        try { res.resume(); } catch { /* 忽略 */ }
+        fin({ ok: res.statusCode === 206 && total > 0, total });
       });
       request.on('error', () => { clearTimeout(timer); fin({ ok: false }); });
       request.end();

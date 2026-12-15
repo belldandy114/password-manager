@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Page, PageHead, Panel, Field, Icons, Pill } from '../components/ui';
 import { useToast } from '../hooks/useToast';
-import { ToastContainer } from '../components/Toast';
 import type { JmeterDone, JmeterLogLine, JmeterHistoryRecord, JmxLibMeta } from '../types';
 import { JmxLibrary } from '../components/JmxLibrary';
 import { JtlTab } from '../components/perftest/JtlTab';
@@ -34,7 +33,7 @@ const PERF_TABS = [
 type PerfTabId = typeof PERF_TABS[number]['id'];
 
 export function PerfTest() {
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
 
   const [jmeterPath, setJmeterPath] = useState('');
   const [javaInfo, setJavaInfo] = useState<{
@@ -636,7 +635,6 @@ export function PerfTest() {
           </section>
         </div>
 
-        <ToastContainer toasts={toasts} onRemove={removeToast} />
       </div>
     </Page>
   );

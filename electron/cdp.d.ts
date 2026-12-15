@@ -62,4 +62,4 @@ export function closeBrowser(
   port: number,
   browserWsPath: string,
   opts?: { timeout?: number; WebSocketImpl?: unknown }
-): Promise<{ ok: boolean; maybe?: boolean; error?: string }>;
+): Promise<{ ok: boolean; maybe?: boolean; error?: string; code?: string }>;

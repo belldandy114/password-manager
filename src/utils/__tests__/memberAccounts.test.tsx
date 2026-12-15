@@ -24,6 +24,7 @@ import {
 import { PasswordManagerPage, subNavItems } from '../../pages/PasswordManagerPage';
 import { EntryCard } from '../../components/EntryCard';
 import { EntryDetailDrawer } from '../../components/EntryDetailDrawer';
+import { getTips, __resetTipsForTests } from '../../tip';
 
 /* ---------------- 打桩 IPC ---------------- */
 
@@ -94,6 +95,7 @@ function Harness({ onOpenDetail }: { onOpenDetail?: (e: PasswordEntry) => void }
 
 beforeEach(() => {
   localStorage.clear();
+  __resetTipsForTests();
   stubElectronApi();
   entriesUpdateImpl = (e) => ({
     success: true,
@@ -388,9 +390,10 @@ describe('成员账号：保存失败不改本地状态', () => {
     fireEvent.change(within(dlg).getByLabelText('账号'), { target: { value: 'audit@b' } });
     fireEvent.click(within(dlg).getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(container.querySelector('.toast.error')).toBeTruthy());
-    expect(container.querySelector('.toast.error')!.textContent).toContain('保存失败');
-    expect(container.querySelector('.toast.error')!.textContent).toContain('未解锁');
+    await waitFor(() => expect(getTips().some(t => t.type === 'error')).toBe(true));
+    const errText = getTips().filter(t => t.type === 'error').map(t => t.message).join('｜');
+    expect(errText).toContain('保存失败');
+    expect(errText).toContain('未解锁');
 
     // 本地状态与界面都不动
     expect(JSON.parse(JSON.stringify(useStore.getState().entries))).toEqual(before);

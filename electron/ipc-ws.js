@@ -39,6 +39,7 @@ function nextId(kind) {
 
 /** 把用户写的 "K: V" 多行头解析成对象 */
 function parseHeaderLines(raw) {
+  /** @type {Record<string, string>} */
   const out = {};
   String(raw || '').split('\n').forEach((line) => {
     const i = line.indexOf(':');
@@ -61,9 +62,9 @@ function closeAll() {
  * @param {{
  *   getWindow: () => any,
  *   getPassword: () => string | null,
- * }} deps
+ * }} [deps]
  */
-function registerWsIpc(deps = {}) {
+function registerWsIpc(deps = /** @type {any} */ ({})) {
   const getWindow = typeof deps.getWindow === 'function' ? deps.getWindow : () => null;
   const getPassword = typeof deps.getPassword === 'function' ? deps.getPassword : () => null;
 
@@ -105,7 +106,7 @@ function registerWsIpc(deps = {}) {
       ? tls.connect({ host: u.hostname, port, servername: u.hostname, rejectUnauthorized: !payload.insecure })
       : net.connect({ host: u.hostname, port });
 
-    const conn = { kind: 'ws', socket, id, opened: false, buf: Buffer.alloc(0), startedAt };
+    const conn = /** @type {any} */ ({ kind: 'ws', socket, id, opened: false, buf: Buffer.alloc(0), startedAt });
     conns.set(id, conn);
 
     const fail = (message) => {

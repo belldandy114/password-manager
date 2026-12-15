@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useStore } from '../store/useStore';
 import { useToast } from '../hooks/useToast';
-import { ToastContainer } from '../components/Toast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { callIpc } from '../utils/ipc';
 import { localDay } from '../utils/time';
@@ -14,7 +13,7 @@ const FORMAT_LABEL: Record<string, string> = {
 };
 
 export function ExportPage() {
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const [exportType, setExportType] = useState<'encrypted' | 'plain'>('encrypted');
   const [format, setFormat] = useState<'csv' | 'json' | 'xlsx' | 'md'>('json');
   const [includePasswords, setIncludePasswords] = useState(false);
@@ -135,7 +134,6 @@ export function ExportPage() {
         <h3 style={{ margin: 0 }}>导出数据</h3>
       </div>
       <div className="content-area">
-        <ToastContainer toasts={toasts} onRemove={removeToast} />
         <div className="export-section export-wide export-page">
 
         <div className="settings-section">

@@ -4,7 +4,6 @@ import { Page, PageHead, Panel, Icons, BusyProgress } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { useConfirm } from '../components/confirm';
 import { useToast } from '../hooks/useToast';
-import { ToastContainer } from '../components/Toast';
 import { copyPlain } from '../utils/clipboard';
 import { callIpc } from '../utils/ipc';
 import { newId } from '../utils/id';
@@ -225,7 +224,7 @@ export async function streamExport(opts: StreamExportOptions): Promise<StreamExp
 }
 
 export function DataGenerator({ onNavigate }: { onNavigate: (page: string) => void }) {
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const seedApiBody = useStore(s => s.seedApiBody);
   const dataSeed = useStore(s => s.dataGeneratorSeed);
   const consumeDataSeed = useStore(s => s.consumeDataGeneratorSeed);
@@ -717,7 +716,6 @@ export function DataGenerator({ onNavigate }: { onNavigate: (page: string) => vo
 
   return (
     <div className="content-area">
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
       <Page>
         <PageHead
           icon={<Icons.db size={16} />}

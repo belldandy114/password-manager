@@ -209,7 +209,8 @@ function sysKeyOf(name) {
  * @returns {number}
  */
 function declaredVersion(v) {
-  const n = Number(v && typeof v === 'object' ? v.schemaVersion : 0);
+  const obj = /** @type {any} */ (v);
+  const n = Number(v && typeof v === 'object' ? obj.schemaVersion : 0);
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
 }
 

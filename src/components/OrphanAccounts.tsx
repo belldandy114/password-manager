@@ -5,7 +5,6 @@ import { useStore } from '../store/useStore';
 import { copyPlain, copySensitive } from '../utils/clipboard';
 import { pickOrphanAccounts } from '../utils/systemGroups';
 import { useToast } from '../hooks/useToast';
-import { ToastContainer } from './Toast';
 import { callIpc } from '../utils/ipc';
 
 /**
@@ -26,7 +25,7 @@ export function OrphanAccounts() {
   const [open, setOpen] = useState(false);
   /** 正在挂载中的账号 id（防重复点击） */
   const [busyId, setBusyId] = useState<string | null>(null);
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
 
   const orphans = useMemo(
     () => pickOrphanAccounts(entries || [], legacy || []),
@@ -104,7 +103,6 @@ export function OrphanAccounts() {
 
   return (
     <div className="orphan-strip">
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
       <div className="orphan-head">
         <span className="orphan-dot" aria-hidden="true" />
         <span>

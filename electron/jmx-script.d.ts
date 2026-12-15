@@ -75,6 +75,10 @@ export interface JmxPlan {
   csvVars?: JmxCsvVar[];
   /** 期望响应码，默认 '200'，必须 3 位数字 */
   assertCode?: string;
+  /** Ramp-Up（秒，0〜3600）；缺省 1 */
+  rampUpSec?: number;
+  /** 集合点（JMeter 原生 SyncTimer） */
+  syncTimer?: boolean;
 }
 
 export type JmxPlanReason =
@@ -84,7 +88,9 @@ export type JmxPlanReason =
   | 'think-time-out-of-range'
   | 'bad-url'
   | 'bad-csv-var'
-  | 'bad-assert-code';
+  | 'bad-assert-code'
+  | 'bad-method'
+  | 'ramp-up-out-of-range';
 
 export interface JmxFromPlanOk {
   ok: true;

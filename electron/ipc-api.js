@@ -95,7 +95,7 @@ function clearApiJar() {
  *   encrypt: (plain: string, password: string) => string,
  *   readAttachment: (id: string, password: string) => string | null,
  *   attachmentFile: (id: string) => string,
- *   attachDir: string,
+ *   getAttachDir: () => string,
  *   vaultCollections: string[],
  * }} deps
  */

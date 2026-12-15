@@ -41,6 +41,39 @@
   --shadow-ink: #000000;
   --info: #5b8fb0;
 
+  /* ---------- 1b. Theme-invariant tokens（两套主题解析为同一颜色，浅色块不覆盖） ----------
+     下列颜色原本散落在 global / pages / redesign 里写死，且在深色与浅色主题下取值一致
+     （终端面板、接口方法色、彩色按钮上的文字 / 压暗端等）。提到这里只做等价搬迁，
+     值一个字节没变；不依赖主题/强调色，因此只定义一次即可在深浅两套主题生效。 */
+  --on-accent-warm: #f2fbfa;   /* 强调色按钮文字（偏暖白） */
+  --mix-white: #ffffff;        /* color-mix 提亮端 */
+  --mix-black: #000000;        /* color-mix 压暗端 / 遮罩 / mask 纯黑 */
+  --accent-mix-ink: #0a1012;   /* 强调色按钮底色压暗端 */
+  --danger-mix-ink: #120808;   /* 危险按钮底色压暗端 */
+
+  /* 接口方法色（api-side / api-side-v2 共用，两主题固定） */
+  --method-get: #2f9e6e;
+  --method-post: #d97706;
+  --method-put: #2563eb;
+  --method-delete: #dc2626;
+
+  /* 代码调试终端：编辑器始终是深色配色，不随主题切换 */
+  --codelab-bg: #1b1f27;
+  --codelab-gutter-bg: #171b22;
+  --codelab-out-bg: #12151b;
+  --codelab-fg: #e6e9ef;
+  --codelab-fg-muted: #8b959c;
+  --codelab-out-fg: #c9d1d9;
+  --codelab-err-fg: #ff7b72;
+  --codelab-err-fg-strong: #ffa198;
+  --codelab-dot-idle: #3d4453;
+  --codelab-dot-ok: #3fb950;
+  --codelab-dot-bad: #f85149;
+  --codelab-dot-run: #d29922;
+
+  /* 自定义背景图遮罩：深色用 --app-dim-ink 压暗；浅色规则直接用 --mix-white 压亮 */
+  --app-dim-ink: #05070a;
+
   /* ---------- 2. Scale ---------- */
   --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system,
     'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;

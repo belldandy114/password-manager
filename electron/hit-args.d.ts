@@ -136,6 +136,8 @@ export const MAX_LOCATOR_LEN: number;
 export const MAX_ROLE_NAME_LEN: number;
 export const MAX_TOTAL: number;
 export const MAX_LABEL_LEN: number;
+/** 单次点验最多高亮多少个命中框（1.43.0） */
+export const MAX_HIGHLIGHT: number;
 export const MAX_NODES: number;
 export const PW_HIT_METHODS: string[];
 /**
@@ -181,7 +183,7 @@ export function pidFilePath(profileDir: string): string;
 /** 只解析第一行（端口）；第二行是 browser 端点，见 `parseBrowserWsPath` */
 export function parseDevToolsPort(text: string): number | null;
 export function parseBrowserWsPath(text: string): string;
-export function buildLaunchArgs(options: { profileDir: string; url?: string }): string[];
+export function buildLaunchArgs(options: { profileDir: string; url?: string; headless?: boolean }): string[];
 export function isInsidePath(base: string, target: string): boolean;
 export function hitProfileDirOf(dataDir: string): string;
 export function isInsideHitProfile(dataDir: string, target: string): boolean;

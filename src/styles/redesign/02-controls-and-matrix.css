@@ -1,0 +1,1350 @@
+/* ================================================================
+   控件对齐修复（2026-11-09）
+   密度规则 `.field input / .setting-row input { min-height: var(--d-control-h) }`
+   没有排除原生 checkbox/radio，把 14~15px 的勾选控件撑成 34px 竖条：
+   压力测试「输出类型」分段项、设置「多线程加速」、弹窗「保密」全都变形且同一行对不齐。
+   放在最后加载的样式表末尾，覆盖所有页面。
+   ================================================================ */
+.field input[type='checkbox'], .field input[type='radio'],
+.setting-row input[type='checkbox'], .setting-row input[type='radio'],
+.form-group input[type='checkbox'], .form-group input[type='radio'],
+.modal input[type='checkbox'], .modal input[type='radio'],
+.pg input[type='checkbox'], .pg input[type='radio'] {
+  min-height: 0;
+  flex: none;
+}
+
+.perf-mode-item,
+.dl-multi,
+.gen-check,
+.gen-check.entry-field-secret {
+  align-items: center;
+}
+
+/* 新增网址弹窗：同一行控件统一 34px 高、垂直居中 */
+.entry-mini-btn,
+.field-label-row .btn-secondary,
+.history-row .btn-secondary,
+.totp-preview .btn-secondary,
+.pw-gen-trigger,
+.gen-check.entry-field-secret,
+.entry-row-del {
+  height: 34px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.entry-mini-btn,
+.field-label-row .btn-secondary,
+.history-row .btn-secondary,
+.totp-preview .btn-secondary,
+.pw-gen-trigger {
+  padding: 0 10px;
+}
+
+.gen-check.entry-field-secret {
+  display: inline-flex;
+  gap: 6px;
+  padding: 0 10px;
+}
+
+.gen-check.entry-field-secret svg { flex: none; }
+.entry-row-del { width: 34px; padding: 0; }
+.perf-mode-item { min-height: 34px; box-sizing: border-box; }
+
+/* ---------------- 周报「从禅道生成」弹窗（2026-11-09） ----------------
+   新组件的样式一律写在这里，不往前面的文件里塞 —— 加载顺序是
+   tokens → global → pages → redesign，只有这一段能稳定盖住前面的规则。 */
+.digest-modal { width: min(760px, 94vw); }
+
+.digest-body { display: flex; flex-direction: column; gap: 18px; }
+
+.digest-section { display: flex; flex-direction: column; gap: 10px; }
+
+.digest-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.digest-date {
+  width: 148px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--input-line);
+  border-radius: var(--r-sm, 6px);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+
+.digest-instances { display: flex; flex-direction: column; gap: 8px; }
+
+.digest-inst {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 8px);
+  padding: 10px 12px;
+  background: var(--surface-1, transparent);
+}
+.digest-inst.is-on {
+  border-color: var(--accent-line);
+  /* 选中态只做很淡的一层底色：整块 accent-soft 会让两个区块都像高亮按钮 */
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+/* 公司行整行可点：点一下 = 勾上这家公司并把它下面所有项目一起选中 */
+.digest-inst-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  padding: 2px 0;
+}
+.digest-inst-head:hover .digest-inst-name { color: var(--accent); }
+
+/* 勾选框必须显式定尺寸：密度规则里的 min-height 会把它拉成竖条 */
+.digest-inst-head input[type="checkbox"],
+.digest-prod input[type="checkbox"],
+.digest-opt-check input[type="checkbox"],
+.digest-write input[type="radio"] {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* 写入方式：两个单选项并排 */
+.digest-write {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  flex-wrap: wrap;
+}
+
+/* 公司 / 项目名都可以换行：全称经常比一行长，宁可两行也不打省略号 */
+.digest-inst-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.4;
+}
+.digest-inst-meta { margin-left: auto; font-size: var(--fs-xs); font-weight: 400; flex: none; }
+
+/* 展开 / 收起指示（点公司行只是折叠，不动勾选） */
+.digest-fold {
+  flex: none;
+  width: 12px;
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-muted, var(--text));
+  opacity: 0.7;
+}
+
+/* 「全选/全不选」做成链接式小字，不再占一整行 */
+.digest-all {
+  border: none;
+  background: none;
+  padding: 0;
+  margin-left: 10px;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  cursor: pointer;
+  min-height: 0;
+  height: auto;
+  line-height: 1;
+  flex: none;
+}
+.digest-all:hover { text-decoration: underline; }
+
+/* 项目搜索行（项目多于 6 个时才出现） */
+.digest-inst-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.digest-search {
+  /* 不撑满整行：7 个项目时一条通栏输入框太抢眼，限个宽度更接近「筛选框」的样子 */
+  flex: 0 1 260px;
+  min-width: 0;
+  min-height: 28px;
+  height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--input-line);
+  border-radius: var(--r-sm, 6px);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+.digest-search-hint { font-size: var(--fs-xs); white-space: nowrap; flex: none; }
+.digest-people-input { flex: 1 1 320px; min-height: 30px; height: 30px; font-size: var(--fs-sm); }
+
+/* 项目列表：多列网格 + 限高滚动；行距放宽，避免勾选框贴在一起 */
+.digest-products {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 4px 18px;
+  margin-top: 8px;
+  padding-top: 10px;
+  padding-right: 4px;
+  border-top: 1px dashed var(--line-subtle);
+  max-height: 208px;
+  overflow-y: auto;
+}
+
+.digest-prod {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+}
+/* 折成两行时勾选框跟第一行文字对齐，不垂直居中 */
+.digest-prod input[type="checkbox"] { margin-top: 1px; }
+.digest-prod span {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.digest-empty { grid-column: 1 / -1; padding: 6px 0; }
+
+/* 创建人 chip：点一下加入 / 再点取消 */
+.digest-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* 按公司分组：左边公司名，右边 chips，公司之间留一点间隙 */
+.digest-people-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 2px 0;
+}
+.digest-people-group + .digest-people-group { margin-top: 2px; }
+.digest-people-corp {
+  flex: none;
+  min-width: 72px;
+  max-width: 140px;
+  padding-top: 5px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-muted, var(--text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.digest-people-group .digest-chips { flex: 1; min-width: 0; }
+.digest-chip {
+  height: 24px;
+  min-height: 0;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted, var(--text));
+  font-size: var(--fs-xs);
+  line-height: 1;
+  cursor: pointer;
+}
+.digest-chip:hover { border-color: var(--accent-line); }
+.digest-chip.is-on {
+  border-color: var(--accent-line);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* 无边框小链接（清空选择 / 清除搜索） */
+.digest-link {
+  border: none;
+  background: none;
+  padding: 0;
+  margin-left: 8px;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  min-height: 0;
+  height: auto;
+  line-height: 1;
+  cursor: pointer;
+}
+.digest-link:hover { text-decoration: underline; }
+
+.digest-label-note { margin-left: 8px; font-size: var(--fs-xs); font-weight: 400; }
+
+/* 两列排版：选项一行放得下，弹窗不至于撑出滚动条 */
+.digest-opts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  align-items: center;
+}
+
+.digest-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+.digest-opt select {
+  min-height: 30px;
+  padding: 3px 24px 3px 8px;
+  border: 1px solid var(--input-line);
+  border-radius: var(--r-sm, 6px);
+  background-color: var(--input-bg);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.digest-opt input[type="number"] {
+  width: 64px;
+  min-height: 30px;
+  padding: 3px 6px;
+  border: 1px solid var(--input-line);
+  border-radius: var(--r-sm, 6px);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.digest-opt-check { cursor: pointer; }
+
+/* ---------------- 周报编辑器：固定高度 + 框内滚动（2026-11-09） ----------------
+   原来 textarea 只有 min-height，内容长了就一路往下长、整页跟着滚，
+   右边的高度和左边固定高度的目录列表对不上。现在给编辑器一个与目录相近的
+   固定高度，超出部分在框内滚动（滚动条也只出现在框里）。
+   高度口径沿用左栏 `.wk-list` 的 `calc(100vh - 320px)`，这里补上文件名输入框
+   与底部提示条占掉的那部分。 */
+.wk-editor {
+  height: calc(100vh - 300px);
+  min-height: 360px;
+}
+
+.wk-md-input {
+  flex: 1 1 auto;
+  /* flex 子项必须能收缩，否则 overflow-y 不会生效、框还是会撑长 */
+  min-height: 0;
+  height: auto;
+  resize: none;
+  overflow-y: auto;
+  /* 用输入框的线色，`--border`（= --line）在深色主题下几乎看不见边框 */
+  border: 1px solid var(--input-line);
+  border-radius: 9px;
+  background: var(--bg-input);
+  padding: 12px 14px;
+}
+
+/* 聚焦时把边框换成强调色，明确「正在这框里打字」 */
+.wk-md-input:focus {
+  border-color: var(--accent-line);
+  outline: none;
+}
+
+/* 预览态同样要能收住，不然切到预览又变回「整页滚」 */
+.wk-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  border-color: var(--input-line);
+}
+
+/* 阅读态（查看已保存的周报）跟编辑态用同一套框：固定高度、内部滚动。
+   之前只有正文没有边界，长周报（三十多个模块那个）会把整页撑开，
+   左侧目录跟着滑出视口，看着就像「目录和正文连成一长条」。 */
+.wk-read {
+  height: calc(100vh - 300px);
+  min-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--input-line);
+  border-radius: 9px;
+  background: var(--bg-input);
+  padding: 14px 16px;
+}
+
+
+/* ============================================================
+   33. 环境矩阵 v3（样式优化）—— 2026-11-10
+   为什么追加在这里：三份样式表按 global → pages → redesign 顺序加载，
+   pages.css 第 19.29 节已有同名选择器，直接改那里容易被后面的密度规则盖掉。
+   这一段只做「视觉与信息层级」的收敛，不动类名（回归脚本按类名断言）：
+   - 环境类型快筛胶囊（.env-filters/.env-filter）
+   - 巡检报告的比例条（.env-bar）
+   - 行内动作常显 + 一档分隔（.env-row-acts/.env-acts-sep）
+   - 网址管理卡片里 URL 变成真按钮 + 独立「复制网址」（.card-url/.card-url-copy）
+   ============================================================ */
+
+/* ---- 环境类型快筛 ---- */
+.env-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 2px 0 6px;
+}
+
+.env-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color .12s ease, color .12s ease, background .12s ease;
+}
+
+.env-filter:hover { border-color: var(--accent); color: var(--text-primary); }
+
+.env-filter.is-on {
+  border-color: var(--accent);
+  background: var(--accent-light);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.env-filter.is-empty { opacity: .55; }
+
+.env-filter-n {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.env-filter.is-on .env-filter-n { background: var(--bg-card); color: var(--accent); }
+
+.env-filter-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex: 0 0 auto;
+}
+
+.env-filter-production .env-filter-dot { background: var(--danger); }
+.env-filter-testing .env-filter-dot { background: var(--env-testing-fg); }
+.env-filter-development .env-filter-dot { background: var(--env-development-fg); }
+.env-filter-staging .env-filter-dot { background: var(--env-staging-fg); }
+
+.env-filters-spacer { flex: 1 1 auto; }
+
+.env-filters-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 巡检报告：比例条 ---- */
+.env-bar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bg-hover);
+}
+
+.env-bar-seg { display: block; min-width: 0; }
+.env-bar-seg.is-ok { background: var(--success); }
+.env-bar-seg.is-bad { background: var(--danger); }
+.env-bar-seg.is-rest { background: transparent; }
+
+/* 报告块：不再用左侧强调线（那是「AI 生成感」最明显的标志之一），
+   改用比卡片略深一档的底色 + 顶部细线，和下面的卡片列表分开。 */
+.env-report {
+  background: color-mix(in srgb, var(--bg-card) 92%, var(--bg-secondary));
+  border-top: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.env-report-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--success);
+}
+
+/* ---- 行：动作常显、地址与备注的层级 ---- */
+.env-row {
+  grid-template-columns: 56px minmax(0, 1fr) minmax(112px, auto) auto;
+  padding: 8px 12px;
+  transition: background .12s ease;
+}
+
+.env-row-state { min-width: 112px; }
+
+.env-row-acts {
+  opacity: .72;
+  gap: 1px;
+}
+
+.env-row:hover .env-row-acts,
+.env-row:focus-within .env-row-acts { opacity: 1; }
+
+.env-acts-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 3px 3px;
+  background: var(--border);
+}
+
+.env-row-main .env-url {
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
+.env-row-main .env-url:hover { color: var(--accent); }
+
+.env-note {
+  color: var(--text-muted);
+  font-size: 11px;
+  max-width: 100%;
+}
+
+/* ---- 分组卡片：表头做粘性，长组滚动时不丢系统名 ----
+   ⚠️ 这里原来有一条 `backdrop-filter: saturate(140%) blur(2px)`，已删（1.31.0）：
+   底部是 pages.css 的 `background: var(--bg-secondary)` 实色，糊在实色后面
+   本来就看不见 —— 属于零收益的死效果，却白白给这个容器建了一个层叠上下文，
+   再叠加 `z-index 取 2` 就是 tokens.css R2 点名的「容器自带 context + 层级」
+   危险组合（内部若有下拉会被关在卡片头里）。透光需求由 data-bg 分支的
+   `--glass-side` 承担（见文件末尾玻璃段）。 */
+.env-card-head {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-card-local);
+  padding: 8px 12px;
+}
+
+.env-card-stat { font-variant-numeric: tabular-nums; }
+
+.env-card-stat.is-ok { color: var(--success); }
+
+/* ---- 网址管理卡片：URL 是真按钮 + 独立复制网址 ---- */
+.entry-card .card-url {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.entry-card .card-url:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.entry-card .card-url:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.entry-card .card-url-copy {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: .75;
+  transition: opacity .12s ease, border-color .12s ease, background .12s ease;
+}
+
+.entry-card .card-url-copy:hover {
+  opacity: 1;
+  border-color: var(--border);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* ---- 巡检统计卡（对齐缺陷汇总页那种「大数字 + 说明」的卡片） ----
+   一次巡检后一直显示，再巡检原地刷新数字与时间；左侧色条区分口径。 */
+.env-kpis {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.env-kpi {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-card);
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* 左侧竖色条：和缺陷汇总页的统计卡一致 */
+.env-kpi::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--border);
+}
+
+.env-kpi.is-total::before { background: var(--accent); }
+.env-kpi.is-ok::before { background: var(--success); }
+.env-kpi.is-bad::before { background: var(--danger); }
+.env-kpi.is-warn::before { background: var(--warning); }
+.env-kpi.is-time::before { background: var(--info); }
+.env-kpi.is-at::before { background: var(--text-muted); }
+
+.env-kpi-num {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.env-kpi.is-ok .env-kpi-num { color: var(--success); }
+.env-kpi.is-bad .env-kpi-num { color: var(--danger); }
+.env-kpi.is-warn .env-kpi-num { color: var(--warning); }
+
+.env-kpi-unit {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.env-kpi-at {
+  font-size: 15px;
+  font-family: var(--font-mono);
+}
+
+.env-kpi-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.env-kpi-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.env-report-at {
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1280px) {
+  .env-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 860px) {
+  .env-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 卡片最小宽度抬到 520：两列并排时地址不会被截得太碎（460 时 B 组那行只剩半截） */
+.env-cards { grid-template-columns: repeat(auto-fill, minmax(520px, 1fr)); }
+
+/* 失败明细：地址让位给原因，避免原因被挤成省略号 */
+.env-fail-url { max-width: 40%; }
+.env-fail-why { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 窄屏：隐掉计数提示，行内列宽收紧（仍是 4 列，别改成 3 列——子元素有 4 个会换行） */
+@media (max-width: 1180px) {
+  .env-filters-hint { display: none; }
+  .env-row { grid-template-columns: 52px minmax(0, 1fr) 96px auto; }
+  .env-row-state { min-width: 96px; }
+  .env-err { max-width: 120px; }
+}
+
+
+
+
+
+/* ============================================================
+   34. 笔记编辑态图片预览条（2026-11-11）
+   编辑时正文只有 `![名](pm-att:<id>)` 一行文字，看不到图等于「不知道自己贴了什么」。
+   这里把正文引用到的附件按顺序解密成缩略图列出来，点一下看大图。
+   ============================================================ */
+.note-att-strip {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-secondary);
+}
+
+.note-att-strip-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.note-att-strip-head .text-sm { margin-left: auto; }
+
+.note-att-strip-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.note-att-thumb {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-card);
+  overflow: hidden;
+  cursor: zoom-in;
+  line-height: 0;
+  transition: border-color .12s ease, transform .12s ease;
+}
+
+.note-att-thumb:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.note-att-thumb .att-thumb {
+  width: 96px;
+  height: 72px;
+  object-fit: cover;
+  display: block;
+}
+
+/* ============================================================
+   35. 网址管理左侧标签栏（2026-11-11 重做）
+   旧版是「圆点 + 文字 + 数字」平铺，选中态只有一条 3px 内阴影，看着像没选中；
+   这里改成：分组标题 + 胶囊式条目 + 选中态实心强调色 + 计数徽标。
+   ============================================================ */
+.tag-sidebar {
+  width: 216px;
+  min-width: 216px;
+  padding: 0;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  box-shadow: var(--pm-shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.tag-sidebar.collapsed {
+  width: 34px;
+  min-width: 34px;
+}
+
+.tag-sidebar-toggle {
+  position: absolute;
+  top: 10px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+
+.tag-sidebar-toggle:hover {
+  color: var(--accent);
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+.tag-sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* 右侧留出收起按钮的位置：它是 absolute 定位在 right:6px，
+     不留白的话「+ 新建标签」会被压在它下面（1.21.11 修的遮挡） */
+  padding: 12px 36px 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tag-sidebar-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .4px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.tag-sidebar-add-btn {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all .12s ease;
+}
+
+.tag-sidebar-add-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-light);
+}
+
+.tag-sidebar-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 10px 4px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-input);
+}
+
+.tag-sidebar-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-light);
+}
+
+.tag-sidebar-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+  padding: 0;
+}
+
+.tag-sidebar-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tag-sidebar-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+
+.tag-sidebar-item:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+.tag-sidebar-item.active {
+  background: var(--accent-light);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  box-shadow: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.tag-sidebar-item.pinned {
+  background: transparent;
+}
+
+.tag-sidebar-item.pinned.active {
+  background: var(--accent-light);
+}
+
+.tag-sidebar-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.tag-sidebar-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tag-sidebar-count {
+  flex: 0 0 auto;
+  min-width: 20px;
+  padding: 0 6px;
+  height: 17px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tag-sidebar-empty {
+  padding: 18px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.tag-sidebar-footer {
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--border);
+}
+
+.tag-sidebar-manage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color .12s ease;
+}
+
+.tag-sidebar-manage:hover { color: var(--accent); }
+
+.tag-sidebar-rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+.tag-pin-icon {
+  font-size: 9px;
+  flex: 0 0 auto;
+  opacity: .8;
+}
+
+/* ============================================================
+   36. 代码调试顶栏：语言 / 超时下拉被压扁后互相遮挡（2026-11-11）
+   两个 select 在 .codelab-actions 里默认 flex-shrink:1，窗口一窄就被压到
+   比文字还窄，文字溢出后压到右边那个下拉上，看起来就是「JavaScript 被 15s 超时挡住」。
+   这里禁止收缩并给最小宽度，宁可整组换行也不让它们重叠。
+   ============================================================ */
+.codelab-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 6px;
+}
+
+.codelab-actions .lang-select {
+  flex: 0 0 auto;
+  min-width: 96px;
+  max-width: 180px;
+  text-overflow: ellipsis;
+}
+
+.codelab-actions .lang-select:first-child { min-width: 108px; }
+
+.codelab-actions .codelab-run {
+  flex: 0 0 auto;
+}
+
+/* 窄窗口：整组独占一行靠右，不再和标题抢宽度 */
+@media (max-width: 900px) {
+  .pg-head { flex-wrap: wrap; }
+  .pg-tools { width: 100%; justify-content: flex-end; }
+}
+
+/* ============================================================
+   37. 巡检报告：展开/收起 + 失败下钻（2026-11-11）
+   反馈：失败明细一长串直接铺开，把统计卡挤得没地方；统计卡本身也该能收起来。
+   现在：报告头一个「展开/收起」控制统计卡与明细；「失败」卡本身可点，只有出错才下钻。
+   ============================================================ */
+.env-report-acts .ibtn,
+.env-report-acts .btn svg {
+  transition: transform .15s ease;
+}
+
+.env-report-acts .btn svg.is-open { transform: rotate(90deg); }
+
+/* 「失败」卡：可点时给手型与 hover 反馈，不可点时保持普通卡片外观 */
+.env-kpi.is-clickable {
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.env-kpi.is-clickable:hover {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 6%, var(--bg-card));
+}
+
+.env-kpi.is-clickable:focus-visible {
+  outline: 2px solid var(--danger);
+  outline-offset: 2px;
+}
+
+.env-kpi.is-clickable .env-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.env-kpi.is-clickable .env-kpi-label svg {
+  transition: transform .15s ease;
+  opacity: .7;
+}
+
+.env-kpi.is-clickable .env-kpi-label svg.is-open { transform: rotate(90deg); }
+
+/* 失败明细：给个上限高度，几十条也不会把页面撑到几屏 */
+.env-report-fails {
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.env-report-fails li {
+  padding: 3px 0;
+  border-bottom: 1px dashed color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.env-report-fails li:last-child { border-bottom: 0; }
+
+
+/* ============================================================
+   38. 图片灯箱（2026-11-11）
+   反馈：编辑时点开图片是个带标题栏的浏览器窗口，背景黑压压一片，还只能看不能缩放。
+   现在：portal 盖在页面上，背景半透明（照片的透明区域直接透出），滚轮缩放、拖动平移、
+   双击复位、Esc 关闭；正文里的图片点一下也进同一个灯箱。
+   ============================================================ */
+.img-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-lightbox);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  /* 半透明而不是纯黑：照片本身的透明区域能透出下面的页面，不会变成一块死黑 */
+  background: color-mix(in srgb, var(--mix-black) 62%, transparent);
+  backdrop-filter: blur(2px);
+  animation: img-lb-in .14s ease-out;
+}
+
+@keyframes img-lb-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.img-lightbox-bar {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(92vw, 720px);
+  padding: 6px 8px 6px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+  backdrop-filter: blur(8px);
+}
+
+.img-lightbox-title {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.img-lightbox-scale {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  min-width: 38px;
+  text-align: right;
+}
+
+.img-lightbox-btn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+
+.img-lightbox-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+
+.img-lightbox-btn.is-close:hover {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.img-lightbox-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 64px 32px 48px;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.img-lightbox-stage.is-zoomed { cursor: grab; }
+.img-lightbox-stage.is-zoomed:active { cursor: grabbing; }
+
+.img-lightbox-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 4px;
+  /* 不加白底、不加边框：照片是什么样就显示什么样 */
+  background: transparent;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .35);
+  transform-origin: center center;
+  transition: transform .08s linear;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.img-lightbox-hint {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 11.5px;
+  color: color-mix(in srgb, var(--on-accent) 62%, transparent);
+  pointer-events: none;
+}
+
+/* 正文里的图片：可点提示 */
+.markdown-body img.md-img {
+  cursor: zoom-in;
+}
+
+.markdown-body img.md-img:hover {
+  border-color: var(--accent);
+}
+
+
+/* ============================================================
+   39. 对比度修正（2026-11-11，impeccable audit 实测）
+   实测不足的四处：
+   - .tag-sidebar-item.active .tag-sidebar-count：白字压在 accent 上 3.2:1
+   - .security-badge：白字压在 danger 上 4.0:1
+   - .sec-flag-weak：danger 字压在卡片底上 4.37:1
+   - .pill-bad（环境矩阵「正式」）：danger 字压在 13% danger 底上 4.37:1
+   统一做法：文字用「同色相但更亮一档」的色，底色保持原样，不动色相。
+   ============================================================ */
+.tag-sidebar-item.active .tag-sidebar-count {
+  /* 白字在 accent 上只有 3.2:1：改成 accent 底 + 深色字，或直接给深底浅字 */
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* 选中标签名：accent 字压在 accent-light 底上只有 4.49:1，差 0.01。
+   把文字往深里压一档（浅色主题）／往亮里提一档（深色主题），色相不变。 */
+.tag-sidebar-item.active .tag-sidebar-name {
+  color: color-mix(in srgb, var(--accent) 88%, var(--text-primary));
+}
+
+[data-theme='light'] .tag-sidebar-item.active .tag-sidebar-name {
+  color: color-mix(in srgb, var(--accent) 78%, var(--mix-black));
+}
+
+.security-badge {
+  /* 白字在 danger 上 4.0:1：加深底色到能过 4.5 */
+  background: color-mix(in srgb, var(--danger) 82%, var(--mix-black));
+}
+
+.sec-flag-weak {
+  /* 深色主题：danger 压在深底上偏暗，往白里提一档 */
+  color: color-mix(in srgb, var(--danger) 82%, var(--on-accent));
+}
+
+.pill-bad {
+  /* 同上（只动文字，底色不变） */
+  color: color-mix(in srgb, var(--danger) 82%, var(--on-accent));
+}
+
+/* 浅色主题反过来：danger 本身已经很深，往白里提会让对比度掉到 3.85，
+   必须往黑里压。sec-flag-dup 用的是 warning，同理压深一档。 */
+[data-theme='light'] .sec-flag-weak,
+[data-theme='light'] .pill-bad {
+  color: color-mix(in srgb, var(--danger) 78%, var(--mix-black));
+}
+
+[data-theme='light'] .sec-flag-dup {
+  color: color-mix(in srgb, var(--warning) 72%, var(--mix-black));
+}
+
+[data-theme='light'] .security-badge {
+  background: color-mix(in srgb, var(--danger) 90%, var(--mix-black));
+}
+
+/* 收藏星标：未收藏时 1.52:1 几乎看不见，改成可见的弱化色 */
+.fav-btn {
+  color: var(--text-muted);
+  opacity: .55;
+}
+
+.fav-btn:hover,
+.fav-btn.active {
+  opacity: 1;
+}
+
+/* ============================================================
+   40. 触控目标与键盘可达（2026-11-11，impeccable audit 实测）
+   WCAG 2.5.8 要求目标至少 24×24 CSS px（有间距例外）。
+   实测偏小的：收藏星标 15×14、密码眼睛 17×13、卡片 URL 行高 14。
+   做法：给它们撑到 24px 的可点区域，视觉尺寸不变（用 padding / 伪元素扩展热区）。
+   ============================================================ */
+.fav-btn,
+.cred-eye-btn {
+  position: relative;
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+/* 视觉上仍是小图标，但热区撑到 24×24 */
+.fav-btn::after,
+.cred-eye-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+/* 卡片里的 URL 是一整行按钮，行高 14px 太薄：给上下 padding 撑到 24 */
+.entry-card .card-url {
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 标签栏的收起 / 新建按钮 22px → 24px */
+.tag-sidebar-toggle,
+.tag-sidebar-add-btn {
+  width: 24px;
+  height: 24px;
+}
+
+/* 侧栏分组标题 24px 高，刚好卡在临界值：抬到 26 并保持整行可点 */
+.sidebar-group-title {
+  min-height: 26px;
+}
+
+
+/* 剩余偏小的目标（2026-11-11 复测）：
+   .card-url-copy 22px、.env-url 行高 15px、.chip 22px、.tab2 21px。
+   统一撑到 24px 的可点高度，视觉尺寸基本不变。 */
+.entry-card .card-url-copy {
+  width: 24px;
+  height: 24px;
+}
+
+.env-row-main .env-url,
+button.env-url {
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+}
+
+.chip {
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.tab2 {
+  min-height: 24px;
+}
+
+/* 设置页左侧导航选中项：accent 字压在 accent-light 底上 4.49:1，差 0.01。
+   与标签栏同一处理：文字往深/亮压一档，色相不变。 */
+.set-nav.is-active .set-nav-text b {
+  color: color-mix(in srgb, var(--accent) 88%, var(--text-primary));
+}
+
+[data-theme='light'] .set-nav.is-active .set-nav-text b {
+  color: color-mix(in srgb, var(--accent) 78%, var(--mix-black));
+}
+

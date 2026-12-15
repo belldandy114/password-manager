@@ -15,7 +15,7 @@ const fs = require('fs');
 const { ipcMain, dialog, app } = require('electron');
 
 /**
- * @param {{ getWindow: () => any }} deps
+ * @param {{ getWindow?: () => any }} [deps]
  */
 function registerSystemIpc(deps = {}) {
   const getWindow = typeof deps.getWindow === 'function' ? deps.getWindow : () => null;

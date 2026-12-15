@@ -11,7 +11,6 @@
    特异性为 0，不会覆盖各页面已有的定制样式。
    ---------------------------------------------------------------- */
 :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), textarea, select) {
-  background-color: var(--bg-input);
   color: var(--text-primary);
   font-family: var(--font);
   line-height: 1.5;
@@ -144,12 +143,7 @@
 }
 
 .tbl td {
-  border-bottom: 1px solid var(--border);
   color: var(--text-secondary);
-}
-
-.tbl tbody tr:hover {
-  background: var(--bg-hover);
 }
 
 .tbl .cell-actions {
@@ -198,7 +192,6 @@
 }
 
 .pill-bad {
-  color: var(--danger);
   background: color-mix(in srgb, var(--danger) 13%, transparent);
 }
 
@@ -387,12 +380,12 @@
   display: block;
   height: 100%;
   border-radius: 3px;
-  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #fff));
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, var(--mix-white)));
   transition: width 0.25s ease;
 }
 
 .prog.is-done > i {
-  background: linear-gradient(90deg, var(--success), color-mix(in srgb, var(--success) 60%, #fff));
+  background: linear-gradient(90deg, var(--success), color-mix(in srgb, var(--success) 60%, var(--mix-white)));
 }
 
 /* 自定义勾选 */
@@ -445,7 +438,7 @@
   top: 0.5px;
   width: 3.5px;
   height: 7.5px;
-  border: solid #fff;
+  border: solid var(--on-accent);
   border-width: 0 1.8px 1.8px 0;
   transform: rotate(43deg);
 }
@@ -461,7 +454,6 @@
    ---------------------------------------------------------------- */
 .code2 {
   margin: 0;
-  background: var(--bg-input);
   font-family: var(--font-mono);
   color: var(--text-secondary);
   max-height: 148px;
@@ -1179,10 +1171,6 @@
   transform: translateY(1px);
 }
 
-.zt-card.is-active {
-  border-color: var(--accent);
-}
-
 .zt-card-num {
   line-height: 1.2;
   color: var(--text-primary);
@@ -1490,12 +1478,6 @@
   padding: 10px 10px 4px;
 }
 
-.sidebar-group-title {
-  font-size: 10.5px;
-  letter-spacing: 0.09em;
-  color: var(--text-muted);
-}
-
 .nav-item {
   transition: background 0.15s ease, color 0.15s ease;
 }
@@ -1577,11 +1559,7 @@
 }
 
 .btn-primary {
-  border: 1px solid color-mix(in srgb, var(--accent) 70%, #000);
-}
-
-.btn-primary:hover {
-  background: linear-gradient(180deg, var(--accent), var(--accent-hover));
+  border: 1px solid color-mix(in srgb, var(--accent) 70%, var(--mix-black));
 }
 
 /* ---------------- 19.5 表单控件 ---------------- */
@@ -2018,9 +1996,6 @@
 }
 
 /* 确认弹窗：窄一些、图标更精致 */
-.modal.confirm-dialog {
-  width: 404px;
-}
 
 .confirm-dialog-content {
   gap: 9px;
@@ -2627,7 +2602,7 @@
   padding: 0 5px;
   border-radius: 5px;
   background: rgba(0, 0, 0, 0.55);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 10.5px;
   line-height: 16px;
 }
@@ -2736,7 +2711,6 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: none;
   font-family: var(--font);
   cursor: pointer;
 }
@@ -3290,16 +3264,8 @@
 
 .url-bar input {
   height: 30px;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
   font-size: 12.5px;
   padding: 0 4px;
-}
-
-.url-bar input:focus {
-  box-shadow: none;
-  border: 0;
 }
 
 .url-bar .btn {
@@ -3433,7 +3399,7 @@
   padding: 12px 14px;
   border: 1px solid var(--pm-line);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-input) 92%, #000 8%);
+  background: color-mix(in srgb, var(--bg-input) 92%, var(--mix-black) 8%);
   font-size: 12px;
   line-height: 1.75;
   tab-size: 2;
@@ -4545,13 +4511,11 @@
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--warning, #b26a00) 35%, var(--pm-line));
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--warning, #b26a00) 8%, transparent);
 }
 
 .legacy-recover-text {
   font-size: 12px;
   line-height: 1.55;
-  color: var(--text-secondary);
 }
 
 .legacy-recover-text code {
@@ -4688,13 +4652,13 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #3d4453;
+  background: var(--codelab-dot-idle);
   flex: 0 0 auto;
 }
 
-.codelab-term-dot.is-ok { background: #3fb950; }
-.codelab-term-dot.is-bad { background: #f85149; }
-.codelab-term-dot.is-run { background: #d29922; }
+.codelab-term-dot.is-ok { background: var(--codelab-dot-ok); }
+.codelab-term-dot.is-bad { background: var(--codelab-dot-bad); }
+.codelab-term-dot.is-run { background: var(--codelab-dot-run); }
 
 .codelab-term-status {
   font-size: 11.5px;
@@ -4707,7 +4671,7 @@
   display: flex;
   height: 300px;
   min-height: 180px;
-  background: #1b1f27;
+  background: var(--codelab-bg);
 }
 
 .codelab-gutter {
@@ -4717,8 +4681,8 @@
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.7;
-  color: #8b959c;
-  background: #171b22;
+  color: var(--codelab-fg-muted);
+  background: var(--codelab-gutter-bg);
   user-select: none;
   overflow: hidden;
 }
@@ -4731,7 +4695,7 @@
   outline: none;
   resize: none;
   background: transparent;
-  color: #e6e9ef;
+  color: var(--codelab-fg);
   font-family: var(--font-mono);
   font-size: 12.5px;
   line-height: 1.7;
@@ -4741,7 +4705,7 @@
   caret-color: var(--accent);
 }
 
-.codelab-code::placeholder { color: #8b959c; }
+.codelab-code::placeholder { color: var(--codelab-fg-muted); }
 
 /* 输出区：固定高度 + 内部滚动，深色终端风 */
 .codelab-out {
@@ -4749,25 +4713,25 @@
   min-height: 140px;
   overflow: auto;
   padding: 10px 12px;
-  background: #12151b;
+  background: var(--codelab-out-bg);
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.7;
-  color: #c9d1d9;
+  color: var(--codelab-out-fg);
 }
 
 .codelab-out-empty {
-  color: #8b959c;
+  color: var(--codelab-fg-muted);
   font-family: inherit;
   font-size: 12px;
   padding: 6px 0;
 }
 
 .codelab-line { white-space: pre-wrap; word-break: break-all; }
-.codelab-line.is-stdout { color: #c9d1d9; }
-.codelab-line.is-stderr { color: #ff7b72; }
-.codelab-line.is-system { color: #8b959c; font-style: italic; }
-.codelab-line.is-error { color: #ffa198; font-weight: 500; }
+.codelab-line.is-stdout { color: var(--codelab-out-fg); }
+.codelab-line.is-stderr { color: var(--codelab-err-fg); }
+.codelab-line.is-system { color: var(--codelab-fg-muted); font-style: italic; }
+.codelab-line.is-error { color: var(--codelab-err-fg-strong); font-weight: 500; }
 
 /* 窄屏/矮屏：两块都缩一点，仍然不出现「按钮被顶走」 */
 @media (max-height: 820px) {
@@ -5002,11 +4966,7 @@
   width: 100%;
   border: 0;
   background: transparent;
-  color: var(--text-muted);
   font: inherit;
-  font-size: 11px;
-  letter-spacing: .04em;
-  text-transform: none;
   cursor: pointer;
   border-radius: 6px;
 }
@@ -5032,7 +4992,6 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--bg-card);
 }
 
 .tb-rail-search { display: flex; flex-direction: column; gap: 6px; }
@@ -5082,7 +5041,6 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--accent-light);
 }
 
 .tb-main-title h3 { margin: 0; font-weight: 600; color: var(--text-primary); }
@@ -5344,7 +5302,6 @@
 .tb-rail {
   position: sticky;
   top: 10px;
-  background: transparent;
   gap: 6px;
 }
 
@@ -5411,8 +5368,8 @@
   width: 36px;
   height: 36px;
   border-radius: 11px;
-  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 62%, #000));
-  color: #fff;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 62%, var(--mix-black)));
+  color: var(--on-accent);
   box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
@@ -5690,10 +5647,10 @@
   vertical-align: middle;
 }
 
-.api-side .method.is-get, .api-side .method[data-m='GET'] { color: #2f9e6e; }
-.api-side .method.is-post, .api-side .method[data-m='POST'] { color: #d97706; }
-.api-side .method.is-put, .api-side .method[data-m='PUT'] { color: #2563eb; }
-.api-side .method.is-delete, .api-side .method[data-m='DELETE'] { color: #dc2626; }
+.api-side .method.is-get, .api-side .method[data-m='GET'] { color: var(--method-get); }
+.api-side .method.is-post, .api-side .method[data-m='POST'] { color: var(--method-post); }
+.api-side .method.is-put, .api-side .method[data-m='PUT'] { color: var(--method-put); }
+.api-side .method.is-delete, .api-side .method[data-m='DELETE'] { color: var(--method-delete); }
 
 .api-side .api-item-del {
   float: right;
@@ -5839,10 +5796,10 @@
   color: var(--text-secondary);
 }
 
-.api-side-v2 .method.m-GET { color: #2f9e6e; }
-.api-side-v2 .method.m-POST { color: #d97706; }
-.api-side-v2 .method.m-PUT { color: #2563eb; }
-.api-side-v2 .method.m-DELETE { color: #dc2626; }
+.api-side-v2 .method.m-GET { color: var(--method-get); }
+.api-side-v2 .method.m-POST { color: var(--method-post); }
+.api-side-v2 .method.m-PUT { color: var(--method-put); }
+.api-side-v2 .method.m-DELETE { color: var(--method-delete); }
 
 .api-side-v2 .api-item-del { flex: 0 0 auto; opacity: 0; transition: opacity .12s; }
 .api-side-v2 .api-list-item:hover .api-item-del,
@@ -7825,7 +7782,7 @@ html.qn-window #root {
   padding: 0 4px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 10.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -7942,7 +7899,6 @@ html.qn-window #root {
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--bg-card);
 }
 
 .env-report-head {

@@ -1689,6 +1689,8 @@ export interface UninstallResult {
 }
 
 export interface ElectronAPI {
+  /** E1：单通道 RPC 入口（rpc:invoke），新能力走它，preload 不必再逐个加方法 */
+  rpcInvoke?: <T = unknown>(channel: string, ...args: unknown[]) => Promise<T>;
   // Auth
   authIsSetup: () => Promise<boolean>;
   authSetup: (data: { password: string; hint: string }) => Promise<{ success: boolean; error?: string }>;

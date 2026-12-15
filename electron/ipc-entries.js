@@ -8,6 +8,7 @@
  * 一点按钮就 ReferenceError 的老问题。
  */
 const { app, clipboard } = require('electron');
+const settingsSchema = require('./settings-schema');
 
 // `ipcMain` 用惰性解析：单测可注入替身（`registerEntriesIpc({ ipcMain })`），生产不传就取真的。
 const resolveIpcMain = (deps) => (deps && deps.ipcMain) || require('electron').ipcMain;
@@ -446,100 +447,19 @@ function registerEntriesIpc(deps) {
   });
 
   // ---- Settings (user preferences) ----
-  ipcMain.handle('settings:get', () => {
-    const s = loadSettings() || {};
-    return {
-      clipboardClearDelay: s.clipboardClearDelay || defaultSettings.clipboardClearDelay,
-      passwordAutoHideDelay: s.passwordAutoHideDelay || defaultSettings.passwordAutoHideDelay,
-      // 永不锁定：老配置没有这个键时按「开启自动锁定」兼容，显式 false 才关闭。
-      autoLockEnabled: s.autoLockEnabled !== false,
-      // autoLockDelay 的取值范围是 1..60 分钟；0 不再被 `||` 误判成 5 —— 0 是「永不锁定」
-      // 的历史写法，由 settings:save 归一化成 autoLockEnabled=false，这里只读回旧值兜底。
-      autoLockDelay: (() => {
-        const n = Number(s.autoLockDelay);
-        return Number.isInteger(n) && n >= 1 && n <= 60 ? n : defaultSettings.autoLockDelay;
-      })(),
-      defaultViewMode: s.defaultViewMode || defaultSettings.defaultViewMode,
-      defaultEnvFilter: s.defaultEnvFilter || defaultSettings.defaultEnvFilter,
-      theme: s.theme || defaultSettings.theme,
-      accent: s.accent || defaultSettings.accent,
-      density: s.density || defaultSettings.density,
-      minimizeToTray: !!s.minimizeToTray,
-      closeToTray: !!s.closeToTray,
-      contentProtection: !!s.contentProtection,
-      launchAtLogin: !!s.launchAtLogin,
-      lastPage: s.lastPage || defaultSettings.lastPage,
-      zentaoNotify: !!s.zentaoNotify,
-      zentaoNotifyInterval: Number(s.zentaoNotifyInterval) || defaultSettings.zentaoNotifyInterval,
-      zentaoStaleOn: !!s.zentaoStaleOn,
-      zentaoStaleDays: Math.max(1, Math.min(60, Number(s.zentaoStaleDays) || defaultSettings.zentaoStaleDays)),
-      // 多套禅道配置里「当前用哪套」：主进程的定时提醒也要跟着它走
-      zentaoActiveId: String(s.zentaoActiveId || 'zentao'),
-      backupKeep: Math.min(60, Math.max(1, Number(s.backupKeep) || defaultSettings.backupKeep)),
-      // 异地备份目录：设置页用它初始化草稿，读不回会让用户点一次「保存设置」就把它清空
-      backupMirrorDir: String(s.backupMirrorDir || ''),
-      // ---- 环境巡检（1.24.3 用户反馈：重启后定时巡检回默认）----
-      // settings:save 是全量 merge 能写进文件，但 settings:get 没把这两个键返回给渲染层，
-      // 渲染层的巡检调度器和设置页草稿永远读到默认值 —— 保存等于没保存。
-      envProbeInterval: Math.min(720, Math.max(0, Number(s.envProbeInterval) || 0)),
-      envProbeNotifyOnFlip: s.envProbeNotifyOnFlip !== false,
-      // 1.25.0：巡检超时以前只存在页面 useState 里，定时巡检写死 8000 —— 慢环境永远超时。
-      // 这里必须返回，否则设置页保存后重启又回默认（和上面 envProbeInterval 是同一类缺口）。
-      envProbeTimeoutMs: Math.min(60000, Math.max(1000, Number(s.envProbeTimeoutMs) || 8000)),
-      // ---- 同类缺口：渲染层会读、重启后回默认的开关与路径 ----
-      clipboardHistory: !!s.clipboardHistory,
-      updateCheckOnStart: s.updateCheckOnStart !== false,
-      hotkeySearch: String(s.hotkeySearch || ''),
-      hotkeyToggle: String(s.hotkeyToggle || ''),
-      // 1.25.0：主进程一直在写这个键，但 settings:get 不返回 —— 设置页回填拿不到
-      hotkeyQuickNote: String(s.hotkeyQuickNote || ''),
-      jmeterPath: String(s.jmeterPath || ''),
-      jmeterOutDir: String(s.jmeterOutDir || ''),
-      jmeterLastJmx: String(s.jmeterLastJmx || ''),
-      // 更新源与检查周期：设置页要能读回当前值，否则保存时会把已有值覆盖掉
-      updateMirrorUrl: String(s.updateMirrorUrl || ''),
-      updateCheckIntervalHours: Math.min(168, Math.max(0, Number(s.updateCheckIntervalHours) || 0)),
-      // 自定义存储位置（空 = 用数据目录下的默认路径）
-      attachDir: String(s.attachDir || ''),
-      notesDir: String(s.notesDir || ''),
-      weeklyDir: String(s.weeklyDir || ''),
-      // 自定义背景图（1.30.0）：渲染层要读回，否则重启后背景丢失
-      backgroundImage: String(s.backgroundImage || ''),
-      backgroundOpacity: Number.isFinite(Number(s.backgroundOpacity)) ? Number(s.backgroundOpacity) : 0.32,
-      backgroundBlur: Number.isFinite(Number(s.backgroundBlur)) ? Number(s.backgroundBlur) : 8,
-      backgroundDim: Number.isFinite(Number(s.backgroundDim)) ? Number(s.backgroundDim) : 0.42,
-      backgroundAccent: String(s.backgroundAccent || ''),
-      backgroundAutoAccent: s.backgroundAutoAccent !== false,
-      browserPaths: s.browserPaths || { ...defaultSettings.browserPaths },
-      keybindings: s.keybindings || { ...defaultSettings.keybindings },
-    };
-  });
+  // E3：键集、默认值与每个键的归一全部来自 electron/settings-schema.js（单一事实源）。
+  // 这里只负责把 settings.json 的活对象交给 publicSettingsOf() 生成下发快照。
+  ipcMain.handle('settings:get', () => settingsSchema.publicSettingsOf(loadSettings() || {}));
 
   /**
-   * 渲染层允许写的设置键白名单（1.25.0）。
+   * 渲染层允许写的设置键白名单（1.25.0，E3 起从 electron/settings-schema.js 派生）。
    *
    * 以前是 `Object.assign(s, prefs)` 全量合并 —— settings.json 里同时存着
    * masterPasswordHash / salt / securityWordHash / recoveryData / dataKeyEncrypted，
    * 渲染层传 `{ masterPasswordHash: <已知密码的哈希>, salt: <对应盐> }` 就能改写认证凭据。
-   * 现在只放行「确实是用户偏好」的键，认证字段一律拒绝。
+   * 现在只放行 schema 里 writable 的键，认证字段不在 schema 表里、一律拒绝。
    */
-  const SETTINGS_WRITABLE = new Set([
-    'clipboardClearDelay', 'passwordAutoHideDelay', 'autoLockEnabled', 'autoLockDelay',
-    'defaultViewMode', 'defaultEnvFilter', 'theme', 'accent', 'density',
-    'minimizeToTray', 'closeToTray', 'contentProtection', 'launchAtLogin',
-    'lastPage', 'updateCheckOnStart', 'updateNotifiedVersion',
-    'zentaoNotify', 'zentaoNotifyInterval', 'zentaoStaleOn', 'zentaoStaleDays', 'zentaoActiveId',
-    'envProbeInterval', 'envProbeNotifyOnFlip', 'envProbeTimeoutMs',
-    'backupKeep', 'backupMirrorDir',
-    'attachDir', 'notesDir', 'weeklyDir',
-    'updateMirrorUrl', 'updateCheckIntervalHours',
-    'hotkeySearch', 'hotkeyToggle', 'hotkeyQuickNote',
-    'jmeterPath', 'jmeterOutDir', 'jmeterLastJmx',
-    'clipboardHistory', 'browserPaths', 'keybindings',
-    // 1.30.0：自定义背景图（图片文件由 bg:choose 写入，这里只存参数）
-    'backgroundImage', 'backgroundOpacity', 'backgroundBlur', 'backgroundDim',
-    'backgroundAccent', 'backgroundAutoAccent',
-  ]);
+  const isWritableSetting = (key) => settingsSchema.isWritableKey(key);
 
   ipcMain.handle('settings:save', (_event, prefs) => {
     const s = loadSettings() || {};
@@ -547,24 +467,12 @@ function registerEntriesIpc(deps) {
     if (prefs && typeof prefs === 'object') {
       // 永不锁定（1.39 / R3）：边界层做严格校验。非法值**整单拒绝**，旧值一个字都不写；
       // 历史值 0 不是合法延时，而是「关掉自动锁定」的信号：归一化后保留旧 delay，绝不落盘 0。
-      if (Object.prototype.hasOwnProperty.call(prefs, 'autoLockEnabled')
-        && typeof prefs.autoLockEnabled !== 'boolean') {
-        return { success: false, error: '自动锁定开关必须是布尔值，已保留原设置' };
-      }
-      if (Object.prototype.hasOwnProperty.call(prefs, 'autoLockDelay')) {
-        const raw = prefs.autoLockDelay;
-        const n = Number(raw);
-        if (raw === 0 || n === 0) {
-          prefs = { ...prefs, autoLockEnabled: false };
-          delete prefs.autoLockDelay; // 保留 s.autoLockDelay 的旧值
-        } else if (!Number.isInteger(n) || n < 1 || n > 60) {
-          return { success: false, error: '自动锁定延时必须是 1～60 的整数分钟，已保留原设置' };
-        } else {
-          prefs = { ...prefs, autoLockDelay: n };
-        }
-      }
+      // 校验规则与错误文案都在 settings-schema.prepareSettingsPatch()（单一事实源）。
+      const prepared = settingsSchema.prepareSettingsPatch(prefs);
+      if (!prepared.ok) return { success: false, error: /** @type {any} */ (prepared).error };
+      prefs = prepared.patch;
       for (const key of Object.keys(prefs)) {
-        if (SETTINGS_WRITABLE.has(key)) s[key] = prefs[key];
+        if (isWritableSetting(key)) s[key] = prefs[key];
       }
     }
     saveSettings(s);

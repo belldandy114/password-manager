@@ -122,7 +122,8 @@ function registerTdgIpc(deps = {}) {
     const r = encodeRows(Array.isArray(payload.rows) ? payload.rows : [], w.state);
     if (!r.ok) {
       // reason → 契约 C-69 文案；一个字都不写
-      const text = REASON_TEXT[r.reason] || '磁盘写入失败：未知原因';
+      const reason = /** @type {any} */ (r).reason;
+      const text = REASON_TEXT[reason] || '磁盘写入失败：未知原因';
       return { success: false, error: text.includes('写入会话') ? `${text}：${writerId}` : text };
     }
     if (!r.text) return { success: true, data: { rows: 0, bytes: 0 } };

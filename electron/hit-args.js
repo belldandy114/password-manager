@@ -552,7 +552,7 @@ function pickProcShell(whichFn) {
  * @returns {{ours:Array<{pid:number,name:string}>, skipped:Array<{pid:*,why:string}>}}
  */
 function pickKillable(procs, ctx) {
-  const o = ctx || {};
+  const o = /** @type {any} */ (ctx || {});
   const profileDir = str(o.profileDir);
   const startedAt = str(o.startedAt);
   const ours = [];
@@ -658,6 +658,7 @@ function validateHitTestArgs(input, ctx) {
   if (c.unlocked !== true) return { ok: false, error: ERR_HIT.locked, code: 'locked' };
 
   // 9) 取元素（只在已解锁时可达）
+  /** @type {any} */
   let plan;
   if (fromVault) {
     const el = typeof c.findElement === 'function' ? c.findElement(pageId, elementId) : null;

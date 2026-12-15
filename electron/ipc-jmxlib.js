@@ -501,7 +501,7 @@ function registerJmxLibIpc(deps) {
 
       // ① build（纯函数：先把结构算出来，一个字节都不写）
       let built = buildJmxFromPlan(p);
-      if (!built.ok) return { success: false, error: (PLAN_ERROR_TEXT[built.reason] || (() => '参数不合法'))(built.detail) };
+      if (!built.ok) return { success: false, error: (PLAN_ERROR_TEXT[/** @type {any} */ (built).reason] || (() => '参数不合法'))(/** @type {any} */ (built).detail) };
 
       // ② 结构检查（不合格直接返回，磁盘零新增）
       const checked = inspectJmx(built.xml);
@@ -521,8 +521,8 @@ function registerJmxLibIpc(deps) {
           return { success: false, error: `CSV 无法解析：${e.message}` };
         }
         const v = validateCsvTable(table, p.csvVars);
-        if (!v.ok) return { success: false, error: v.reason === 'missing-column' ? `CSV 缺少列：${v.detail}` : 'CSV 没有数据行' };
-        if (v.rows > MAX_CSV_ROWS) return { success: false, error: 'CSV 太大（> 50 MB）' };
+        if (!v.ok) return { success: false, error: /** @type {any} */ (v).reason === 'missing-column' ? `CSV 缺少列：${/** @type {any} */ (v).detail}` : 'CSV 没有数据行' };
+        if (/** @type {any} */ (v).rows > MAX_CSV_ROWS) return { success: false, error: 'CSV 太大（> 50 MB）' };
         csvInfo = { table, rows: v.rows };
       }
 
@@ -539,7 +539,7 @@ function registerJmxLibIpc(deps) {
         if (csvCopied !== built.csvFileName) {
           // 重名加了后缀：JMX 里写的文件名必须跟着改，否则「脚本能跑但读错文件」（C-76）
           built = buildJmxFromPlan({ ...p, csvFile: csvCopied });
-          if (!built.ok) return { success: false, error: (PLAN_ERROR_TEXT[built.reason] || (() => '参数不合法'))(built.detail) };
+          if (!built.ok) return { success: false, error: (PLAN_ERROR_TEXT[/** @type {any} */ (built).reason] || (() => '参数不合法'))(/** @type {any} */ (built).detail) };
           const recheck = inspectJmx(built.xml);
           if (!recheck.ok) return { success: false, error: `生成的 JMX 未通过结构检查：${recheck.error}` };
         }
@@ -672,8 +672,8 @@ function registerJmxLibIpc(deps) {
       if (!header.length) return { success: false, error: 'CSV 没有表头' };
       const vars = csvVarsFor(header);
       const v = validateCsvTable(table, vars);
-      if (!v.ok) return { success: false, error: v.reason === 'missing-column' ? `CSV 缺少列：${v.detail}` : 'CSV 没有数据行' };
-      if (v.rows > MAX_CSV_ROWS) return { success: false, error: 'CSV 太大（> 50 MB）' };
+      if (!v.ok) return { success: false, error: /** @type {any} */ (v).reason === 'missing-column' ? `CSV 缺少列：${/** @type {any} */ (v).detail}` : 'CSV 没有数据行' };
+      if (/** @type {any} */ (v).rows > MAX_CSV_ROWS) return { success: false, error: 'CSV 太大（> 50 MB）' };
 
       const built = buildJmxFromPlan({
         name: String(name || '').trim() || '压测脚本',
@@ -688,7 +688,7 @@ function registerJmxLibIpc(deps) {
         csvFile: csvSafe,
         csvVars: vars,
       });
-      if (!built.ok) return { success: false, error: (PLAN_ERROR_TEXT[built.reason] || (() => '参数不合法'))(built.detail) };
+      if (!built.ok) return { success: false, error: (PLAN_ERROR_TEXT[/** @type {any} */ (built).reason] || (() => '参数不合法'))(/** @type {any} */ (built).detail) };
       const checked = inspectJmx(built.xml);
       if (!checked.ok) return { success: false, error: `生成的 JMX 未通过结构检查：${checked.error}` };
 

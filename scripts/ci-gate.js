@@ -72,6 +72,10 @@ function runGate() {
   //        只扫 git ls-files 会漏掉「刚写的新脚本里带了真实账号」这种情况。
   step('敏感信息检查 (check-privacy)', process.execPath, ['scripts/check-privacy.js', '--all']);
   step('类型检查 (tsc --noEmit)', npx, ['tsc', '--noEmit']);
+  // E4：主进程全量类型检查（allowJs + checkJs，tsconfig.preflight-main.json）。
+  // 上面的 tsc --noEmit 只 include src/；node --check 只查语法不查类型 —— 这一层把 electron/**/*.js 的
+  // JSDoc / d.ts 漂移、未定义变量、联合体属性写错挡在提交前（当前 0 错）。
+  step('主进程类型检查 (tsc -p tsconfig.preflight-main.json)', npx, ['tsc', '-p', 'tsconfig.preflight-main.json']);
   // tsc 只覆盖 src/，主进程靠这一步兜底（放在 tsc 之后、vitest 之前：最便宜的先跑）
   checkElectronSyntax();
   step('单元测试 (vitest run)', npx, ['vitest', 'run']);
@@ -85,6 +89,8 @@ function runGate() {
   // 先用内联 fixture 自证「该报的报、不该报的不报」，再跑真实文件。
   step('page key 同步守卫自测 (check:pages --self-test)', process.execPath, ['scripts/check-pages.js', '--self-test']);
   step('page key 同步门禁 (check:pages)', process.execPath, ['scripts/check-pages.js']);
+  // 样式片段 → 聚合文件一致性：redesign.css 由 src/styles/redesign/*.css 拼成，忘了重拼会在这里红
+  step('样式聚合一致性 (build:styles --check)', process.execPath, ['scripts/build-styles.js', '--check']);
   // 只报告不阻断：三份 CSS 有历史重复规则，目的是让新增重复可见；
   // 但「声明完全相同」的重复已经清零，新增会失败（这是可机械清理的那一半）。
   step('CSS 重复选择器检查', process.execPath, ['scripts/check-css-dup.js']);
@@ -98,6 +104,9 @@ function runGate() {
   // 2026-11-14 清完 926 条死声明后加的回归门禁：新增「被后面同名规则完全覆盖」的
   // 声明要拦住；同名但声明不同的冲突不拦（那本来就是本项目换肤手段，需人工确认）。
   step('CSS 级联死声明检查', process.execPath, ['scripts/css-cascade-audit.js', 'assert']);
+  // S1b：按片段真实顺序 + 同选择器同 at-rule 上下文逐属性求值，!important 语义与
+  // 现代 CSS 函数回退都计入「被覆盖」；shorthand/longhand 交叉不碰。新增整条被盖死的规则即红。
+  step('CSS 同属性死声明检查', process.execPath, ['scripts/css-merge-check.js', 'assert']);
   step('静态债预算 (check:debt)', process.execPath, ['scripts/check-debt-budget.js']);
   // B4：文档事实巡检 —— 文档里写了标记的数字（`<!-- fact:css-rules: 3614 -->`）
   // 必须与源码统计一致。只认标记，不猜句子，所以不会对叙述性数字误报。

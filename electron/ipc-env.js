@@ -89,6 +89,7 @@ function registerEnvIpc(deps = {}) {
     const timeoutMs = clampTimeout(payload.timeoutMs);
     const probed = valid.length ? await runProbes(valid.map((e) => e.url), (u) => probeOne(u, timeoutMs)) : [];
 
+    /** @type {any[]} */
     const results = [];
     let cursor = 0;
     for (const e of entries) {

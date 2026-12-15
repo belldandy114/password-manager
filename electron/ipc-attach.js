@@ -109,9 +109,9 @@ async function copyEncStrict(srcDir, dstDir) {
  *   loadVault?: (password: string) => any,
  *   getNotesAttachDir?: () => string,
  *   resolveFile?: (id: string) => string,
- * }} deps
+ * }} [deps]
  */
-function registerAttachIpc(deps = {}) {
+function registerAttachIpc(deps = /** @type {any} */ ({})) {
   const getPassword = typeof deps.getPassword === 'function' ? deps.getPassword : () => '';
   const getAttachDir = typeof deps.getAttachDir === 'function' ? deps.getAttachDir : () => '';
   const defaultAttachDir = deps.defaultAttachDir || '';

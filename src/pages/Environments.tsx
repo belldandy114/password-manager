@@ -5,7 +5,6 @@ import { useStore } from '../store/useStore';
 import { useEnvProbeStore, formatAt } from '../store/envProbeStore';
 import { Modal } from '../components/Modal';
 import { useConfirm } from '../components/confirm';
-import { ToastContainer } from '../components/Toast';
 import { useToast } from '../hooks/useToast';
 import { newId } from '../utils/id';
 import { copyPlain } from '../utils/clipboard';
@@ -101,7 +100,7 @@ export function Environments() {
   const [timeoutMs, setTimeoutMs] = useState(() => normalizeTimeout(settings.envProbeTimeoutMs));
   const [editing, setEditing] = useState<EnvEntry | null>(null);
   /** 页面级提示改用全局 toast（右上浮层、3 秒自动消失） */
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const { ask, confirmNode } = useConfirm();
 
   /** 设置里的值变了（例如设置页改过）就同步过来，避免两处显示不一致 */
@@ -703,7 +702,6 @@ export function Environments() {
         )}
       </Modal>
 
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
 
       {confirmNode}
     </div>

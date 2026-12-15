@@ -10,6 +10,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     try { return (file && webUtils.getPathForFile(file)) || ''; } catch { return ''; }
   },
 
+  /**
+   * E1：统一 RPC 入口（主进程单通道 rpc:invoke）。
+   * rpcInvoke('entries:get-all') / rpcInvoke('settings:save', patch)；
+   * args 数组按位置展开，与老通道 (event, ...args) 的参数约定一致；
+   * 也可直接传 { method|channel, payload|args } 对象。
+   * 注：src/types.ts 的 ElectronAPI 声明由集成方补齐，不阻塞现有 231 个老方法。
+   */
+  rpcInvoke: (channel, ...args) => {
+    if (channel && typeof channel === 'object') {
+      return ipcRenderer.invoke('rpc:invoke', channel);
+    }
+    return ipcRenderer.invoke('rpc:invoke', { method: channel, args });
+  },
+
   // Auth
   authIsSetup: () => ipcRenderer.invoke('auth:is-setup'),
   authSetup: (data) => ipcRenderer.invoke('auth:setup', data),

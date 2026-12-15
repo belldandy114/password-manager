@@ -67,7 +67,7 @@ const {
 } = require('./codegen-log');
 // 桶键 / 索引 / ensure / 迁移 / 碰撞 / 索引反推：**全部**在 store（契约 v2 §2.2 M2 裁决）。
 // 本文件只做 handler + 参数校验 + 调 store / lock / 子进程（§9.1：目录编排的两个关键字在这里 0 命中）。
-const { profileStore, originOf, aliasOf, bucketDirNameOf, isDirectBucketOf } = require('./el-profile-store');
+const { profileStore, originOf, aliasOf, bucketDirNameOf, isDirectBucketOf, LIST_BUDGET_MS } = require('./el-profile-store');
 const { hitProfileDirOf, isInsideHitProfile } = require('./hit-args');
 const {
   ERR,
@@ -86,7 +86,6 @@ const {
   authErrorCode,
   buildAuditLine,
   checkClearTargetDir,
-  LIST_BUDGET_MS,
   redactUrlInText,
   readSourceSafely,
   sanitizeAuthFacts,
@@ -156,7 +155,7 @@ const DEP_MODULES = ['./element-args', './el-profile-store', './el-profile-lock'
  * 所以「注释里提到某个导出名」不会造成假红。
  *
  * @param {string} [sourceText] 缺省读本文件自身
- * @returns {{ ok: boolean, missing: Array<{ module: string, name: string }>, destructured: string[], modules: string[] }}
+ * @returns {{ ok: boolean, degraded?: boolean, reason?: string, missing: Array<{ module: string, name: string }>, destructured: string[], modules: string[] }}
  */
 function auditDependencyImports(sourceText) {
   // S-07①：读自身源码失败（asar 只读/权限/编码异常）**不许抛** —— 否则 require 期就崩，
@@ -165,7 +164,7 @@ function auditDependencyImports(sourceText) {
     ? { ok: true, text: sourceText }
     : readSourceSafely(() => fs.readFileSync(__filename, 'utf8'));
   if (!loaded.ok) {
-    return { ok: true, degraded: true, reason: loaded.reason, missing: [], destructured: [], modules: [] };
+    return { ok: true, degraded: true, reason: /** @type {any} */ (loaded).reason, missing: [], destructured: [], modules: [] };
   }
   const raw = loaded.text;
   const destructured = new Set();
@@ -760,7 +759,7 @@ function registerElementIpc(deps) {
     // 红线④：调用方若仍传 target（老渲染层兼容），必须过包含性校验，且**仍不删 target**
     // S-05：来源校验 —— 拒绝 `..` 穿越 / 文件系统根 / basename 不符（只删「本域」的 .pm-profile）
     const dirCheck = checkClearTargetDir(workDir);
-    if (!dirCheck.ok) return { success: false, code: dirCheck.code, error: dirCheck.error };
+    if (!dirCheck.ok) return { success: false, code: /** @type {any} */ (dirCheck).code, error: /** @type {any} */ (dirCheck).error };
     const target = raw.target != null ? String(raw.target) : '';
     if (target && !isInsideProfile(workDir, target)) {
       return { success: false, code: 'target-outside', error: ERR.profileTarget };
@@ -790,18 +789,19 @@ function registerElementIpc(deps) {
     const lockRes = await profileLock.withRoot(workDir, async () => {
       // 红线 ①②③ 全在 store.clearBuckets 里判（目标永远由主进程算 + 恰好一层 + 名字合形态）
       const cleared = clearBuckets({ workDir, scope, bucket: raw.bucket });
+      const cl = /** @type {any} */ (cleared);
       if (!cleared.ok) {
         // S-03/R5：store 的 internal 文案里带 fs 的 e.message（含真实绝对路径），**不许出界面**。
         // 对外只给固定文案；原始详情只进主进程日志（排障用）。
-        if (cleared.code === 'internal') {
-          try { console.error('[el] 清理登录态失败：' + redactUrlInText(String(cleared.error || ''))); } catch { /* 日志失败不影响回执 */ }
+        if (cl.code === 'internal') {
+          try { console.error('[el] 清理登录态失败：' + redactUrlInText(String(cl.error || ''))); } catch { /* 日志失败不影响回执 */ }
           return { success: false, code: 'internal', error: ERR.internal };
         }
-        if (cleared.code === 'symlink') {
+        if (cl.code === 'symlink') {
           // S-13：拒绝删链接（删链接本身还是删目标，不该由 rmSync 的实现细节决定）
           return { success: false, code: 'symlink', error: ERR.symlinkRefused };
         }
-        return { success: false, code: cleared.code, error: cleared.error };
+        return { success: false, code: cl.code, error: cl.error };
       }
       // S-04：破坏性动作留痕（时间/动作/桶 hash/条目数；不含路径与明文）
       auditDestructive({ action: 'clear', hash: auditHashOf(raw, cleared), entries: cleared.removedBuckets });
@@ -815,7 +815,7 @@ function registerElementIpc(deps) {
         },
       };
     });
-    if (!lockRes.ok) return { success: false, code: 'busy', error: lockRes.error };
+    if (!lockRes.ok) return { success: false, code: 'busy', error: /** @type {any} */ (lockRes).error };
     if (scopeRaw === 'all' && lockRes.value && lockRes.value.success) {
       const hit = await clearHitProfile(dataDir);
       if (!hit.ok) return { success: false, code: hit.code, error: hit.error };
@@ -872,7 +872,7 @@ function registerElementIpc(deps) {
     // 幂等：同一 key 永远同 hash / 同目录 / created:false；唯一副作用是 lastUsedAt 刷新
     const lockRes = await profileLock.withBucket(workDir, hash, async () => {
       const ensured = ensureBucket({ workDir, origin, accountAlias, hash, migrateLegacy: raw.migrateLegacy === true });
-      if (!ensured.ok) return { success: false, code: ensured.code, error: ensured.error };
+      if (!ensured.ok) return { success: false, code: /** @type {any} */ (ensured).code, error: /** @type {any} */ (ensured).error };
       return {
         success: true,
         data: {
@@ -885,8 +885,8 @@ function registerElementIpc(deps) {
         },
       };
     });
-    if (!lockRes.ok) return { success: false, code: 'busy', error: lockRes.error };
-    return lockRes.value;
+    if (!lockRes.ok) return { success: false, code: 'busy', error: /** @type {any} */ (lockRes).error };
+    return /** @type {any} */ (lockRes).value;
   });
 
   // ---------------- el:trial-run（写临时 .mjs → node 跑 → 解析 → 删） ----------------
@@ -894,7 +894,7 @@ function registerElementIpc(deps) {
     if (!isUnlocked()) return lockedReply();
     const raw = input && typeof input === 'object' ? input : {};
     const v = validateTrialArgs(raw);
-    if (!v.ok) return { success: false, error: v.error, warnings: [] };
+    if (!v.ok) return { success: false, error: /** @type {any} */ (v).error, warnings: [] };
 
     const { dir: workDir, url, items, withStyle, budget } = v;
     // 1.41.2（R2-03）：校验层压出来的告警必须带下去（无告警时是 []，不是缺失）
@@ -914,7 +914,7 @@ function registerElementIpc(deps) {
     // 并发：桶锁（忙 → 立即 busy，不排队、不静默等待）
     const lockRes = await profileLock.withBucket(workDir, hash, async () => {
       const ensured = ensureBucket({ workDir, origin, accountAlias, hash, migrateLegacy: raw.migrateLegacy === true });
-      if (!ensured.ok) return { success: false, code: ensured.code, error: ensured.error };
+      if (!ensured.ok) return { success: false, code: /** @type {any} */ (ensured).code, error: /** @type {any} */ (ensured).error };
 
       // PM_EL_PROFILE 改为**桶目录**（脚本侧不改，仍读环境变量）
       const profileDir = profileStore.bucketDirOf(workDir, hash);
@@ -1012,7 +1012,7 @@ function registerElementIpc(deps) {
       }
     }, 'trial');
 
-    if (!lockRes.ok) return { success: false, code: 'busy', error: lockRes.error, warnings };
+    if (!lockRes.ok) return { success: false, code: 'busy', error: /** @type {any} */ (lockRes).error, warnings };
     return lockRes.value;
   });
 
@@ -1025,7 +1025,7 @@ function registerElementIpc(deps) {
     let dirExists = false;
     try { dirExists = fs.existsSync(dirRaw); } catch { dirExists = false; }
     const v = validateAuthCheckArgs(Object.assign({}, raw, { dirExists }));
-    if (!v.ok) return { success: false, code: ERR_AUTH.badArgs, error: v.error, warnings: [] };
+    if (!v.ok) return { success: false, code: ERR_AUTH.badArgs, error: /** @type {any} */ (v).error, warnings: [] };
     /**
      * 1.41.2（A-05 / R2-03）：体检通道也要把 `warnings` 带到渲染层。
      * `validateAuthCheckArgs` 只回归一后的 `criterion` / `logoutCriterion`（`value`），
@@ -1111,12 +1111,12 @@ function registerElementIpc(deps) {
         // 桶层失败（碰撞 / 显式迁移失败）→ 走 success:false，**不编 verdict**
         // R7：内部码（hash-collision / legacy-exists / legacy-missing / legacy-move-failed）
         // 一律收敛到契约 §4.2 的封闭集；内部码与原文只进日志。
-        const outCode = authErrorCode(ensured.code);
+        const outCode = authErrorCode(/** @type {any} */ (ensured).code);
         if (outCode === 'internal') {
-          try { console.error('[el-auth] 桶层失败 code=' + String(ensured.code || '') + '：' + redactUrlInText(String(ensured.error || ''))); } catch { /* 日志失败不影响回执 */ }
+          try { console.error('[el-auth] 桶层失败 code=' + String(/** @type {any} */ (ensured).code || '') + '：' + redactUrlInText(String(/** @type {any} */ (ensured).error || ''))); } catch { /* 日志失败不影响回执 */ }
           return { success: false, code: 'internal', error: ERR.internal };
         }
-        return { success: false, code: outCode, error: ensured.error || ERR.internal, warnings };
+        return { success: false, code: outCode, error: /** @type {any} */ (ensured).error || ERR.internal, warnings };
       }
       bucketInfo.created = ensured.created === true;
       if (ensured.migratedLegacy) auditDestructive({ action: 'migrate', hash, entries: ensured.migratedEntries || 0 });
@@ -1126,8 +1126,8 @@ function registerElementIpc(deps) {
         scriptPath = writeScript(workDir, buildAuthCheckScript({
           url: v.url,
           budget: v.budget,
-          criterion: v.criterion,
-          logoutCriterion: v.logoutCriterion,
+          criterion: /** @type {any} */ (v.criterion),
+          logoutCriterion: /** @type {any} */ (v.logoutCriterion),
         }));
         const r = await runTrialScript({
           nodeExe,
@@ -1164,7 +1164,7 @@ function registerElementIpc(deps) {
       }
     }, 'auth');
 
-    if (!lockRes.ok) return { success: false, code: ERR_AUTH.busy, error: lockRes.error };
+    if (!lockRes.ok) return { success: false, code: ERR_AUTH.busy, error: /** @type {any} */ (lockRes).error };
     return lockRes.value;
   });
 
@@ -1186,10 +1186,10 @@ function registerElementIpc(deps) {
     const gate = codegenStartGate({ isUnlocked });
     if (!gate.ok) {
       try { console.error('[el-codegen] 拒绝启动：locked'); } catch { /* ignore */ }
-      return { success: false, code: gate.code, error: gate.error };
+      return { success: false, code: /** @type {any} */ (gate).code, error: /** @type {any} */ (gate).error };
     }
     const v = validateCodegenStart(input);
-    if (!v.ok) return { success: false, code: v.code, error: v.error };
+    if (!v.ok) return { success: false, code: /** @type {any} */ (v).code, error: /** @type {any} */ (v).error };
 
     // ⚠️ 1.48（§3.4 · arch P2）：`no-node` 判定**下移**到 node 两级候选失败之后 ——
     // 只装 Java+m2、无 node 的机器必须能走到 jar 级（恰是 A1 要解决的人群）。
@@ -1309,7 +1309,7 @@ function registerElementIpc(deps) {
     // 调用方已持有该桶的锁）。失败要释放锁再返回，否则这把锁会泄漏到进程退出。
     const ensured = ensureBucket({ workDir: rootForLock, origin, accountAlias, hash, migrateLegacy: false });
     if (!ensured.ok) {
-      try { console.error('[el-codegen] 桶准备失败 code=' + String(ensured.code || '') + ' hash=' + hash); } catch { /* ignore */ }
+      try { console.error('[el-codegen] 桶准备失败 code=' + String(/** @type {any} */ (ensured).code || '') + ' hash=' + hash); } catch { /* ignore */ }
       session.state = 'failed';
       session.error = ERR.internal;
       codegenActiveRunId = '';
@@ -1327,7 +1327,7 @@ function registerElementIpc(deps) {
       javaExe: resolveJavaExe(deps),
       projectDir: projectDirOf(deps),
       exists: existsFn,
-      readFile: (p, enc) => fs.readFileSync(p, enc || 'utf8'),
+      readFile: (p, enc) => /** @type {string} */ (/** @type {any} */ (fs.readFileSync(p, /** @type {any} */ (enc || 'utf8')))),
       readdir: (p) => { try { return fs.readdirSync(p); } catch { return []; } },
       resolve: (id, opts) => require.resolve(id, opts),
       globalRoot: npmGlobalRoot(),
@@ -1367,10 +1367,13 @@ function registerElementIpc(deps) {
       //   才用 assertNoCmdMeta 校验 cmd 分隔符（& | ^ < > " %）——那才是真正的注入面，不放宽防护。
       //   buildSpawnInvocation 只调一次（单次包装，.cmd 保留 windowsVerbatimArguments:true）。
       const inv = buildSpawnInvocation(exe, argv);
+      let settled = false;
+      let graceTimer = null;
+      let attemptChild = null;
       if (inv.windowsVerbatimArguments) {
         const meta = assertNoCmdMeta([exe, ...argv, String(v.url || '')]);
         if (!meta.ok) {
-          try { console.error('[el-codegen] .cmd 参数含 cmd 元字符，拒绝 spawn via=' + cand.via + ' char=' + meta.char); } catch { /* ignore */ }
+          try { console.error('[el-codegen] .cmd 参数含 cmd 元字符，拒绝 spawn via=' + cand.via + ' char=' + /** @type {any} */ (meta).char); } catch { /* ignore */ }
           settled = true;
           resolve({ verdict: 'fail', child: null, exitCode: null, elapsedMs: 0 });
           return;
@@ -1385,12 +1388,9 @@ function registerElementIpc(deps) {
       if (inv.windowsVerbatimArguments) spawnOpts.windowsVerbatimArguments = true;
 
       const startedAt = Date.now();
-      let attemptChild = null;
       // C-05：用「共享 cell」承接该 attempt 的全部输出（含 startup 后到胜出重绑之间的输出），
       // 胜出后把这个 cell 原样移交，不丢窗口内输出。
       const stderrCell = { text: '' };
-      let settled = false;
-      let graceTimer = null;
       const finishFail = (exitCode) => {
         if (settled) return;
         settled = true;
@@ -1409,7 +1409,7 @@ function registerElementIpc(deps) {
         resolve({ verdict: 'fail', child: null, exitCode: typeof exitCode === 'number' ? exitCode : null, elapsedMs: Date.now() - startedAt });
       };
       try {
-        attemptChild = spawn(inv.file, inv.args, spawnOpts);
+        attemptChild = spawn(inv.file, inv.args, /** @type {any} */ (spawnOpts));
       } catch (e) {
         // spawn 本身抛（命令行过长/权限）：该候选级 fail；若所有候选都这样由上层聚合
         try { stderrCell.text += String((e && e.message) || e); } catch { /* ignore */ }
@@ -1422,8 +1422,8 @@ function registerElementIpc(deps) {
       const appendCell = (s) => { stderrCell.text += String(s); if (stderrCell.text.length > LOG_TAIL_CAP) stderrCell.text = stderrCell.text.slice(-LOG_TAIL_CAP); };
       const tmpOut = (d) => appendCell(d);
       const tmpErr = (d) => appendCell(d);
-      attemptChild.stdout.on('data', tmpOut);
-      attemptChild.stderr.on('data', tmpErr);
+      /** @type {any} */ (attemptChild).stdout.on('data', tmpOut);
+      /** @type {any} */ (attemptChild).stderr.on('data', tmpErr);
       const onErr = (e) => { try { appendCell(String((e && e.message) || e)); } catch { /* ignore */ } finishFail(null); };
       const onClose = (code) => finishFail(code);
       attemptChild.on('error', onErr);
@@ -1700,11 +1700,11 @@ function registerElementIpc(deps) {
       file,
       cap: OUTPUT_CAP,
       stat: (p) => fs.statSync(p),
-      read: (p, enc) => fs.readFileSync(p, enc),
+      read: (p, enc) => /** @type {string} */ (/** @type {any} */ (fs.readFileSync(p, /** @type {any} */ (enc)))),
     });
     if (!got.ok) {
-      try { console.error('[el-codegen] 产物读取不成 runId=' + runId.slice(0, 8) + ' code=' + got.code); } catch { /* ignore */ }
-      return got.code === CODEGEN_ERR.noResult
+      try { console.error('[el-codegen] 产物读取不成 runId=' + runId.slice(0, 8) + ' code=' + /** @type {any} */ (got).code); } catch { /* ignore */ }
+      return /** @type {any} */ (got).code === CODEGEN_ERR.noResult
         ? { success: false, code: CODEGEN_ERR.noResult, error: CODEGEN_ERR_TEXT[CODEGEN_ERR.noResult] }
         : { success: false, code: CODEGEN_ERR.internal, error: ERR.internal };
     }

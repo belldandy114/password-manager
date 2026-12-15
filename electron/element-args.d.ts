@@ -184,6 +184,8 @@ export declare function buildDeps(input: {
   workDir: string;
   nodePath?: string | null | boolean;
   playwrightOk?: boolean | null;
+  /** 工作目录里直接装了 playwright（而不是上层解析到） */
+  playwrightLocal?: boolean | null;
   playwrightDetail?: string;
 }): { lamps: ElDepsLamp[]; dir: string; ready: boolean };
 
@@ -318,7 +320,7 @@ export declare function computeAuthBudget(timeoutMs?: unknown): AuthBudget;
 /** 归一一条特征定位器（失败文案复用试跑那套 ERR.*） */
 export declare function normalizeAuthCriterion(criterion: unknown):
   | { ok: true; value: null }
-  | { ok: true; value: { kind: string; locator: string; roleName?: string } }
+  | { ok: true; value: { kind: string; locator: string; roleName?: string }; warnings?: string[] }
   | { ok: false; code: string; error: string };
 
 /** `el:auth-check` 入参校验（顺序写死：dir → dirExists → url/origin → alias → criterion → timeoutMs） */

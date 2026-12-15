@@ -6,7 +6,6 @@ import { useConfirm } from '../components/confirm';
 import { Page, PageHead, Panel, Empty, IconBtn, SearchBox, Icons, Pill } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { Pager } from '../components/Pager';
-import { ToastContainer } from '../components/Toast';
 import { useToast } from '../hooks/useToast';
 import { AttImage } from '../components/MarkdownView';
 import { ImageLightbox } from '../components/ImageLightbox';
@@ -42,7 +41,7 @@ export function AttachmentsBody({ afterHead }: { afterHead?: React.ReactNode } =
   const [search, setSearch] = useState('');
   const [onlyOrphan, setOnlyOrphan] = useState(false);
   /** 页面级提示改用全局 toast（右上浮层、3 秒自动消失），不再在列表上方插一行字 */
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   /** 点缩略图进灯箱：与测试笔记一致，滚轮缩放 / 拖动 / Esc 关闭 */
   const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
   /** 非图片附件（证书/密钥）：缩略图读不出来的原因，按 id 记 */
@@ -572,6 +571,7 @@ export function AttachmentsBody({ afterHead }: { afterHead?: React.ReactNode } =
         onClose={() => setTextPreview(null)}
         title={textPreview ? `预览：${textPreview.title}` : '预览'}
         className="att-preview-modal"
+        size="lg"
       >
         {textPreview && (
           <>
@@ -583,7 +583,6 @@ export function AttachmentsBody({ afterHead }: { afterHead?: React.ReactNode } =
           </>
         )}
       </Modal>
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
 
       {confirmNode}
     </>

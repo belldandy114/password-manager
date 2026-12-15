@@ -74,7 +74,8 @@ function installFileLogging(dir) {
     write('fatal', ['uncaughtException:', err && (err.stack || err.message || String(err))]);
   });
   process.on('unhandledRejection', (reason) => {
-    write('fatal', ['unhandledRejection:', reason && (reason.stack || reason.message || String(reason))]);
+    const r = /** @type {any} */ (reason);
+    write('fatal', ['unhandledRejection:', r && (r.stack || r.message || String(r))]);
   });
   return logFile;
 }

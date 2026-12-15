@@ -2,22 +2,23 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiRequest, ApiResponseData, ApiEnv, ApiHistoryItem, ApiJarCookie, AssertRule, SchemaDiff, ApiSnapshot, ApiExtractRule, WsEvent } from '../types';
 import { useCollection } from '../hooks/useCollection';
 import { useStore } from '../store/useStore';
-import { Page, PageHead, Panel, Empty, IconBtn, Icons, Pill , SearchBox } from '../components/ui';
+import { Page, PageHead, Panel, Empty, IconBtn, Icons, Pill , SearchBox, CodeBlock } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { formatRecent, localDay } from '../utils/time';
 import { runAssertions, hasAssertions, migrateAssertions, toAssertions, makeRule, ASSERT_OPS, type AssertResult } from '../utils/apiAssert';
 import { schemaFromBody, diffSchema, isSameStructure } from '../utils/apiSchema';
 import { codegenFromBody } from '../utils/apiCodegen';
 import { useConfirm } from '../components/confirm';
-import { ToastContainer } from '../components/Toast';
 import { useToast } from '../hooks/useToast';
 import { parseCurl, buildCurl } from '../utils/curl';
 import { parsePostmanCollection, mergeRequests, type PostmanImportResult, type MergeStrategy } from '../utils/collectionImport';
 import { filterHistory, groupByDay, matchesQuery } from '../utils/apiHistory';
 import { callIpc } from '../utils/ipc';
 import { responseSaveTarget } from '../utils/apiResponse';
+import { ShareForModelButton } from '../components/ShareForModelButton';
 import { flattenJsonPaths, upsertVariable } from '../../electron/json-paths';
 import { applyVars, readJsonPath, mergeVarPool } from '../utils/apiVars';
+import { prettyRaw } from '../utils/prettyRaw';
 import { runRequests, withCookies, type RunStep } from '../utils/apiRunner';
 import {
   REGRESSION_INTERVALS, summarizeRun, compareRuns, pruneRuns, latestRunOf,
@@ -156,11 +157,7 @@ function prettyWsData(raw: string): string {
   const clipped = text.length > 4000 ? `${text.slice(0, 4000)}…（共 ${text.length} 字）` : text;
   const t = clipped.trim();
   if (!t.startsWith('{') && !t.startsWith('[')) return clipped;
-  try {
-    return JSON.stringify(JSON.parse(t), null, 2);
-  } catch {
-    return clipped;
-  }
+  return prettyRaw(clipped);
 }
 
 export function ApiClient() {
@@ -193,7 +190,7 @@ export function ApiClient() {
   const [response, setResponse] = useState<ApiResponseData | null>(null);
   const [error, setError] = useState('');
   /** 页面级提示改用全局 toast（右上浮层、3 秒自动消失、点一下可提前关） */
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const flashNotice = useCallback((msg: string, type: 'success' | 'error' | 'info' = 'success') => addToast(msg, type), [addToast]);
   const [sending, setSending] = useState(false);
   // 请求头经常一大屏（从 cURL 导入 15 行很常见），默认展开但可折叠
@@ -263,14 +260,16 @@ export function ApiClient() {
     return () => window.removeEventListener(REGRESSION_RAN_EVENT, onRan);
   }, [reloadRegSets, reloadRegRuns]);
 
-  const prettyBody = useMemo(() => {
-    if (!response) return '';
-    try {
-      return JSON.stringify(JSON.parse(response.body), null, 2);
-    } catch {
-      return response.body;
-    }
-  }, [response]);
+  const prettyBody = useMemo(() => (response ? prettyRaw(response.body) : ''), [response]);
+  // F4：响应 + 请求摘要的脱敏外发数据（只传摘要对象，经 forRecord 按名/按值打码后再给外部模型）
+  const shareSource = useMemo(() => ({
+    kind: 'record' as const,
+    collection: 'apiHistory',
+    data: response ? {
+      request: { method: req.method, url: req.url, headers: req.headers, body: req.body },
+      response: { status: response.status, statusText: response.statusText, headers: response.headers, body: response.body },
+    } : null,
+  }), [response, req.method, req.url, req.headers, req.body]);
 
   // 响应体 → TS 接口 / Markdown 表格（只在切到对应页签时用得上，但算一次就够）
   const codegen = useMemo(() => (response ? codegenFromBody(response.body) : null), [response]);
@@ -1889,7 +1888,16 @@ export function ApiClient() {
                     </div>
                   )}
                   {respTab === 'body' ? (
-                    <pre className="code2" style={{ maxHeight: '46vh' }}>{prettyBody || '（空响应体）'}</pre>
+                    /* U3b：响应体走统一代码块（JSON 自动美化 + 按行折叠 + 行号）；
+                       外层详情区不再叠第二条滚动条，长行折行（样式见 99-additions 的 .api-resp-detail） */
+                    <div className="api-resp-detail">
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+                        <ShareForModelButton source={shareSource} previewable />
+                      </div>
+                      {prettyBody
+                        ? <CodeBlock code={prettyBody} lang="json" collapseAt={30} />
+                        : <div className="api-resp-empty">（空响应体）</div>}
+                    </div>
                   ) : respTab === 'ts' ? (
                     codegen ? (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -1897,7 +1905,9 @@ export function ApiClient() {
                           <button className="btn btn-secondary btn-sm" onClick={() => navigator.clipboard.writeText(codegen.ts)}>复制类型</button>
                           <span className="text-sm text-muted" style={{ alignSelf: 'center' }}>按响应结构生成，字段类型冲突时降级为 unknown</span>
                         </div>
-                        <pre className="code2" style={{ maxHeight: '42vh' }}>{codegen.ts}</pre>
+                        <div className="api-resp-detail">
+                          <CodeBlock code={codegen.ts} lang="ts" collapseAt={30} />
+                        </div>
                       </div>
                     ) : (
                       <Empty compact icon={<Icons.terminal size={20} />} title="响应不是 JSON" desc="只有 JSON 响应才能生成 TypeScript 类型" />
@@ -1909,7 +1919,9 @@ export function ApiClient() {
                           <button className="btn btn-secondary btn-sm" onClick={() => navigator.clipboard.writeText(codegen.md)}>复制表格</button>
                           <span className="text-sm text-muted" style={{ alignSelf: 'center' }}>可直接粘进禅道、周报或群消息</span>
                         </div>
-                        <pre className="code2" style={{ maxHeight: '42vh' }}>{codegen.md}</pre>
+                        <div className="api-resp-detail">
+                          <CodeBlock code={codegen.md} lang="text" collapseAt={30} />
+                        </div>
                       </div>
                     ) : (
                       <Empty compact icon={<Icons.terminal size={20} />} title="响应不是 JSON" desc="只有 JSON 响应才能转成表格" />
@@ -2108,6 +2120,7 @@ export function ApiClient() {
         onClose={() => setImpOpen(false)}
         title="从 Postman / Apifox 导入"
         className="modal-wide"
+        size="lg"
         footer={
           <>
             <button className="btn btn-secondary" onClick={() => setImpOpen(false)}>取消</button>
@@ -2362,6 +2375,7 @@ export function ApiClient() {
         onClose={() => setRegOpen(false)}
         title="接口回归"
         className="reg-modal"
+        size="lg"
         footer={<button className="btn btn-secondary" onClick={() => setRegOpen(false)}>关闭</button>}
       >
         <div className="reg-new">
@@ -2483,7 +2497,6 @@ export function ApiClient() {
           </div>
         </div>
       )}
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
     </div>
   );
 }

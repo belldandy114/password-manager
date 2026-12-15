@@ -5,6 +5,7 @@ import { TotpBadge } from './EntryExtras';
 import { copyPlain, copySensitive } from '../utils/clipboard';
 import { openUrlInDefaultBrowser } from '../utils/openUrl';
 import { formatDateTime } from '../utils/time';
+import { dialogWidthOf } from '../dialogWidth';
 
 /**
  * 条目详情抽屉（右侧滑出）。
@@ -14,7 +15,7 @@ import { formatDateTime } from '../utils/time';
  * 避免抽屉里再造一套写库路径。
  *
  * 复用 `components/BugDrawer.tsx` 的 `.drawer` 体系（同款遮罩/头部/正文/底栏类名），
- * 宽度在 `redesign.css` 末尾用 `.drawer.entry-drawer` 收到 460px —— 不改 `.drawer` 本体，
+ * 宽度与编辑弹窗（EntryForm）共用 dialogWidth.ts 的 sm 档（480px）—— 编辑窗与详情窗同宽；不改 `.drawer` 本体，
  * 否则缺陷管理的 BugDrawer 会被一起改窄。
  *
  * 安全口径（与卡片/编辑弹窗一致）：
@@ -136,7 +137,11 @@ export function EntryDetailDrawer({
   return (
     <>
       <div className="drawer-mask" onClick={onClose} />
-      <aside className="drawer entry-drawer" aria-label={`「${entry.name}」详情`}>
+      <aside
+        className="drawer entry-drawer"
+        style={{ width: dialogWidthOf('sm') }}
+        aria-label={`「${entry.name}」详情`}
+      >
         <header className="drawer-head">
           <div className="drawer-title">
             <div className="drawer-title-text" title={entry.name}>

@@ -95,7 +95,7 @@ function detectFromCommonDirs() {
  */
 async function tryJavaHome(home, source) {
   const check = validateJavaHome(home);
-  if (!check.ok) return { ok: false, home: String(home || ''), exe: '', source, error: check.error };
+  if (!check.ok) return { ok: false, home: String(home || ''), exe: '', source, error: /** @type {any} */ (check).error };
   const ver = await new Promise((resolve) => {
     // Windows 上直接 execFile 一个 .cmd/.bat 会抛 EINVAL，必须走 cmd /c（假 JDK 也是 .cmd）
     const isCmd = IS_WIN && /\.(cmd|bat)$/i.test(check.exe);
@@ -268,7 +268,7 @@ function registerJmeterIpc({ loadSettings, saveSettings, getWindow, dataDir }) {
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { success: false, canceled: true };
     const exe = r.filePaths[0];
     const check = validateJmeterPath(exe);
-    if (!check.ok) return { success: false, error: check.error };
+    if (!check.ok) return { success: false, error: /** @type {any} */ (check).error };
     saveSettings({ ...(loadSettings() || {}), jmeterPath: exe });
     return { success: true, data: { jmeterPath: exe } };
   });
@@ -282,7 +282,7 @@ function registerJmeterIpc({ loadSettings, saveSettings, getWindow, dataDir }) {
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { success: false, canceled: true };
     const home = r.filePaths[0];
     const check = validateJavaHome(home);
-    if (!check.ok) return { success: false, error: check.error };
+    if (!check.ok) return { success: false, error: /** @type {any} */ (check).error };
     const probe = await detectJava(home);
     if (!probe.ok) return { success: false, error: `这个目录里的 java 跑不起来：${(probe.candidates[0] || {}).error || "未知原因"}` };
     saveSettings({ ...(loadSettings() || {}), javaHome: home });
@@ -292,7 +292,7 @@ function registerJmeterIpc({ loadSettings, saveSettings, getWindow, dataDir }) {
   /** 预检脚本是否支持 -J 覆盖线程/循环 */
   ipcMain.handle('jmeter:inspect-script', async (_e, jmxPath) => {
     const check = validateJmxPath(jmxPath);
-    if (!check.ok) return { success: false, error: check.error };
+    if (!check.ok) return { success: false, error: /** @type {any} */ (check).error };
     return { success: true, data: inspectScript(jmxPath) };
   });
 
@@ -306,7 +306,7 @@ function registerJmeterIpc({ loadSettings, saveSettings, getWindow, dataDir }) {
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { success: false, canceled: true };
     const jmx = r.filePaths[0];
     const check = validateJmxPath(jmx);
-    if (!check.ok) return { success: false, error: check.error };
+    if (!check.ok) return { success: false, error: /** @type {any} */ (check).error };
     return { success: true, data: { jmxPath: jmx, name: path.basename(jmx) } };
   });
 
@@ -319,7 +319,7 @@ function registerJmeterIpc({ loadSettings, saveSettings, getWindow, dataDir }) {
     if (r.canceled || !r.filePaths || !r.filePaths[0]) return { success: false, canceled: true };
     const dir = r.filePaths[0];
     const check = validateOutDir(dir);
-    if (!check.ok) return { success: false, error: check.error };
+    if (!check.ok) return { success: false, error: /** @type {any} */ (check).error };
     return { success: true, data: { outDir: dir } };
   });
 

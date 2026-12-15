@@ -271,6 +271,7 @@ function parseBucketIndex(text) {
 function serializeBucketIndex(index) {
   const idx = index && typeof index === 'object' ? index : emptyBucketIndex();
   const buckets = (Array.isArray(idx.buckets) ? idx.buckets : []).map((b) => {
+    /** @type {{ hash: string, key: string, origin: string, accountAlias: string, accountAliasRedacted?: boolean, createdAt: string, lastUsedAt: string, migratedFrom?: string }} */
     const row = {
       hash: String((b && b.hash) || '').toLowerCase(),
       key: String((b && b.key) || ''),
@@ -377,9 +378,9 @@ function decideLegacyMigration(input) {
  * ================================================================== */
 
 /**
- * @param {{ fsLike?: any, hashOf?: (key: string) => string }} [deps]
+ * @param {{ fsLike?: any, hashOf?: (key: string) => string, now?: () => number }} [deps]
  * @returns {{
- *   listBuckets: (workDir: string) => { root: string, indexCorrupt: boolean, legacyPresent: boolean, buckets: any[] },
+ *   listBuckets: (workDir: string, opts?: any) => any,
  *   ensureBucket: (opts: any) => any,
  *   clearBuckets: (opts: any) => any,
  *   readIndex: (root: string) => { index: any, corrupt: boolean, missing: boolean },
@@ -387,10 +388,13 @@ function decideLegacyMigration(input) {
  *   listDiskBucketHashes: (root: string) => string[],
  *   legacyPresentAt: (root: string) => boolean,
  *   migrateLegacyIntoBucket: (root: string, bucketDir: string) => any,
+ *   dirSizeBytes: (dir: string, hash: string, lastUsedAt?: string, maxMs?: number) => number,
+ *   salvageBucketEntries: (root: string, opts?: any) => any,
  *   probeLoginArtifact: (dir: string) => any,
  *   bucketHashOf: (origin: string, alias: unknown) => string,
  *   bucketKeyOf: typeof bucketKeyOf,
  *   bucketDirOf: typeof bucketDirOf,
+ *   isDirectBucketOf: (...args: any[]) => any,
  * }}
  */
 function createProfileStore(deps) {

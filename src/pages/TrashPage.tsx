@@ -3,14 +3,13 @@ import type { PasswordEntry } from '../types';
 import { useStore } from '../store/useStore';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useToast } from '../hooks/useToast';
-import { ToastContainer } from '../components/Toast';
 import { callIpc } from '../utils/ipc';
 import { formatDateTime } from '../utils/time';
 
 export function TrashPage() {
   const trash = useStore(s => s.trash);
   const setTrash = useStore(s => s.setTrash);
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const [items, setItems] = useState<PasswordEntry[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showEmptyConfirm, setShowEmptyConfirm] = useState(false);
@@ -102,7 +101,6 @@ export function TrashPage() {
 
   return (
     <>
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
       <div className="toolbar">
         <h3 style={{ flex: 1, margin: 0 }}>回收站</h3>
         <span className="text-muted text-sm">网址在回收站保留30天后自动清除</span>

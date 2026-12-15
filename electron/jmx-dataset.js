@@ -140,7 +140,7 @@ function isAbsolutePath(p) {
  *
  * @param {string} jmxPath JMX 绝对路径
  * @param {string[]} refs `datasetRefsOf` 的输出
- * @param {{ exists?: (p: string) => boolean, dirname?: (p: string) => string, sep?: string }} [deps]
+ * @param {{ exists?: (p: string) => boolean, dirname?: (p: string) => string, join?: (a: string, b: string) => string, sep?: string }} [deps]
  *        测试注入用；生产走 fs/path
  * @returns {{ ok: boolean, items: {file: string, absolute: string, relative: boolean, exists: boolean}[] }}
  */

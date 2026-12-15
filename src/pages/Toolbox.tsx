@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/useStore';
 import { useToast } from '../hooks/useToast';
-import { ToastContainer } from '../components/Toast';
 import { Page, PageHead, Panel, Icons } from '../components/ui';
 import { ToolShellProvider, copyText, useToolState, useToolResult } from '../components/toolbox/shell';
 import { parseTimestamp } from '../utils/timeParse';
@@ -1718,7 +1717,7 @@ function AssertionLibTool() {
 
 /* ---------------- 页面 ---------------- */
 export function Toolbox() {
-  const { toasts, addToast, removeToast } = useToast();
+  const { addToast } = useToast();
   const settings = useStore(s => s.settings);
   const toolboxIntent = useStore(s => s.toolboxIntent);
   const consumeToolboxIntent = useStore(s => s.consumeToolboxIntent);
@@ -1861,7 +1860,6 @@ export function Toolbox() {
 
   return (
     <div className="content-area">
-      <ToastContainer toasts={toasts} onRemove={removeToast} />
       <Page>
         <PageHead
           icon={<Icons.tool size={16} />}

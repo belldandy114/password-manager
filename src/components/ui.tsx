@@ -8,6 +8,8 @@ import {
 } from '@tabler/icons-react';
 
 import { highlightCode, HIGHLIGHT_FOLD_LINES } from '../utils/codeHighlight';
+import { prettyRaw } from '../utils/prettyRaw';
+import { normalizeCollapseAt } from '../utils/codeBlockFormat';
 import type { CodeLang } from '../utils/codeHighlight';
 
 /* ================================================================
@@ -279,6 +281,7 @@ export function CodeBlock({
   lang,
   showLineNumbers = true,
   maxLines = HIGHLIGHT_FOLD_LINES,
+  collapseAt,
 }: {
   code: string;
   /** 语言名或未知字符串（未知 → 纯文本，不抛错）；通常传 `langFromPath(file.path)` */
@@ -286,19 +289,34 @@ export function CodeBlock({
   showLineNumbers?: boolean;
   /** 折叠阈值；展开全部时内部传 Infinity */
   maxLines?: number;
+  /**
+   * 折叠阈值（U3b，优先于 maxLines）：默认 400；传 0 / 负数 / 非数字回落 400；
+   * 下限 4 行。详情场景传 20~40 行，避免关掉 max-height 后整段铺开。
+   */
+  collapseAt?: number;
 }) {
   const [expanded, setExpanded] = React.useState(false);
-  const cap = expanded ? Number.POSITIVE_INFINITY : maxLines;
+  /**
+   * JSON 自动美化（U3b）：lang === 'json' 且原文能 parse 成对象/数组时按 2 空格展示；
+   * 解析失败 / 标量保持原文。只影响展示与高亮，调用方复制逻辑仍拿自己的完整原文。
+   */
+  const displayCode = React.useMemo(
+    () => (lang === 'json' ? prettyRaw(code) : code),
+    [code, lang],
+  );
+  const limit = collapseAt !== undefined ? normalizeCollapseAt(collapseAt) : maxLines;
+  const cap = expanded ? Number.POSITIVE_INFINITY : limit;
   const hl = React.useMemo(
-    () => highlightCode(code, lang, { maxLines: cap }),
-    [code, lang, cap],
+    () => highlightCode(displayCode, lang, { maxLines: cap }),
+    [displayCode, lang, cap],
   );
   /**
    * 折叠条的显隐看「原文是否长于阈值」，**不看 `hl.folded`**：
    * `folded` 在展开后会变 false（此时没有截断），若拿它当条件，展开那一刻按钮就消失，
    * 用户再也收不回去 —— 一次性单向操作。
    */
-  const hasMore = hl.totalLines > maxLines;
+  const hasMore = hl.totalLines > limit;
+  const showFoldHint = !expanded;
 
   return (
     <>
@@ -324,15 +342,19 @@ export function CodeBlock({
           <div className="text-sm">
             {expanded
               ? `已全部展开（共 ${hl.totalLines} 行）`
-              : `已显示前 ${maxLines} 行（共 ${hl.totalLines} 行）`}
+              : `已显示前 ${limit} 行（共 ${hl.totalLines} 行）`}
+            {showFoldHint && (
+              <div className="dev-fold-hint">只显示前 {limit} 行（复制仍是完整代码）</div>
+            )}
           </div>
           <button
             type="button"
             className="btn btn-ghost btn-sm"
             aria-expanded={expanded}
+            aria-label={expanded ? '收起' : '展开全部'}
             onClick={() => setExpanded((v) => !v)}
           >
-            {expanded ? '收起' : '展开全部'}
+            {expanded ? '收起' : `展开全部（共 ${hl.totalLines} 行）`}
           </button>
         </div>
       )}

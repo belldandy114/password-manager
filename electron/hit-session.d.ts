@@ -77,6 +77,11 @@ export function guardProfileForCleanup(dataDir: string, profileDir: string): boo
 export function isPidAlive(pid: number): boolean;
 export function waitPidGone(pid: number, timeoutMs?: number): Promise<boolean>;
 export function peek(): Record<string, unknown> | null;
+/** 当前会话的 CDP 客户端（没有会话返回 null）；供 ipc-browser-session 导入登录态后重载页面 */
+export function activeClient(): any;
+/** 重载当前页面（Network.setCookie 只对后续请求生效）；失败返回 { ok:false, code } */
+export function reloadCurrentPage(): Promise<{ ok: boolean; code?: string }>;
+export function headlessEnabled(): boolean;
 export function _reset(): void;
 /** 测试用：种一个假会话（验证 stop 收尾语义用；生产路径不调用） */
 export function __setSessionForTest(next: Record<string, unknown> | null): Record<string, unknown> | null;

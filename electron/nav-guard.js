@@ -17,8 +17,8 @@
  * 单测；`installNavigationGuards()` 只做 Electron 事件挂载，不含判断逻辑。
  *
  * 三条规则：
- *   1. 主窗口只能在「应用自己的页面」里跳 —— 打包态是 dist 目录下的 file://，
- *      开发态是 localhost:5173。
+ *   1. 主窗口只能在「应用自己的页面」里跳 —— 打包态是 app://bundle/（E5）或回退的
+ *      dist 目录下 file://，开发态是 localhost:5173。
  *   2. （历史/纵深防御）webview 只能加载测试数据生成器 —— 打包态是 dist-tdg 下的
  *      file://，开发态是 localhost:5174；preload 只认官方那一个。
  *   3. `window.open` / `target=_blank` 一律不开新窗口，http(s) 交给系统默认浏览器。
@@ -79,6 +79,9 @@ function isAllowedMainNavigation(rawUrl, options) {
   if (opts.dev) {
     return (u.protocol === 'http:' || u.protocol === 'https:') && u.origin === (opts.devOrigin || DEV_RENDERER_ORIGIN);
   }
+  // E5：打包/dist 态主窗口走 app://bundle/...；路径越界由 electron/app-protocol.js 的
+  // resolveAssetPath() 挡（distDir 外一律 403），这里只认固定 host。
+  if (u.protocol === 'app:') return String(u.host || '').toLowerCase() === 'bundle';
   if (u.protocol !== 'file:') return false;
   return isWithinDir(toLocalPath(rawUrl), opts.distDir);
 }
@@ -152,7 +155,7 @@ function inspectWebviewAttach(params, options) {
  * @param {import('electron').App} deps.app
  * @param {(url: string) => Promise<{success?: boolean}>} deps.openExternalUrl 转交系统浏览器
  * @param {() => object} deps.getOptions 返回 navigator 需要的最新路径/开发态开关
- * @param {() => void} [deps.onBlocked] 被拦时的回调（仅用于日志）
+ * @param {(message: string) => void} [deps.onBlocked] 被拦时的回调（仅用于日志）
  */
 function installNavigationGuards(deps) {
   const { app, openExternalUrl, getOptions, onBlocked } = deps;
