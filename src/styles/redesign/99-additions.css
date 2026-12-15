@@ -443,3 +443,15 @@ html[data-bg='image'] .sidebar .nav-item.active {
 .pg-head > .pg-tools > select {
   flex: 0 0 auto;
 }
+
+/* 4) 2026-12-15 响应体 .code2 锚点：只保留类名给打包版回归定位，
+      取消旧 .code2 的限高/内边距/边框，避免详情里重新出现嵌套滚动条。 */
+.api-resp-detail > .code2.api-resp-code-anchor {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}

@@ -1895,7 +1895,9 @@ export function ApiClient() {
                         <ShareForModelButton source={shareSource} previewable />
                       </div>
                       {prettyBody
-                        ? <CodeBlock code={prettyBody} lang="json" collapseAt={30} />
+                        /* 2026-12-15：保留 .code2 作为响应体锚点（打包版回归 ui-round9 用它判断「拿到响应」），
+                           旧 UI 换成统一 CodeBlock 后该标记一度丢失，响应本身正常但回归误判。 */
+                        ? <div className="code2 api-resp-code-anchor"><CodeBlock code={prettyBody} lang="json" collapseAt={30} /></div>
                         : <div className="api-resp-empty">（空响应体）</div>}
                     </div>
                   ) : respTab === 'ts' ? (
