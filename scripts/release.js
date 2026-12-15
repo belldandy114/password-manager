@@ -61,19 +61,44 @@ function step(n, title) {
   console.log(`\n──── ${n}. ${title}`);
 }
 
-function run(cmd, { optional = false } = {}) {
+function run(cmd, { optional = false, env: extraEnv } = {}) {
   if (dryRun) {
     console.log(`   [dry-run] ${cmd}`);
     return '';
   }
   try {
-    return sh(cmd);
+    return sh(cmd, extraEnv ? { env: { ...process.env, ...extraEnv } } : {});
   } catch (e) {
     if (optional) {
       console.log(`   ! 失败但继续：${e.message.split('\n')[0]}`);
       return '';
     }
     fail(`命令失败：${cmd}\n${e.stdout || ''}${e.stderr || ''}`);
+  }
+}
+
+/**
+ * 启动期回归的 GPU 受限回退（2026-12-15）。
+ *
+ * ui-startup-test.js 默认不加任何开关（正常机器行为不变）；受限环境 / CI 容器里 Chromium
+ * 的 GPU 进程会 FATAL（0x80000003），脚本注释要求用 PM_ELECTRON_FLAGS="--no-sandbox --disable-gpu"。
+ * 但**不能全局**给整条回归链加这个开关：r9/r10 依赖 CDP 取真实布局（getBoundingClientRect），
+ * 禁用 GPU 会让它们的 DOM 求值大面积失败（实测 v4 那轮 r9 从 77/80 掉到几乎全红）。
+ * 所以只对启动期回归做「先按默认跑，失败再带 GPU 开关重试一次」。
+ */
+function runStartupWithGpuFallback(cmd) {
+  if (dryRun) { console.log(`   [dry-run] ${cmd}`); return; }
+  try {
+    sh(cmd);
+    return;
+  } catch (first) {
+    console.log('   ! 启动期回归默认模式失败，重试一次并追加 --no-sandbox --disable-gpu（GPU 受限环境）');
+    console.log('     ' + String(first.stdout || first.stderr || first.message || '').split('\n').filter(Boolean).slice(-2).join(' | '));
+  }
+  try {
+    sh(cmd, { env: { ...process.env, PM_ELECTRON_FLAGS: '--no-sandbox --disable-gpu' } });
+  } catch (second) {
+    fail(`启动期回归两次都失败：${cmd}\n${second.stdout || ''}${second.stderr || ''}`);
   }
 }
 
@@ -180,7 +205,8 @@ if (skipTests) {
   ];
   for (const [name, cmd] of suites) {
     console.log(`   · ${name}`);
-    run(cmd);
+    if (name === '启动期回归') runStartupWithGpuFallback(cmd);
+    else run(cmd);
   }
 }
 
