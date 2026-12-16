@@ -315,16 +315,17 @@ const SETVAL = `(el, v) => {
     !!pwdState && JSON.stringify(pwdState.on) === '["密码"]' && pwdState.names.length === 1
       && pwdState.names[0].includes('网址管理') && pwdState.home,
     JSON.stringify(pwdState));
-  // 切到「开发辅助」：原「工具箱」入口仍可达（替代旧折叠断言）
-  await ev(`(() => { const t = [...document.querySelectorAll('.sidebar [role="tab"]')].find(x => x.getAttribute('aria-label') === '开发辅助'); if (t) t.click(); return !!t; })()`);
+  // 切到「测试工作」：工具箱 / 测试数据 2026-12-16 已挪进本组，入口仍可达
+  await ev(`(() => { const t = [...document.querySelectorAll('.sidebar [role="tab"]')].find(x => x.getAttribute('aria-label') === '测试工作'); if (t) t.click(); return !!t; })()`);
   await sleep(300);
   const devState = await ev(`(() => ({
     on: [...document.querySelectorAll('.sidebar [role="tab"]')].filter(x => x.getAttribute('aria-selected') === 'true').map(x => x.textContent.trim()),
     names: [...document.querySelectorAll('#sidebar-nav-panel .nav-item')].filter(x => !x.hidden && getComputedStyle(x).display !== 'none').map(x => x.textContent.trim())
   }))()`);
-  check('C14：切到别的组后原入口仍可达（工具箱 tab 化等价语义）',
-    !!devState && JSON.stringify(devState.on) === '["开发"]'
-      && devState.names.some(n => n.includes('工具箱')) && !devState.names.some(n => n.includes('网址管理')),
+  check('C14：切到测试组后工具箱/测试数据入口可达（2026-12-16 移组）',
+    !!devState && JSON.stringify(devState.on) === '["测试"]'
+      && devState.names.some(n => n.includes('工具箱')) && devState.names.some(n => n.includes('测试数据'))
+      && !devState.names.some(n => n.includes('网址管理')),
     JSON.stringify(devState));
   // 键盘 ←/→ 切 tab（焦点先落在当前选中的 tab 上）
   const kbBefore = await ev(`(() => { const on = document.querySelector('.sidebar [role="tab"][aria-selected="true"]'); if (!on) return null; on.focus(); return on.textContent.trim(); })()`);

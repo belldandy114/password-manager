@@ -138,7 +138,7 @@ describe('P2-2 侧栏分组 tab（2026-12-15 替代折叠记忆）', () => {
 
     fireEvent.click(tabs()[1]); // 测试
     expect(selected()).toBe('测试');
-    expect(navLabels()).toEqual(['环境矩阵', 'SQL 片段', '笔记与附件', '用例库', '缺陷管理']);
+    expect(navLabels()).toEqual(['环境矩阵', 'SQL 片段', '笔记与附件', '用例库', '缺陷管理', '测试数据', '工具箱']);
     expect(navLabels()).not.toContain('网址管理'); // 别的组不显示
     expect(allLabels()).toContain('网址管理'); // 仍留在 DOM（hidden），回归脚本可点
     // 非当前组入口必须真正隐藏：.nav-item 的 display:flex 会覆盖浏览器默认的 [hidden]
@@ -171,10 +171,22 @@ describe('P2-2 侧栏分组 tab（2026-12-15 替代折叠记忆）', () => {
     expect(selected()).toBe('测试');
     expect(navLabels()).toContain('缺陷管理');
     rerender(<Sidebar {...sidebarProps} currentPage="toolbox" />);
-    expect(selected()).toBe('开发');
+    expect(selected()).toBe('测试'); // 工具箱 2026-12-16 移到测试组
     expect(navLabels()).toContain('工具箱');
     rerender(<Sidebar {...sidebarProps} currentPage="settings" />);
     expect(selected()).toBe('密码'); // 不在任何组 → 第一组
+  });
+
+  it('底部系统区横向一排、只显示图标（文字仍可被读屏读到）', () => {
+    const { container } = render(<Sidebar {...sidebarProps} />);
+    const system = container.querySelector('.sidebar-system') as HTMLElement;
+    expect(system).toBeTruthy();
+    const icons = Array.from(system.querySelectorAll('.system-icon')) as HTMLElement[];
+    expect(icons.length).toBe(3);
+    expect(icons.every(x => x.getAttribute('aria-label'))).toBe(true);
+    expect(icons.map(x => x.querySelector('.sr-only')?.textContent)).toEqual(['提醒', '设置', '锁定']);
+    // 视觉上不给文字留位置：文字是 sr-only（视觉隐藏工具类）
+    expect(icons.every(x => x.querySelector('span:not(.sr-only):not(.nav-dot)') === null)).toBe(true);
   });
 
   it('手点 tab 后以手点为准；旧的折叠记忆不再影响也不再被写入', () => {

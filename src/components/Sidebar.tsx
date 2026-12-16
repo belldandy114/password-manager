@@ -193,34 +193,45 @@ export function Sidebar({ currentPage, onNavigate, onLock, onNotices }: Props) {
         </div>
       </nav>
 
-      {/* System zone - bottom */}
+      {/* System zone - bottom：2026-12-16 改为横向一排、只显示图标（文字留给读屏/title） */}
       <div className="sidebar-system">
         <div
-          className="nav-item"
+          className="nav-item system-icon"
           role="button"
           tabIndex={0}
+          aria-label="提醒：超期缺陷 / 不可达环境 / 久未备份"
           onClick={onNotices}
           onKeyDown={navKey(onNotices)}
           title="提醒：超期缺陷 / 不可达环境 / 久未备份"
         >
           {bellIcon}
-          <span>提醒</span>
+          <span className="sr-only">提醒</span>
           {unread > 0 && <span className="nav-dot">{unread > 99 ? '99+' : unread}</span>}
         </div>
         <div
-          className={`nav-item ${currentPage === 'settings' ? 'active' : ''}`}
+          className={`nav-item system-icon ${currentPage === 'settings' ? 'active' : ''}`}
           role="button"
           tabIndex={0}
+          aria-label="设置"
           aria-current={currentPage === 'settings' ? 'page' : undefined}
           onClick={() => onNavigate('settings')}
           onKeyDown={navKey(() => onNavigate('settings'))}
+          title="设置"
         >
           {settingsIcon}
-          <span>设置</span>
+          <span className="sr-only">设置</span>
         </div>
-        <div className="nav-item" role="button" tabIndex={0} onClick={onLock} onKeyDown={navKey(onLock)}>
+        <div
+          className="nav-item system-icon"
+          role="button"
+          tabIndex={0}
+          aria-label="锁定"
+          onClick={onLock}
+          onKeyDown={navKey(onLock)}
+          title="锁定"
+        >
           {lockIcon}
-          <span>锁定</span>
+          <span className="sr-only">锁定</span>
         </div>
       </div>
     </div>
@@ -276,6 +287,10 @@ const GROUPS: { key: string; title: string; tab: string; items: NavItem[] }[] = 
       { id: 'notes', label: '笔记与附件', icon: noteIcon },
       { id: 'cases', label: '用例库', icon: casesIcon },
       { id: 'zentao', label: '缺陷管理', icon: bugIcon },
+      // 2026-12-16：造数与工具箱是「测试中要用的东西」，按用户口径挪进「测试」组，
+      // 与上游 test-tool 的「辅助」组不同（那边的测试数据/工具箱独立于测试工作）。
+      { id: 'dataGenerator', label: '测试数据', icon: dataGenIcon },
+      { id: 'toolbox', label: '工具箱', icon: toolboxIcon },
     ],
   },
   {
@@ -294,16 +309,11 @@ const GROUPS: { key: string; title: string; tab: string; items: NavItem[] }[] = 
     title: '开发辅助',
     tab: '开发',
     items: [
-      // 1.33.0：本地测试资产工作站（现在只剩「代码工具」一项：代码生成 + 代码体检已合并，
-      // 见 1.36.0（B5）；结果中心随 B1、资产台账随 B4 下线）。
-      // 放在「代码调试 / 测试数据 / 工具箱」之前：新能力在上、手边老工具在下；
-      // 既有 3 项一项不删、不改顺序 —— 回归脚本按文案点侧栏，换位会点错。
       // 1.36.0（B5）：id 保留 `codeGen`（老用户持久化的 currentPage 与悬停预取都还指向它），
       // 只把 label 改成「代码工具」；`codeAudit` 的 NavItem 删除，但 loaders 里的 key 留着做旧路由兼容。
+      // 2026-12-16：测试数据 / 工具箱已挪进「测试」组，本组只剩代码生成与代码调试。
       { id: 'codeGen', label: '代码工具', icon: codeGenIcon },
       { id: 'codeLab', label: '代码调试', icon: terminalIcon },
-      { id: 'dataGenerator', label: '测试数据', icon: dataGenIcon },
-      { id: 'toolbox', label: '工具箱', icon: toolboxIcon },
     ],
   },
 ];

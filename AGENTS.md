@@ -117,8 +117,8 @@ Key security properties:
 - Encryption changes must be carefully reviewed; vault data loss is unrecoverable
 - CSS uses a CSS custom property theme system — always use `var(--*)` instead of hardcoded colors
 - ⚠️ 三份样式表按 `global.css → pages.css → redesign.css` 顺序加载，同名选择器重复很多
-  （实测：规则 3,711 条 <!-- fact:css-rules: 3711 --> / 选择器 3,403 个
-  <!-- fact:css-selectors: 3403 -->，**重复 245 个 = 声明冲突 245 + 完全重复 0**）。
+  （实测：规则 3,715 条 <!-- fact:css-rules: 3715 --> / 选择器 3,406 个
+  <!-- fact:css-selectors: 3406 -->，**重复 246 个 = 声明冲突 246 + 完全重复 0**）。
   按钮变形那次就是后加载的密度规则覆盖了前面的样式。
   新增/修复样式一律写在 `src/styles/redesign/99-additions.css` 末尾并注明原因，不要靠改前面的文件「猜」优先级。
 - `redesign.css`（10,691 行）已按原顺序切成 `src/styles/redesign/01-*.css … 08-*.css` 片段，
