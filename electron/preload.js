@@ -326,6 +326,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   casesOpen: (rel) => ipcRenderer.invoke('cases:open', { rel }),
   casesOpenWith: (rel) => ipcRenderer.invoke('cases:open-with', { rel }),
   casesReveal: (rel) => ipcRenderer.invoke('cases:reveal', { rel }),
+  casesExecGet: (rel) => ipcRenderer.invoke('cases:exec-get', { rel }),
+  casesExecSet: (rel, caseId, status) => ipcRenderer.invoke('cases:exec-set', { rel, caseId, status }),
+  casesExecReset: (rel) => ipcRenderer.invoke('cases:exec-reset', { rel }),
+  casesProgress: (rels) => ipcRenderer.invoke('cases:progress', { rels }),
   casesPickDir: () => ipcRenderer.invoke('cases:pick-dir'),
   casesPickExportDir: () => ipcRenderer.invoke('cases:pick-export-dir'),
   casesExport: (rels, dest) => ipcRenderer.invoke('cases:export', { rels, dest }),
@@ -478,8 +482,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('jmeter:done', handler);
   },
 });
-
-
 
 
 

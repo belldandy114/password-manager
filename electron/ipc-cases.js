@@ -17,6 +17,11 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { ipcMain, shell, dialog } = require('electron');
 const { CASE_EXTS, safeName, resolveInside, uniqueName, canMoveInto } = require('./cases-paths');
+const { CASE_MD_MAX_BYTES, parseCaseMarkdown, applyStatusMarks } = require('./case-md');
+const {
+  emptyExecStore, sanitizeExecStore, setCaseStatus, resetFile,
+  remapExecPath, removeExecPath, hasExecPath, progressOf,
+} = require('./case-exec');
 
 /** 列表里不展示的系统垃圾文件 */
 const IGNORED = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
@@ -24,8 +29,158 @@ const IGNORED = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
 function registerCasesIpc(deps = {}) {
   const getWindow = typeof deps.getWindow === 'function' ? deps.getWindow : () => null;
   const dataDir = String(deps.dataDir || '');
+  const atomicWrite = typeof deps.writeFileAtomic === 'function' ? deps.writeFileAtomic : null;
 
   const configFile = path.join(dataDir, 'cases.json');
+  const execFile = path.join(dataDir, 'cases-exec.json');
+
+  /* ---------------- 用例执行：Markdown 解析缓存 + 状态存取 ---------------- */
+
+  /** 仅 .md / .markdown 参与应用内执行 */
+  const isCaseMd = (nameOrExt) => {
+    const ext = String(nameOrExt || '').toLowerCase();
+    return ext === '.md' || ext === '.markdown' || ext.endsWith('.md') || ext.endsWith('.markdown');
+  };
+
+  /** 解析缓存：按绝对路径存，mtimeMs + size 变了才重读；上限 500 条防无限增长 */
+  const parsedCache = new Map();
+  const casesOfFile = (full, st, ext) => {
+    if (!ext || (ext !== '.md' && ext !== '.markdown')) return [];
+    if (st.size > CASE_MD_MAX_BYTES) return [];
+    const hit = parsedCache.get(full);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.cases;
+    let cases = [];
+    try {
+      const { decodeTextBuffer } = require('./text-encoding');
+      const { text } = decodeTextBuffer(fs.readFileSync(full));
+      cases = parseCaseMarkdown(text);
+    } catch { cases = []; }
+    if (parsedCache.size > 500) parsedCache.clear();
+    parsedCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, cases });
+    return cases;
+  };
+
+  /** 执行记录内存缓存：文件不存在 / 坏 JSON / 结构不对都按空库处理，不抛错 */
+  let execCache = null;
+  const loadExec = () => {
+    if (execCache) return execCache;
+    try {
+      execCache = sanitizeExecStore(JSON.parse(fs.readFileSync(execFile, 'utf8')));
+    } catch {
+      execCache = emptyExecStore();
+    }
+    return execCache;
+  };
+  const saveExec = (store) => {
+    const raw = JSON.stringify(store, null, 2);
+    if (atomicWrite) {
+      atomicWrite(execFile, raw);
+    } else {
+      fs.mkdirSync(dataDir, { recursive: true });
+      const tmp = `${execFile}.tmp`;
+      fs.writeFileSync(tmp, raw, 'utf8');
+      fs.renameSync(tmp, execFile);
+    }
+    execCache = store;
+  };
+  /** 改名/移动/删除后的账本迁移属于尽力而为：失败不影响文件操作本身 */
+  const migrateExec = (fn) => {
+    try {
+      const cur = loadExec();
+      const next = fn(cur);
+      if (next !== cur) saveExec(next);
+    } catch { /* 记录迁移失败不阻断文件操作 */ }
+  };
+
+  const toPosixRel = (root, full) => path.relative(root, full).split(path.sep).join('/');
+
+  /** 校验并解析一个用例文件（exec-get / exec-set / exec-reset 共用） */
+  const openCaseFile = (rel) => {
+    const cfg = readConfig();
+    if (!cfg.root) return { error: '还没有设置用例库目录' };
+    if (!fs.existsSync(cfg.root)) {
+      return { error: '用例库目录不存在（可能被移动或删除了），请重新选择' };
+    }
+    const { target, error } = resolveInside(cfg.root, rel);
+    if (error) return { error };
+    if (!fs.existsSync(target)) return { error: '文件不存在' };
+    let st;
+    try { st = fs.statSync(target); } catch (e) { return { error: e.message }; }
+    if (!st.isFile()) return { error: '只能对 Markdown 用例文件执行' };
+    const ext = path.extname(target).toLowerCase();
+    if (!isCaseMd(ext)) return { error: '仅支持 .md / .markdown 用例文件' };
+    return { cfg, full: target, rel: toPosixRel(cfg.root, target), st, ext };
+  };
+
+  /**
+   * 只查解析缓存（不读盘、不解析）：列表/搜索先秒开，
+   * 真正缺进度的文件由渲染层随后调 cases:progress 后台补齐。
+   */
+  const cachedCasesOfFile = (full, st) => {
+    const hit = parsedCache.get(full);
+    return hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ? hit.cases : undefined;
+  };
+
+  /** 某文件当前进度：没解析出用例时返回 undefined（列表里不显示进度块） */
+  const progressForFile = (rel, full, st, ext, cachedOnly = false) => {
+    const cases = cachedOnly ? cachedCasesOfFile(full, st) : casesOfFile(full, st, ext);
+    if (!cases || !cases.length) return undefined;
+    try {
+      return progressOf(cases, loadExec().files[rel]);
+    } catch {
+      return undefined;
+    }
+  };
+
+  /** 删除后清掉该文件/目录的解析缓存，避免同名文件重建时命中旧条目 */
+  const forgetParsed = (fullTarget) => {
+    for (const key of [...parsedCache.keys()]) {
+      if (key === fullTarget || key.startsWith(fullTarget + path.sep)) parsedCache.delete(key);
+    }
+  };
+
+  /** 按原文件编码重新编码（保留 BOM）；不支持的编码返回 null（不改源文件） */
+  const encodeLike = (originalBuf, text, encoding) => {
+    const hasUtf8Bom = originalBuf.length >= 3
+      && originalBuf[0] === 0xEF && originalBuf[1] === 0xBB && originalBuf[2] === 0xBF;
+    if (encoding === 'utf-8') {
+      const body = Buffer.from(text, 'utf8');
+      return hasUtf8Bom ? Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), body]) : body;
+    }
+    if (encoding === 'utf-16le') {
+      return Buffer.concat([Buffer.from([0xFF, 0xFE]), Buffer.from(text, 'utf16le')]);
+    }
+    if (encoding === 'utf-16be') {
+      const le = Buffer.from(text, 'utf16le');
+      const be = Buffer.alloc(le.length);
+      for (let i = 0; i < le.length; i += 2) { be[i] = le[i + 1]; be[i + 1] = le[i]; }
+      return Buffer.concat([Buffer.from([0xFE, 0xFF]), be]);
+    }
+    return null;
+  };
+
+  /**
+   * 把执行状态写回 Markdown 源文件：每条用例标题行末尾追加 🟢（通过）/ 🔴（不通过）/ 🟡（受阻），
+   * 未执行则移除。这样用系统默认应用打开 md 也能直接看到状态。
+   * 只支持 UTF-8 / UTF-16 编码（保留原 BOM 与换行符）；GBK 等不改源文件、只记在应用内。
+   * 写回失败会抛错，调用方据此不保存本次状态（避免界面显示已保存但文件没写上）。
+   */
+  const writeMarksToCaseFile = (info, cases, fileRecords) => {
+    const buf = fs.readFileSync(info.full);
+    const { decodeTextBuffer } = require('./text-encoding');
+    const { text, encoding } = decodeTextBuffer(buf);
+    const records = fileRecords || {};
+    const items = cases.map(c => ({ line: c.line, status: records[c.id]?.status || 'untested' }));
+    const nextText = applyStatusMarks(text, items);
+    if (nextText === text) return;
+    const out = encodeLike(buf, nextText, encoding);
+    if (!out) return;
+    fs.writeFileSync(info.full, out);
+    try {
+      const st2 = fs.statSync(info.full);
+      parsedCache.set(info.full, { mtimeMs: st2.mtimeMs, size: st2.size, cases });
+    } catch { /* 缓存更新失败不影响写回结果 */ }
+  };
 
   const readConfig = () => {
     try {
@@ -175,12 +330,16 @@ function registerCasesIpc(deps = {}) {
           } catch { /* 权限问题就不显示 */ }
           dirs.push({ name: e.name, rel: childRel, mtime: st.mtime.toISOString(), fileCount: count, dirCount: subDirs });
         } else {
+          const ext = path.extname(e.name).toLowerCase();
+          // Markdown 用例：只带缓存命中的进度（不阻塞目录列表）；未命中的由 cases:progress 后台补
+          const prog = progressForFile(childRel, full, st, ext, true);
           files.push({
             name: e.name,
             rel: childRel,
             size: st.size,
             mtime: st.mtime.toISOString(),
-            ext: path.extname(e.name).toLowerCase(),
+            ext,
+            ...(prog ? { caseProgress: prog } : {}),
           });
         }
       }
@@ -240,6 +399,11 @@ function registerCasesIpc(deps = {}) {
       }
       fs.renameSync(target, nextPath);
       const newRel = path.relative(cfg.root, nextPath).split(path.sep).join('/');
+      // 执行记录跟着文件/目录一起改名（精确项 + 目录前缀）
+      const oldRel = toPosixRel(cfg.root, target);
+      if (hasExecPath(loadExec(), oldRel)) {
+        migrateExec(cur => remapExecPath(cur, oldRel, newRel));
+      }
       return { success: true, data: { rel: newRel, name: checked.name } };
     } catch (e) {
       return { success: false, error: e.message };
@@ -307,6 +471,11 @@ function registerCasesIpc(deps = {}) {
       if (path.resolve(target) === path.resolve(cfg.root)) return { success: false, error: '不能删除库根目录' };
       if (!fs.existsSync(target)) return { success: false, error: '文件或文件夹已经不存在' };
       await shell.trashItem(target);
+      const relPosix = toPosixRel(cfg.root, target);
+      forgetParsed(target);
+      if (hasExecPath(loadExec(), relPosix)) {
+        migrateExec(cur => removeExecPath(cur, relPosix));
+      }
       return { success: true };
     } catch (e) {
       return { success: false, error: e.message };
@@ -411,6 +580,10 @@ function registerCasesIpc(deps = {}) {
       const nextPath = path.join(dst.target, finalName);
       fs.renameSync(src.target, nextPath);
       const newRel = path.relative(cfg.root, nextPath).split(path.sep).join('/');
+      const oldRel = toPosixRel(cfg.root, src.target);
+      if (hasExecPath(loadExec(), oldRel)) {
+        migrateExec(cur => remapExecPath(cur, oldRel, newRel));
+      }
       return { success: true, data: { rel: newRel, name: finalName } };
     } catch (e) {
       return { success: false, error: e.message };
@@ -568,18 +741,139 @@ function registerCasesIpc(deps = {}) {
           if (needle && !e.name.toLowerCase().includes(needle)) continue;
           let st = null;
           try { st = fs.statSync(full); } catch { /* 忽略 */ }
+          const ext = path.extname(e.name).toLowerCase();
+          const prog = st ? progressForFile(childRel, full, st, ext, true) : undefined;
           hits.push({
             name: e.name,
             rel: childRel,
             size: st ? st.size : 0,
             mtime: st ? st.mtime.toISOString() : '',
-            ext: path.extname(e.name).toLowerCase(),
+            ext,
             dir: path.dirname(childRel) === '.' ? '' : path.dirname(childRel).split(path.sep).join('/'),
+            ...(prog ? { caseProgress: prog } : {}),
           });
         }
       };
       walk(cfg.root, 0);
       return { success: true, data: { hits } };
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  });
+
+  /* ---------------- 用例执行（Markdown 用例：解析 + 状态记录） ---------------- */
+
+  /**
+   * 后台补齐 Markdown 用例进度（不阻塞目录列表）。
+   * 入参 rels：文件相对路径数组（只处理 .md/.markdown，最多 500 个）。
+   * 读盘 + 解析并发上限 8；解析结果进 parsedCache，后续列表 / 进度直接命中。
+   */
+  ipcMain.handle('cases:progress', async (_event, { rels } = {}) => {
+    try {
+      const cfg = readConfig();
+      if (!cfg.root || !fs.existsSync(cfg.root)) return { success: false, error: '用例库目录不可用' };
+      const rawList = Array.isArray(rels) ? rels : [];
+      const list = [...new Set(rawList.filter(x => typeof x === 'string' && x).slice(0, 500))];
+      const progress = {};
+      let cursor = 0;
+      const worker = async () => {
+        for (;;) {
+          const idx = cursor;
+          cursor += 1;
+          if (idx >= list.length) return;
+          const rel = list[idx];
+          const { target, error } = resolveInside(cfg.root, rel);
+          if (error) continue;
+          const ext = path.extname(target).toLowerCase();
+          if (ext !== '.md' && ext !== '.markdown') continue;
+          try {
+            const st = await fs.promises.stat(target);
+            if (!st.isFile() || st.size > CASE_MD_MAX_BYTES) continue;
+            let cases = cachedCasesOfFile(target, st);
+            if (!cases) {
+              const { decodeTextBuffer } = require('./text-encoding');
+              const buf = await fs.promises.readFile(target);
+              const { text } = decodeTextBuffer(buf);
+              cases = parseCaseMarkdown(text);
+              if (parsedCache.size > 500) parsedCache.clear();
+              parsedCache.set(target, { mtimeMs: st.mtimeMs, size: st.size, cases });
+            }
+            if (!cases.length) continue;
+            const relPosix = toPosixRel(cfg.root, target);
+            progress[relPosix] = progressOf(cases, loadExec().files[relPosix]);
+          } catch { /* 单个文件读失败不影响其它文件 */ }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(8, list.length) }, worker));
+      return { success: true, data: { progress } };
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  });
+
+  /** 读取一个 Markdown 文件的用例列表、已执行状态与进度汇总 */
+  ipcMain.handle('cases:exec-get', async (_event, { rel } = {}) => {
+    try {
+      const info = openCaseFile(rel);
+      if (info.error) return { success: false, error: info.error };
+      const cases = casesOfFile(info.full, info.st, info.ext);
+      const recs = loadExec().files[info.rel] || {};
+      const statuses = {};
+      for (const c of cases) {
+        const r = recs[c.id];
+        if (r && (r.status === 'passed' || r.status === 'failed' || r.status === 'blocked')) {
+          statuses[c.id] = { status: r.status, at: r.at || '' };
+        }
+      }
+      return { success: true, data: { rel: info.rel, cases, statuses, progress: progressOf(cases, recs) } };
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  });
+
+  /** 标记/清除单条用例的执行状态；只有当前解析结果里存在的 caseId 才接受 */
+  ipcMain.handle('cases:exec-set', async (_event, { rel, caseId, status } = {}) => {
+    try {
+      if (!['passed', 'failed', 'blocked', 'untested'].includes(status)) {
+        return { success: false, error: '无效的执行状态' };
+      }
+      if (typeof caseId !== 'string' || !caseId) {
+        return { success: false, error: '缺少用例标识' };
+      }
+      const info = openCaseFile(rel);
+      if (info.error) return { success: false, error: info.error };
+      const cases = casesOfFile(info.full, info.st, info.ext);
+      if (!cases.some(c => c.id === caseId)) {
+        return { success: false, error: '用例不存在或文件已变更，请重新解析后再试' };
+      }
+      const next = setCaseStatus(loadExec(), info.rel, caseId, status, new Date().toISOString());
+      // 先写回 Markdown 源文件（外部打开也能看到状态）；写失败则不保存本次状态
+      writeMarksToCaseFile(info, cases, next.files[info.rel]);
+      saveExec(next);
+      const recs = next.files[info.rel] || {};
+      const statuses = {};
+      for (const c of cases) {
+        const r = recs[c.id];
+        if (r) statuses[c.id] = { status: r.status, at: r.at || '' };
+      }
+      return { success: true, data: { statuses, progress: progressOf(cases, recs) } };
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  });
+
+  /** 清空一个文件的全部执行记录（重新执行整份用例） */
+  ipcMain.handle('cases:exec-reset', async (_event, { rel } = {}) => {
+    try {
+      const info = openCaseFile(rel);
+      if (info.error) return { success: false, error: info.error };
+      const cases = casesOfFile(info.full, info.st, info.ext);
+      const hadRecords = hasExecPath(loadExec(), info.rel);
+      const next = resetFile(loadExec(), info.rel);
+      // 清掉源文件里的状态标记；写失败则保留原状态记录
+      writeMarksToCaseFile(info, cases, {});
+      if (hadRecords) saveExec(next);
+      return { success: true, data: { statuses: {}, progress: progressOf(cases, {}) } };
     } catch (e) {
       return { success: false, error: e.message };
     }
@@ -658,8 +952,3 @@ function registerCasesIpc(deps = {}) {
 }
 
 module.exports = { registerCasesIpc };
-
-
-
-
-

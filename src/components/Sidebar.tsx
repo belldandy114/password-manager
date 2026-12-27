@@ -5,7 +5,6 @@ import {
   IconPencil, IconBug, IconTable, IconJson, IconTool, IconChartBar,
   IconTerminal2, IconApi, IconSettings, IconLock, IconServer, IconPhoto, IconBell, IconFolder,
   IconHome2, IconCode,
-  IconFileCode,
 } from '@tabler/icons-react';
 
 interface Props {
@@ -262,24 +261,24 @@ const apiIcon = nav(IconApi);
 const settingsIcon = nav(IconSettings);
 const lockIcon = nav(IconLock);
 const bellIcon = nav(IconBell);
-// 1.33.0：开发辅助 4 个新页的图标（都避开既有 13 项已用的图标，免得两个入口看起来是同一个东西）
-const codeGenIcon = nav(IconFileCode);
-
 /* tab 只显示 2 个字，完整分组名放在 title / aria-label；切换逻辑按稳定 id 走，
    不拿短标签当分组键，后续改文案也不会影响点击联动。 */
 const GROUPS: { key: string; title: string; tab: string; items: NavItem[] }[] = [
   {
     key: 'pm',
-    title: '密码库',
-    tab: '密码',
-    items: [{ id: 'passwordManager', label: '网址管理', icon: pmIcon }],
+    title: '网址',
+    tab: '网址',
+    items: [
+      { id: 'passwordManager', label: '网址管理', icon: pmIcon },
+      // 2026-12-27：环境矩阵归到「网址」组（原在「测试工作」组）
+      { id: 'environments', label: '环境矩阵', icon: envIcon },
+    ],
   },
   {
     key: 'test',
     title: '测试工作',
     tab: '测试',
     items: [
-      { id: 'environments', label: '环境矩阵', icon: envIcon },
       // 1.36.0（B2）：周报页下线（方案 §11.2 的收敛判据：它替不了任何操作、离开也不用重来）。
       // 侧栏「测试工作」组 6 → 5 项；汇总页的「复制周报草稿」接手了原来唯一的产出动作。
       // 1.30.2：SQL 片段从笔记页拆成独立页，放在「笔记与附件」之前
@@ -287,10 +286,6 @@ const GROUPS: { key: string; title: string; tab: string; items: NavItem[] }[] = 
       { id: 'notes', label: '笔记与附件', icon: noteIcon },
       { id: 'cases', label: '用例库', icon: casesIcon },
       { id: 'zentao', label: '缺陷管理', icon: bugIcon },
-      // 2026-12-16：造数与工具箱是「测试中要用的东西」，按用户口径挪进「测试」组，
-      // 与上游 test-tool 的「辅助」组不同（那边的测试数据/工具箱独立于测试工作）。
-      { id: 'dataGenerator', label: '测试数据', icon: dataGenIcon },
-      { id: 'toolbox', label: '工具箱', icon: toolboxIcon },
     ],
   },
   {
@@ -302,20 +297,20 @@ const GROUPS: { key: string; title: string; tab: string; items: NavItem[] }[] = 
     items: [
       { id: 'apiClient', label: '接口调试', icon: apiIcon },
       { id: 'perfTest', label: '压力测试', icon: chartIcon },
+      // 2026-12-27：代码调试从「开发」组挪进「接口」组
+      { id: 'codeLab', label: '代码调试', icon: terminalIcon },
     ],
   },
   {
     key: 'dev',
-    title: '开发辅助',
-    tab: '开发',
+    // 2026-12-27：开发辅助改名为「工具」，测试数据 / 工具箱挪进来；代码工具入口屏蔽
+    // （id 保留 `codeGen` 的 loader / render case 做旧路由兼容，侧栏与命令面板不再露出）。
+    title: '工具',
+    tab: '工具',
     items: [
-      // 1.36.0（B5）：id 保留 `codeGen`（老用户持久化的 currentPage 与悬停预取都还指向它），
-      // 只把 label 改成「代码工具」；`codeAudit` 的 NavItem 删除，但 loaders 里的 key 留着做旧路由兼容。
-      // 2026-12-16：测试数据 / 工具箱已挪进「测试」组，本组只剩代码生成与代码调试。
-      { id: 'codeGen', label: '代码工具', icon: codeGenIcon },
-      { id: 'codeLab', label: '代码调试', icon: terminalIcon },
+      { id: 'dataGenerator', label: '测试数据', icon: dataGenIcon },
+      { id: 'toolbox', label: '工具箱', icon: toolboxIcon },
     ],
   },
 ];
-
 

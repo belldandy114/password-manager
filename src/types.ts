@@ -505,13 +505,15 @@ export interface CasesDir {
   dirCount: number;
 }
 
-/** 用例库：用例文件（xmind / md / csv / xlsx … 应用内不解析） */
+/** 用例库：用例文件（md / markdown 可在应用内执行并记录进度） */
 export interface CasesFile {
   name: string;
   rel: string;
   size: number;
   mtime: string;
   ext: string;
+  /** Markdown 用例的解析与执行进度（没解析出用例时缺省） */
+  caseProgress?: CaseProgress;
 }
 
 /** 用例库：一次目录列表 */
@@ -2167,6 +2169,18 @@ export interface ElectronAPI {
   casesPickExportDir: () => Promise<{ success: boolean; data?: string; error?: string; canceled?: boolean }>;
   casesExport: (rels: string[], dest: string) =>
     Promise<{ success: boolean; data?: { exported: string[]; failed: string[]; dest: string }; error?: string }>;
+  /** 用例执行：读取一个 Markdown 文件的用例、状态与进度 */
+  casesExecGet: (rel: string) =>
+    Promise<{ success: boolean; data?: CasesExecGetResult; error?: string }>;
+  /** 用例执行：标记单条用例（untested = 清除记录） */
+  casesExecSet: (rel: string, caseId: string, status: CaseExecStatus) =>
+    Promise<{ success: boolean; data?: CasesExecUpdate; error?: string }>;
+  /** 用例执行：清空一个文件的全部记录 */
+  casesExecReset: (rel: string) =>
+    Promise<{ success: boolean; data?: CasesExecUpdate; error?: string }>;
+  /** 后台补齐一批 Markdown 文件的用例进度（不阻塞目录列表） */
+  casesProgress: (rels: string[]) =>
+    Promise<{ success: boolean; data?: { progress: Record<string, CaseProgress> }; error?: string }>;
 
   // 测试笔记（可选：存到自己选的目录）
   notesList: (dir: string) => Promise<{ success: boolean; data?: WeeklyFile[]; error?: string }>;
@@ -2482,6 +2496,8 @@ export interface CasesSearchHit {
   ext: string;
   /** 所在目录（相对库根） */
   dir: string;
+  /** Markdown 用例的解析与执行进度（没解析出用例时缺省） */
+  caseProgress?: CaseProgress;
 }
 
 /** 用例库：预览结果 */
@@ -2492,6 +2508,45 @@ export type CasesPreview =
   | { kind: 'image'; dataUrl: string; size: number; name: string }
   | { kind: 'binary'; size: number; ext: string; name: string }
   | { kind: 'too-large'; size: number; name: string };
+
+/* ---------------- 用例执行（Markdown 用例） ---------------- */
+
+/** 用例执行状态；untested = 未执行（不落盘） */
+export type CaseExecStatus = 'untested' | 'passed' | 'failed' | 'blocked';
+/** 已执行状态（落盘记录只存这三种） */
+export type CaseExecDoneStatus = Exclude<CaseExecStatus, 'untested'>;
+export interface CaseExecRecord {
+  status: CaseExecDoneStatus;
+  at: string;
+}
+export interface CaseProgress {
+  total: number;
+  passed: number;
+  failed: number;
+  blocked: number;
+  untested: number;
+}
+/** 从 Markdown 解析出的一条用例（electron/case-md.js 输出） */
+export interface ParsedCase {
+  id: string;
+  title: string;
+  tags: string[];
+  precondition: string[];
+  steps: string[];
+  expected: string[];
+  /** 标题行行号（1 基），主进程写回状态标记时用；渲染层不展示 */
+  line?: number;
+}
+export interface CasesExecGetResult {
+  rel: string;
+  cases: ParsedCase[];
+  statuses: Record<string, CaseExecRecord>;
+  progress: CaseProgress;
+}
+export interface CasesExecUpdate {
+  statuses: Record<string, CaseExecRecord>;
+  progress: CaseProgress;
+}
 
 
 

@@ -5,6 +5,7 @@ import {
   IconDatabase, IconFileText, IconBug, IconTool, IconTerminal2, IconLock,
   IconClock, IconDownload, IconUpload, IconChartBar, IconRefresh, IconX, IconChevronRight,
   IconTag, IconInbox, IconFolder, IconPhoto, IconPinned, IconUser, IconPaperclip,
+  IconPlayerPlay, IconDots,
 } from '@tabler/icons-react';
 
 import { highlightCode, HIGHLIGHT_FOLD_LINES } from '../utils/codeHighlight';
@@ -62,6 +63,8 @@ export const Icons = {
   folder: icon(IconFolder),
   image: icon(IconPhoto),
   pin: icon(IconPinned),
+  play: icon(IconPlayerPlay),
+  more: icon(IconDots),
 };
 
 /* ---------------- 页面骨架 ---------------- */
@@ -198,22 +201,27 @@ export function Pill({ tone = 'mute', dot, children }: { tone?: PillTone; dot?: 
 /* ---------------- 图标按钮 ---------------- */
 
 export function IconBtn({
-  title, onClick, danger, active, children, size = 14,
+  title, onClick, danger, active, primary, className, disabled, children, size = 14,
 }: {
   title: string;
   onClick?: (e: React.MouseEvent) => void;
   danger?: boolean;
   active?: boolean;
+  /** 用强调色填充（列表里的主操作，如「执行用例」） */
+  primary?: boolean;
+  className?: string;
+  disabled?: boolean;
   children?: React.ReactNode;
   size?: number;
 }) {
   return (
     <button
       type="button"
-      className={`ibtn${danger ? ' is-danger' : ''}${active ? ' is-active' : ''}`}
+      className={`ibtn${danger ? ' is-danger' : ''}${active ? ' is-active' : ''}${primary ? ' is-primary' : ''}${className ? ` ${className}` : ''}`}
       title={title}
       aria-label={title}
       onClick={onClick}
+      disabled={disabled}
     >
       {children ?? <Icons.chevron size={size} />}
     </button>
@@ -361,6 +369,3 @@ export function CodeBlock({
     </>
   );
 }
-
-
-

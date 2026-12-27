@@ -499,7 +499,7 @@ function registerDataIpc(deps) {
       if (path.resolve(target) === path.resolve(DATA_DIR)) return { success: false, error: '这就是当前数据目录' };
 
       const copied = [];
-      for (const f of ['vault.enc', 'vault.enc.bak', 'trash.enc', 'trash.enc.bak', 'settings.json', 'audit.log', 'window-state.json']) {
+      for (const f of ['vault.enc', 'vault.enc.bak', 'trash.enc', 'trash.enc.bak', 'settings.json', 'audit.log', 'window-state.json', 'cases.json', 'cases-exec.json']) {
         const src = path.join(DATA_DIR, f);
         if (fs.existsSync(src)) {
           fs.copyFileSync(src, path.join(target, f));
@@ -571,4 +571,3 @@ function registerDataIpc(deps) {
 }
 
 module.exports = { registerDataIpc };
-

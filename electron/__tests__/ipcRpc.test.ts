@@ -380,7 +380,8 @@ describe('E1/E5 · 主进程接线（源码级）', () => {
       const m = text.match(/ipcMain\.(?:handle|on)\(\s*['"`]/g);
       if (m) legacy += m.length;
     }
-    // 基线 231；F1/F2 新增 ipc-ai.js 的 ai:test-connection / ai:ask 两条 → 233
-    expect(legacy).toBe(233);
+    // 基线 231；F1/F2 新增 ipc-ai.js 的 ai:test-connection / ai:ask 两条 → 233；
+    // 用例执行新增 cases:exec-get / exec-set / exec-reset 三条 → 236；后台进度 cases:progress 一条 → 237
+    expect(legacy).toBe(237);
   });
 });

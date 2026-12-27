@@ -126,21 +126,22 @@ describe('P2-2 侧栏分组 tab（2026-12-15 替代折叠记忆）', () => {
     const { container } = render(<Sidebar {...sidebarProps} />);
     const list = container.querySelector('[role="tablist"]');
     expect(list?.getAttribute('aria-label')).toBe('导航分组');
-    expect(tabs().map(t => (t.textContent || '').trim())).toEqual(['密码', '测试', '接口', '开发']);
-    expect(tabs().map(t => t.getAttribute('aria-label'))).toEqual(['密码库', '测试工作', '接口与压测', '开发辅助']);
+    expect(tabs().map(t => (t.textContent || '').trim())).toEqual(['网址', '测试', '接口', '工具']);
+    expect(tabs().map(t => t.getAttribute('aria-label'))).toEqual(['网址', '测试工作', '接口与压测', '工具']);
     expect(tabs().every(t => t.getAttribute('aria-controls') === 'sidebar-nav-panel')).toBe(true);
     expect(container.querySelector('#sidebar-nav-panel')?.getAttribute('role')).toBe('tabpanel');
     // 工作台不进 tab，任何 tab 下都在
     expect(container.querySelector('.nav-item-home')?.textContent).toContain('工作台');
     // 初值：currentPage=home 不在任何组 → 第一组
-    expect(selected()).toBe('密码');
-    expect(navLabels()).toEqual(['网址管理']);
+    expect(selected()).toBe('网址');
+    expect(navLabels()).toEqual(['网址管理', '环境矩阵']);
 
     fireEvent.click(tabs()[1]); // 测试
     expect(selected()).toBe('测试');
-    expect(navLabels()).toEqual(['环境矩阵', 'SQL 片段', '笔记与附件', '用例库', '缺陷管理', '测试数据', '工具箱']);
+    expect(navLabels()).toEqual(['SQL 片段', '笔记与附件', '用例库', '缺陷管理']);
     expect(navLabels()).not.toContain('网址管理'); // 别的组不显示
     expect(allLabels()).toContain('网址管理'); // 仍留在 DOM（hidden），回归脚本可点
+    expect(allLabels()).not.toContain('代码工具'); // 代码工具入口已屏蔽
     // 非当前组入口必须真正隐藏：.nav-item 的 display:flex 会覆盖浏览器默认的 [hidden]
     const hiddenItems = Array.from(document.querySelectorAll('#sidebar-nav-panel .nav-item'))
       .filter(x => (x as HTMLElement).hidden) as HTMLElement[];
@@ -155,15 +156,15 @@ describe('P2-2 侧栏分组 tab（2026-12-15 替代折叠记忆）', () => {
     expect(selected()).toBe('测试');
     expect(document.activeElement).toBe(tabs()[1]);
     fireEvent.keyDown(tabs()[1], { key: 'ArrowLeft' });
-    expect(selected()).toBe('密码');
+    expect(selected()).toBe('网址');
     fireEvent.keyDown(tabs()[0], { key: 'End' });
-    expect(selected()).toBe('开发');
+    expect(selected()).toBe('工具');
     fireEvent.keyDown(tabs()[3], { key: 'Home' });
-    expect(selected()).toBe('密码');
+    expect(selected()).toBe('网址');
     fireEvent.keyDown(tabs()[2], { key: 'Enter' });
     expect(selected()).toBe('接口');
     fireEvent.keyDown(tabs()[3], { key: ' ' });
-    expect(selected()).toBe('开发');
+    expect(selected()).toBe('工具');
   });
 
   it('初值按 currentPage 反推分组，未手点时随路由切换', () => {
@@ -171,10 +172,14 @@ describe('P2-2 侧栏分组 tab（2026-12-15 替代折叠记忆）', () => {
     expect(selected()).toBe('测试');
     expect(navLabels()).toContain('缺陷管理');
     rerender(<Sidebar {...sidebarProps} currentPage="toolbox" />);
-    expect(selected()).toBe('测试'); // 工具箱 2026-12-16 移到测试组
+    expect(selected()).toBe('工具'); // 2026-12-27 工具箱移到工具组
     expect(navLabels()).toContain('工具箱');
+    rerender(<Sidebar {...sidebarProps} currentPage="environments" />);
+    expect(selected()).toBe('网址'); // 环境矩阵在网址组
+    rerender(<Sidebar {...sidebarProps} currentPage="codeLab" />);
+    expect(selected()).toBe('接口'); // 代码调试在接口组
     rerender(<Sidebar {...sidebarProps} currentPage="settings" />);
-    expect(selected()).toBe('密码'); // 不在任何组 → 第一组
+    expect(selected()).toBe('网址'); // 不在任何组 → 第一组
   });
 
   it('底部系统区横向一排、只显示图标（文字仍可被读屏读到）', () => {
@@ -193,7 +198,7 @@ describe('P2-2 侧栏分组 tab（2026-12-15 替代折叠记忆）', () => {
     localStorage.clear();
     localStorage.setItem('pm.sidebar.collapsed', JSON.stringify({ 测试工作: true }));
     const { rerender } = render(<Sidebar {...sidebarProps} currentPage="codeGen" />);
-    expect(selected()).toBe('开发'); // 旧折叠记忆不参与 tab 初值
+    expect(selected()).toBe('网址'); // 代码工具已从侧栏屏蔽 → 不在任何组，落第一组
     fireEvent.click(tabs()[1]);
     rerender(<Sidebar {...sidebarProps} currentPage="zentao" />);
     expect(selected()).toBe('测试'); // 手点优先，路由不再拉走

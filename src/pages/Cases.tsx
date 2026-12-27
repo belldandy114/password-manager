@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { CasesDir, CasesFile, CasesListing, CasesPreview, CasesSearchHit } from '../types';
-import { Page, PageHead, Panel, Empty, IconBtn, Icons, SearchBox, Pill } from '../components/ui';
+import type {
+  CaseExecStatus, CaseProgress, CasesDir, CasesExecGetResult, CasesFile, CasesListing, CasesPreview, CasesSearchHit,
+} from '../types';
+import { Page, PageHead, Panel, Empty, IconBtn, Icons, SearchBox } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { useConfirm } from '../components/confirm';
 import { useToast } from '../hooks/useToast';
@@ -10,6 +12,8 @@ import { formatRecent } from '../utils/time';
 import { formatSize } from '../../electron/cases-paths';
 import { renderMarkdown } from '../utils/markdown';
 import { useStore } from '../store/useStore';
+import { CaseRunModal, RunSection, STATUS_GLYPH, STATUS_LABEL } from '../components/CaseRunModal';
+import { CaseProgressBar, progressText } from '../components/CaseProgressBar';
 
 /**
  * 用例库（1.26.0）。
@@ -17,8 +21,8 @@ import { useStore } from '../store/useStore';
  * 定位：**文件管家**。用例文件由 xmind / Excel / Markdown 编辑，这里只负责
  * 「按系统/模块收纳 → 双击交给系统默认应用 → 需要时导出」。
  *
- * 刻意不做的事：不在应用内解析 xmind/csv 内容，也不做富文本编辑器 ——
- * 一旦开始解析，格式差异（xmind 版本、Excel 合并单元格）会变成无底洞。
+ * 刻意不做的事：不解析 xmind/csv 二进制、不做富文本编辑器 ——
+ * 只在应用内解析 Markdown 用例（XMind 导入的 Markdown 与手写格式），用于执行打点。
  */
 
 const MAX_DEPTH = 2; // Test_Cases/<系统>/<模块>，再深就成文件管理器了
@@ -32,9 +36,16 @@ function extLabel(ext: string): string {
   return e.length > 4 ? e.slice(0, 4) : e;
 }
 
+/** 仅 Markdown 用例支持应用内执行 */
+const isMdExt = (ext: string) => ext === '.md' || ext === '.markdown';
+/** 按文件路径判断是否 Markdown（后台补进度时拿到的是 rel 而不是 ext） */
+const isMdRel = (rel: string) => {
+  const low = rel.toLowerCase();
+  return low.endsWith('.md') || low.endsWith('.markdown');
+};
+
 export function Cases() {
   const { ask, confirmNode } = useConfirm();
-  const [root, setRoot] = useState('');
   const [configured, setConfigured] = useState(false);
   const [rel, setRel] = useState('');
   const [listing, setListing] = useState<CasesListing | null>(null);
@@ -62,8 +73,20 @@ export function Cases() {
   const [scope, setScope] = useState<'here' | 'all'>(() => (localStorage.getItem('pm.cases.scope') === 'all' ? 'all' : 'here'));
   const [hits, setHits] = useState<CasesSearchHit[]>([]);
   const [searching, setSearching] = useState(false);
-  const [preview, setPreview] = useState<{ rel: string; name: string; data: CasesPreview | null; loading: boolean; err?: string } | null>(null);
+  const [preview, setPreview] = useState<{
+    rel: string; name: string; data: CasesPreview | null; loading: boolean; err?: string;
+    /** Markdown 用例文件：附带解析结果与执行状态，预览里直接标出每条用例的结果 */
+    caseExec?: CasesExecGetResult | null;
+  } | null>(null);
   const [previewSheet, setPreviewSheet] = useState(0);
+  /** 预览里哪些用例已展开（默认全部收起，点「展开」才显示三段内容） */
+  const [expandedPreview, setExpandedPreview] = useState<Set<string>>(new Set());
+  /** 执行用例弹窗：当前打开的 Markdown 用例文件 */
+  const [runner, setRunner] = useState<{ rel: string; name: string } | null>(null);
+  /** 后台补齐的 Markdown 用例进度（rel → 进度）：目录列表不再等解析，先出文件再逐个补进度 */
+  const [progressMap, setProgressMap] = useState<Record<string, CaseProgress>>({});
+  const [progressLoading, setProgressLoading] = useState(false);
+  const progressSeq = useRef(0);
   const openCaseIntent = useStore(s => s.casesIntent);
   const consumeCasesIntent = useStore(s => s.consumeCasesIntent);
 
@@ -71,16 +94,46 @@ export function Cases() {
   /** 页面级错误：红 toast（空字符串 = 清空，直接忽略） */
   const flashErr = useCallback((msg: string) => { if (msg) addToast(msg, 'error'); }, [addToast]);
 
+  /**
+   * 后台补齐一批 md 的用例进度：单次最多 80 个（主进程按 8 并发解析），
+   * 进度分块回来就合并，几百个文件时也能看到进度条陆续出现。
+   * 用序号守卫：期间切了目录/改了搜索词，旧请求的结果直接丢弃。
+   */
+  const loadProgress = useCallback(async (targetRels: string[]) => {
+    const mdRels = [...new Set(targetRels.filter(isMdRel))];
+    const seq = ++progressSeq.current;
+    if (!mdRels.length) { setProgressLoading(false); return; }
+    setProgressLoading(true);
+    for (let i = 0; i < mdRels.length; i += 80) {
+      if (seq !== progressSeq.current) return;
+      const chunk = mdRels.slice(i, i + 80);
+      const r = await callIpc<{ progress: Record<string, CaseProgress> }>(() => window.electronAPI.casesProgress(chunk));
+      if (seq !== progressSeq.current) return;
+      if (r.ok && r.data && r.data.progress) {
+        const got = r.data.progress;
+        setProgressMap(prev => {
+          const next = { ...prev };
+          for (const rel of chunk) {
+            // 返回里没有该文件 = 当前没解析出用例（或文件已删），清掉旧进度避免显示过期进度条
+            if (got[rel]) next[rel] = got[rel];
+            else delete next[rel];
+          }
+          return next;
+        });
+      }
+    }
+    if (seq === progressSeq.current) setProgressLoading(false);
+  }, []);
+
   const load = useCallback(async (targetRel: string) => {
     setLoading(true);
     flashErr('');
     const cfg = await callIpc(() => window.electronAPI.casesConfig());
     if (!cfg.ok) { flashErr(cfg.error); setLoading(false); return; }
     const info = cfg.data as { root: string; configured: boolean; exists: boolean } | undefined;
-    setRoot(info?.root || '');
     setConfigured(!!info?.configured);
     if (!info?.configured) {
-      setListing(null); setSystems([]); setLoading(false); return;
+      setListing(null); setSystems([]); setLoading(false); void loadProgress([]); return;
     }
     const [cur, rootList] = await Promise.all([
       callIpc(() => window.electronAPI.casesList(targetRel)),
@@ -90,13 +143,16 @@ export function Cases() {
       const data = cur.data as CasesListing;
       setListing(data);
       setRel(data.rel || '');
+      // 目录列表先渲染；用例进度后台补齐，不阻塞打开文件夹
+      void loadProgress(data.files.map(f => f.rel));
     } else {
       flashErr(cur.ok ? '读取用例库失败' : cur.error);
       setListing(null);
+      void loadProgress([]);
     }
     if (rootList.ok && rootList.data) setSystems((rootList.data as CasesListing).dirs);
     setLoading(false);
-  }, []);
+  }, [loadProgress]);
 
   useEffect(() => { void load(''); }, [load]);
 
@@ -146,9 +202,16 @@ export function Cases() {
     const label = name || targetRel.split('/').pop() || targetRel;
     setPreview({ rel: targetRel, name: label, data: null, loading: true });
     setPreviewSheet(0);
+    setExpandedPreview(new Set());
     const r = await callIpc(() => window.electronAPI.casesPreview(targetRel));
     if (!r.ok) { setPreview({ rel: targetRel, name: label, data: null, loading: false, err: r.error }); return; }
-    setPreview({ rel: targetRel, name: label, data: r.data as CasesPreview, loading: false });
+    const data = r.data as CasesPreview;
+    let caseExec: CasesExecGetResult | null = null;
+    if (data.kind === 'markdown' && isMdRel(targetRel)) {
+      const ex = await callIpc<CasesExecGetResult>(() => window.electronAPI.casesExecGet(targetRel));
+      if (ex.ok && ex.data && ex.data.cases.length > 0) caseExec = ex.data;
+    }
+    setPreview({ rel: targetRel, name: label, data, loading: false, caseExec });
     rememberRecent(targetRel, label);
   }, [rememberRecent]);
 
@@ -161,10 +224,12 @@ export function Cases() {
       const r = await callIpc(() => window.electronAPI.casesSearch(query.trim(), 200));
       if (!alive) return;
       setSearching(false);
-      setHits(r.ok && r.data ? (r.data as { hits: CasesSearchHit[] }).hits : []);
+      const nextHits = r.ok && r.data ? (r.data as { hits: CasesSearchHit[] }).hits : [];
+      setHits(nextHits);
+      void loadProgress(nextHits.map(h => h.rel));
     }, 260);
     return () => { alive = false; window.clearTimeout(timer); };
-  }, [query, scope]);
+  }, [query, scope, loadProgress]);
 
   // 外部改动自动刷新（编辑保存、外部新增/改名后不用手动点刷新）
   const relRef = useRef(rel);
@@ -295,6 +360,19 @@ export function Cases() {
     setMenu({
       x: Math.min(e.clientX, window.innerWidth - 210),
       y: Math.min(e.clientY, window.innerHeight - 240),
+      rel: targetRel,
+      kind,
+    });
+  };
+
+  /** 操作栏「更多」按钮：复用右键菜单，弹在按钮下方并靠右对齐 */
+  const openMoreMenu = (e: React.MouseEvent<Element>, targetRel: string, kind: 'dir' | 'file') => {
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setMenu({
+      x: Math.min(Math.max(8, rect.right - 190), window.innerWidth - 210),
+      y: Math.min(rect.bottom + 4, window.innerHeight - 280),
       rel: targetRel,
       kind,
     });
@@ -481,6 +559,23 @@ export function Cases() {
     () => sortedFiles.filter(f => !q || f.name.toLowerCase().includes(q)),
     [sortedFiles, q],
   );
+  /** 进度：列表自带的是缓存命中值，否则用后台补齐的结果 */
+  const progOf = (item: { rel: string; caseProgress?: CaseProgress }) => item.caseProgress ?? progressMap[item.rel];
+  const totalCases = files.reduce((n, f) => n + (progOf(f)?.total || 0), 0);
+  const hitsTotalCases = hits.reduce((n, h) => n + (progOf(h)?.total || 0), 0);
+  const togglePreviewCase = (id: string) => {
+    setExpandedPreview(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+  const toggleAllPreviewCases = (ids: string[]) => {
+    setExpandedPreview(prev => {
+      const allOpen = ids.length > 0 && ids.every(id => prev.has(id));
+      return allOpen ? new Set<string>() : new Set(ids);
+    });
+  };
   const atMaxDepth = depthOf(rel) >= MAX_DEPTH;
   const topRel = segments[0] || '';
 
@@ -501,7 +596,10 @@ export function Cases() {
     setDragRel(srcRel);
   };
 
-  const fileRow = (f: CasesFile) => (
+  const fileRow = (f: CasesFile) => {
+    const prog = progOf(f);
+    const md = isMdExt(f.ext);
+    return (
     <div
       key={f.rel}
       className={`cases-row${selected.has(f.rel) ? ' is-picked' : ''}`}
@@ -525,19 +623,25 @@ export function Cases() {
       <span className="cases-main">
         <span className="cases-name">{f.name}</span>
         <span className="cases-meta">{formatSize(f.size)} · {formatRecent(f.mtime)}</span>
+        {prog && prog.total > 0 && (
+          <span className="cases-prog" title={progressText(prog)}>
+            <CaseProgressBar progress={prog} />
+            <span className="cases-prog-text">{progressText(prog)}</span>
+          </span>
+        )}
       </span>
-      <span className="cases-actions" onClick={e => e.stopPropagation()}>
-        <IconBtn title="预览" onClick={() => void openPreview(f.rel, f.name)}><Icons.eye size={12} /></IconBtn>
-        <IconBtn title="用默认应用打开" onClick={() => void openItem(f.rel)}><Icons.extern size={12} /></IconBtn>
-        <IconBtn title="在文件夹中显示" onClick={() => void revealItem(f.rel)}><Icons.folder size={12} /></IconBtn>
-        <IconBtn title="重命名" onClick={() => setDlg({ kind: 'rename', rel: f.rel, value: f.name })}>
-          <Icons.pencil size={12} />
-        </IconBtn>
-        <IconBtn title="导出这一项" onClick={() => void exportSelected([f.rel])}><Icons.download size={12} /></IconBtn>
-        <IconBtn danger title="删除（进回收站）" onClick={() => removeOne(f.rel, f.name)}><Icons.trash size={12} /></IconBtn>
+      <span className="cases-actions cases-row-actions" onClick={e => e.stopPropagation()}>
+        {md && (
+          <IconBtn title="执行用例" primary onClick={() => setRunner({ rel: f.rel, name: f.name })}>
+            <Icons.play size={15} />
+          </IconBtn>
+        )}
+        <IconBtn title="预览" onClick={() => void openPreview(f.rel, f.name)}><Icons.eye size={15} /></IconBtn>
+        <IconBtn title="更多操作" onClick={e => openMoreMenu(e, f.rel, 'file')}><Icons.more size={16} /></IconBtn>
       </span>
     </div>
-  );
+    );
+  };
 
   const dirRow = (d: CasesDir) => (
     <div
@@ -584,16 +688,11 @@ export function Cases() {
         <span className="cases-name">{d.name}</span>
         <span className="cases-meta">{d.fileCount} 个文件 · {formatRecent(d.mtime)}</span>
       </span>
-      <span className="cases-actions" onClick={e => e.stopPropagation()}>
+      <span className="cases-actions cases-row-actions" onClick={e => e.stopPropagation()}>
         <IconBtn title="打开这个文件夹" onClick={() => { if (depthOf(d.rel) <= MAX_DEPTH) void load(d.rel); }}>
-          <Icons.chevron size={12} />
+          <Icons.chevron size={15} />
         </IconBtn>
-        <IconBtn title="在文件夹中显示" onClick={() => void revealItem(d.rel)}><Icons.folder size={12} /></IconBtn>
-        <IconBtn title="重命名" onClick={() => setDlg({ kind: 'rename', rel: d.rel, value: d.name })}>
-          <Icons.pencil size={12} />
-        </IconBtn>
-        <IconBtn title="导出这个文件夹" onClick={() => void exportSelected([d.rel])}><Icons.download size={12} /></IconBtn>
-        <IconBtn danger title="删除（进回收站）" onClick={() => removeOne(d.rel, d.name)}><Icons.trash size={12} /></IconBtn>
+        <IconBtn title="更多操作" onClick={e => openMoreMenu(e, d.rel, 'dir')}><Icons.more size={16} /></IconBtn>
       </span>
     </div>
   );
@@ -617,7 +716,7 @@ export function Cases() {
         <PageHead
           icon={<Icons.folder size={16} />}
           title="用例库"
-          desc="按「系统 / 模块」收纳 xmind、Excel、Markdown 用例；双击用系统默认应用打开，应用内不编辑。注意：这里是明文目录，不像密码库那样加密"
+          desc="按「系统 / 模块」收纳 xmind、Excel、Markdown 用例；Markdown 用例可在应用内执行并记录进度，双击仍用系统默认应用打开。注意：这里是明文目录，不像密码库那样加密"
           tools={
             configured ? (
               <>
@@ -749,7 +848,9 @@ export function Cases() {
                       </React.Fragment>
                     );
                   })}
-                  <span className="cases-count">{listing?.files.length ?? 0} 个文件</span>
+                  <span className="cases-count">
+                    {listing?.files.length ?? 0} 个文件 · {progressLoading ? '…' : totalCases} 条用例
+                  </span>
                 </span>
               }
               tools={
@@ -833,11 +934,13 @@ export function Cases() {
                 {selected.size > 0 && (
                   <div className="cases-batch">
                     <span>已选 {selected.size} 项</span>
-                    <button className="btn btn-sm btn-secondary" onClick={() => void exportSelected([...selected])} disabled={busy}>
-                      <Icons.download size={12} /> 导出所选
-                    </button>
-                    <button
-                      className="btn btn-sm btn-secondary"
+                    <IconBtn title="导出所选" disabled={busy} onClick={() => void exportSelected([...selected])}>
+                      <Icons.download size={15} />
+                    </IconBtn>
+                    <IconBtn
+                      title="删除所选"
+                      danger
+                      disabled={busy}
                       onClick={() => {
                         ask({
                           title: '删除所选',
@@ -857,8 +960,8 @@ export function Cases() {
                         });
                       }}
                     >
-                      <Icons.trash size={12} /> 删除所选
-                    </button>
+                      <Icons.trash size={15} />
+                    </IconBtn>
                     <button className="btn btn-sm btn-ghost" onClick={() => setSelected(new Set())}>取消选择</button>
                   </div>
                 )}
@@ -875,8 +978,13 @@ export function Cases() {
                     />
                   ) : (
                     <>
-                      <div className="cases-hit-head">全库找到 {hits.length} 个文件</div>
-                      {hits.map(h => (
+                      <div className="cases-hit-head">
+                        全库找到 {hits.length} 个文件 · {progressLoading ? '…' : hitsTotalCases} 条用例
+                      </div>
+                      {hits.map(h => {
+                        const prog = progOf(h);
+                        const md = isMdExt(h.ext);
+                        return (
                         <div
                           key={h.rel}
                           className="cases-row cases-hit"
@@ -896,14 +1004,25 @@ export function Cases() {
                           <span className="cases-main">
                             <span className="cases-name">{h.name}</span>
                             <span className="cases-meta">{h.dir || '用例库'} · {formatSize(h.size)} · {formatRecent(h.mtime)}</span>
+                            {prog && prog.total > 0 && (
+                              <span className="cases-prog" title={progressText(prog)}>
+                                <CaseProgressBar progress={prog} />
+                                <span className="cases-prog-text">{progressText(prog)}</span>
+                              </span>
+                            )}
                           </span>
-                          <span className="cases-actions" onClick={e => e.stopPropagation()}>
-                            <IconBtn title="预览" onClick={() => void openPreview(h.rel, h.name)}><Icons.eye size={12} /></IconBtn>
-                            <IconBtn title="定位到所在目录" onClick={() => { setScope('here'); void load(h.dir); }}><Icons.folder size={12} /></IconBtn>
-                            <IconBtn title="用默认应用打开" onClick={() => void openItem(h.rel)}><Icons.extern size={12} /></IconBtn>
+                          <span className="cases-actions cases-row-actions" onClick={e => e.stopPropagation()}>
+                            {md && (
+                              <IconBtn title="执行用例" primary onClick={() => setRunner({ rel: h.rel, name: h.name })}>
+                                <Icons.play size={15} />
+                              </IconBtn>
+                            )}
+                            <IconBtn title="预览" onClick={() => void openPreview(h.rel, h.name)}><Icons.eye size={15} /></IconBtn>
+                            <IconBtn title="定位到所在目录" onClick={() => { setScope('here'); void load(h.dir); }}><Icons.folder size={15} /></IconBtn>
                           </span>
                         </div>
-                      ))}
+                        );
+                      })}
                     </>
                   )
                 ) : shownDirs.length === 0 && shownFiles.length === 0 ? (
@@ -935,10 +1054,6 @@ export function Cases() {
                     {shownFiles.map(fileRow)}
                   </>
                 )}
-              </div>
-              <div className="cases-foot">
-                <Pill tone="ok">明文目录</Pill>
-                <span className="text-sm text-muted">{root}</span>
               </div>
             </Panel>
           </div>
@@ -1071,6 +1186,65 @@ export function Cases() {
           ) : !preview?.data ? null : (() => {
             const d = preview.data;
             if (d.kind === 'markdown') {
+              const ex = preview.caseExec;
+              if (ex) {
+                const allOpen = ex.cases.length > 0 && ex.cases.every(c => expandedPreview.has(c.id));
+                return (
+                  <div className="case-preview">
+                    <div className="case-preview-head">
+                      <CaseProgressBar progress={ex.progress} />
+                      <span className="case-preview-sum">{progressText(ex.progress)}</span>
+                      <button
+                        type="button"
+                        className="case-preview-all"
+                        onClick={() => toggleAllPreviewCases(ex.cases.map(c => c.id))}
+                      >
+                        {allOpen ? '全部收起' : '全部展开'}
+                      </button>
+                    </div>
+                    <div className="case-preview-list">
+                      {ex.cases.map((c, i) => {
+                        const st: CaseExecStatus = ex.statuses[c.id]?.status || 'untested';
+                        const open = expandedPreview.has(c.id);
+                        return (
+                          <article key={c.id} className={`case-preview-item is-${st}`}>
+                            <header className="case-preview-title-row">
+                              <span className={`case-run-dot is-${st}`} aria-hidden="true">{STATUS_GLYPH[st]}</span>
+                              <span className="case-preview-idx">{i + 1}</span>
+                              <h4 className="case-preview-title">{c.title}</h4>
+                              <span className={`case-run-item-state is-${st}`}>{STATUS_LABEL[st]}</span>
+                              {c.tags.length > 0 && (
+                                <span className="case-run-tags">
+                                  {c.tags.map((t, k) => <span key={`${t}-${k}`} className="case-run-tag">{t}</span>)}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                className="case-preview-toggle"
+                                aria-expanded={open}
+                                aria-controls={`case-preview-body-${c.id}`}
+                                onClick={() => togglePreviewCase(c.id)}
+                              >
+                                <span className={`case-preview-chev${open ? ' is-open' : ''}`} aria-hidden="true">
+                                  <Icons.chevron size={12} />
+                                </span>
+                                {open ? '收起' : '展开'}
+                              </button>
+                            </header>
+                            {open && (
+                              <div id={`case-preview-body-${c.id}`} className="case-run-sections">
+                                <RunSection title="前置条件" items={c.precondition} />
+                                <RunSection title="操作步骤" items={c.steps} ordered />
+                                <RunSection title="预期结果" items={c.expected} ordered />
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              }
               return <div className="cases-md">{renderMarkdown(d.text)}</div>;
             }
             if (d.kind === 'text') {
@@ -1147,25 +1321,16 @@ export function Cases() {
           })()}
         </Modal>
 
+        {runner && (
+          <CaseRunModal
+            rel={runner.rel}
+            name={runner.name}
+            onClose={() => { setRunner(null); void load(rel); }}
+          />
+        )}
+
         {confirmNode}
       </Page>
     </div>
   );
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
