@@ -211,8 +211,9 @@ export function CaseRunModal({ rel, name, onClose }: Props) {
             <div className="case-run-empty">
               <p className="case-run-empty-title">这个文件里没有识别到可执行的用例</p>
               <p className="text-sm text-muted">
-                支持两种写法：XMind 导入的 Markdown（带标签的标题，下面挂「- 前置： / - 操作： / - 预期：」），
-                或手写的「[标签][标签]名称」加「前置条件 / 操作步骤 / 预期结果」。改好文件后点「重新解析」。
+                支持 Markdown：XMind 导入的 Markdown（带标签的标题，下面挂「- 前置： / - 操作： / - 预期：」），
+                或手写的「[标签][标签]名称」加「前置条件 / 操作步骤 / 预期结果」；
+                也支持 XMind 文件：用例主题下挂「前置条件 / 操作步骤 / 预期结果」分支。改好文件后点「重新解析」。
               </p>
               <pre className="case-run-sample">{FORMAT_SAMPLE}</pre>
             </div>

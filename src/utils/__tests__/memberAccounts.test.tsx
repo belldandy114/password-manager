@@ -209,6 +209,56 @@ describe('成员账号：写入纯函数', () => {
   });
 });
 
+describe('成员账号：包含网址主账号与全部其他账号', () => {
+  const PRIMARY_ENTRY = entry({
+    id: 'e-p', name: '主账号系统', envType: 'testing',
+    username: 'primary@x', password: 'Prim1!', notes: '主账号备注',
+    accounts: [{ id: 'acc-p1', role: '只读', username: 'viewer@x', password: 'View1!' }],
+  });
+
+  it('flattenMemberAccounts 同时摊平主账号（标记为主账号）与其他角色账号', () => {
+    const rows = flattenMemberAccounts([PRIMARY_ENTRY]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      id: 'primary:e-p', role: '主账号', username: 'primary@x', password: 'Prim1!',
+      note: '主账号备注', entryId: 'e-p', entryName: '主账号系统', source: 'primary',
+    });
+    expect(rows[1]).toMatchObject({ id: 'acc-p1', role: '只读', source: 'other' });
+  });
+
+  it('只有用户名或密码之一的条目也展示主账号；两者都为空的条目不产生空行', () => {
+    const one = entry({ id: 'e-u', name: '仅账号', username: 'only-user' });
+    const empty = entry({ id: 'e-z', name: '空主账号', accounts: [] });
+    const rows = flattenMemberAccounts([one, empty]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 'primary:e-u', username: 'only-user', password: '' });
+  });
+
+  it('upsertAccount 对主账号 id 写回 entry 顶层 username/password/notes，不追加到 accounts', () => {
+    const next = upsertAccount(PRIMARY_ENTRY, {
+      id: 'primary:e-p', role: '主账号', username: 'new-primary@x', password: 'N3w!', note: '新备注',
+    });
+    expect(next.username).toBe('new-primary@x');
+    expect(next.password).toBe('N3w!');
+    expect(next.notes).toBe('新备注');
+    expect(next.accounts).toEqual(PRIMARY_ENTRY.accounts);
+  });
+
+  it('渲染时主账号与其他账号都在表格里，主账号行不可删除', () => {
+    useStore.setState({ entries: [PRIMARY_ENTRY] });
+    const { container } = render(<Harness />);
+    const rows = ROWS(container);
+    expect(rows).toHaveLength(2);
+    expect(rows.map(r => (r.textContent || ''))).toEqual([
+      expect.stringContaining('primary@x'),
+      expect.stringContaining('viewer@x'),
+    ]);
+    const mainRow = rows.find(r => (r.textContent || '').includes('primary@x'))!;
+    expect(mainRow.textContent).toContain('主账号');
+    expect((within(mainRow).getByRole('button', { name: '删除' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
 /* ============================ B. 渲染 ============================ */
 
 describe('顶部 tab：成员账号排在所有网址之后', () => {

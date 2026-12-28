@@ -318,7 +318,7 @@ input[type='radio']:not(.switch input):checked::after {
    理由：min-height 永远压过 height，这条是死声明（实测全站按钮高度 = {34}）；
    留着会让下次改 --d-control-h 的人以为 .btn-sm 会跟着矮 6px。高度统一由
    redesign.css 的 `.btn, .btn-sm, … { min-height: var(--d-control-h) }` 两处提供。 */
-.btn-sm { padding: 0 10px; font-size: var(--fs-sm); font-weight: 500; }
+.btn-sm { font-size: var(--fs-sm); font-weight: 500; }
 .btn-lg { height: calc(var(--d-control-h) + 8px); padding: 0 20px; font-size: var(--fs-md); font-weight: 500; }
 /* 按钮里的图标跟着文字走，别比字大一圈 */
 .btn svg { width: 13px; height: 13px; flex: none; }
@@ -338,29 +338,22 @@ input[type='radio']:not(.switch input):checked::after {
   box-shadow: none;
 }
 .btn-primary:hover {
-  background: color-mix(in srgb, var(--accent) 66%, var(--accent-mix-ink));
   box-shadow: none;
   transform: none;
 }
 .btn-primary:active { transform: none; box-shadow: none; }
 
 .btn-secondary {
-  background: var(--surface-2);
-  color: var(--text-1);
   border: 1px solid var(--line-strong);
 }
-.btn-secondary:hover { background: var(--surface-3); border-color: var(--line-strong); color: var(--text-1); }
 .btn-secondary:active { background: var(--surface-3); }
 
 .btn-danger {
-  background: color-mix(in srgb, var(--bad) 80%, var(--danger-mix-ink));
-  color: #fdf3f2;
   box-shadow: none;
 }
-.btn-danger:hover { background: color-mix(in srgb, var(--bad) 92%, var(--danger-mix-ink)); box-shadow: none; transform: none; }
+.btn-danger:hover { box-shadow: none; transform: none; }
 .btn-danger:active { transform: none; }
 
-.btn-ghost { background: transparent; color: var(--text-2); }
 .btn-ghost:hover { background: var(--surface-3); color: var(--text-1); }
 
 /* 工具栏「新增」按钮与主按钮同款处理 */
@@ -1439,4 +1432,3 @@ button { font-family: inherit; }
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
-

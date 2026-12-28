@@ -15,6 +15,12 @@ export interface ParsedCase {
 export function parseCaseMarkdown(text: string): ParsedCase[];
 export function applyStatusMarks(text: string, items: { line?: number; status?: string }[]): string;
 export function stripStatusMark(s: string): string;
+export const SECTION_KEYS: Record<string, 'precondition' | 'steps' | 'expected'>;
+export function cleanTitleText(s: string): string;
+export function parseTagLine(text: string): { title: string; tags: string[] } | null;
+export function matchSectionHeader(rawLine: string): { key: 'precondition' | 'steps' | 'expected'; rest: string } | null;
+export function cleanItem(rawLine: string): string;
+export function splitInlineItems(text: string): string[];
 export function normalizeTitle(title: string): string;
 export function makeCaseId(title: string, occurrence: number): string;
 export function fnv1a32(str: string): string;

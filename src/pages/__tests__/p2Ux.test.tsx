@@ -204,6 +204,18 @@ describe('P2-2 侧栏分组 tab（2026-12-15 替代折叠记忆）', () => {
     expect(selected()).toBe('测试'); // 手点优先，路由不再拉走
     expect(JSON.parse(localStorage.getItem('pm.sidebar.collapsed') || '{}')).toEqual({ 测试工作: true });
   });
+
+  it('从首页跳转到其他分组页面时，侧栏分组跟着路由切换（不被残留的手点分组压住）', () => {
+    const { rerender } = render(<Sidebar {...sidebarProps} currentPage="home" />);
+    fireEvent.click(tabs()[1]); // 先手点「测试」浏览
+    expect(selected()).toBe('测试');
+    rerender(<Sidebar {...sidebarProps} currentPage="passwordManager" />);
+    expect(selected()).toBe('网址');
+    expect(navLabels()).toEqual(['网址管理', '环境矩阵']);
+    rerender(<Sidebar {...sidebarProps} currentPage="cases" />);
+    expect(selected()).toBe('测试');
+    expect(navLabels()).toContain('用例库');
+  });
 });
 
 /* ========================= 3. 合并页记住上次页签 ========================== */

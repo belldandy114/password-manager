@@ -32,7 +32,9 @@ export function BackgroundLayer() {
   // 效果参数同步到 <html>（data-bg + 三个 CSS 变量）
   useEffect(() => {
     applyBackground({
-      present: !!url,
+      // 全站默认走玻璃语言：没有自定义图片时由 .app-bg-ambient 提供氛围背景，
+      // 但仍保持 data-bg='image' 让所有 --glass-* 规则生效（输入框/下拉/面板一致）。
+      present: true,
       opacity: settings.backgroundOpacity,
       blur: settings.backgroundBlur,
       dim: settings.backgroundDim,
@@ -59,12 +61,16 @@ export function BackgroundLayer() {
     return () => { alive = false; };
   }, [url, settings.backgroundAutoAccent, settings.backgroundAccent, updateSettings]);
 
-  if (!url) return null;
   return (
     <div className="app-bg" aria-hidden>
-      <img className="app-bg-img" src={url} alt="" draggable={false} />
-      <div className="app-bg-dim" />
+      {url ? (
+        <>
+          <img className="app-bg-img" src={url} alt="" draggable={false} />
+          <div className="app-bg-dim" />
+        </>
+      ) : (
+        <div className="app-bg-ambient" />
+      )}
     </div>
   );
 }
-

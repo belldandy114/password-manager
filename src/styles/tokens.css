@@ -202,18 +202,18 @@
      否则亮背景图会把深色界面冲淡；浅色主题够透才看得见图。
      下面 :root 是**深色**那套，浅色在 [data-theme='light'] 覆盖 ——
      与上面 semantic token 的写法完全一致（data-theme 只有 dark/light 两个值）。 */
-  --glass-card: color-mix(in srgb, var(--surface-2) 52%, transparent);      /* 卡片 / 面板容器 */
-  --glass-side: color-mix(in srgb, var(--surface-1) 52%, transparent);      /* 侧栏 / 工具条 / 表头 / 条状块 */
-  --glass-overlay: color-mix(in srgb, var(--surface-2) 94%, transparent);   /* 浮层菜单（几乎不透明，才分得清边界） */
-  --glass-modal: color-mix(in srgb, var(--surface-2) 90%, transparent);     /* 模态框 */
-  --glass-input: color-mix(in srgb, var(--input-bg) 56%, transparent);      /* 输入 / 下拉 / 触发器 */
-  --glass-input-soft: color-mix(in srgb, var(--input-bg) 54%, transparent); /* 结果区 / 日志区 / 目录条 */
-  --glass-inset: color-mix(in srgb, var(--surface-inset) 66%, transparent); /* 内嵌小块（统计卡 / KPI / chip） */
-  --glass-control: color-mix(in srgb, var(--surface-2) 64%, transparent);   /* 次级按钮 / 图标按钮 / 页签 */
-  --glass-control-hover: color-mix(in srgb, var(--surface-3) 62%, transparent); /* 次级按钮 hover */
-  --glass-hover: color-mix(in srgb, var(--surface-3) 52%, transparent);     /* 导航 hover */
+  --glass-card: color-mix(in srgb, var(--surface-2) 44%, transparent);      /* 卡片 / 面板容器 */
+  --glass-side: color-mix(in srgb, var(--surface-1) 44%, transparent);      /* 侧栏 / 工具条 / 表头 / 条状块 */
+  --glass-overlay: color-mix(in srgb, var(--surface-2) 78%, transparent);   /* 浮层菜单 */
+  --glass-modal: color-mix(in srgb, var(--surface-2) 78%, transparent);     /* 模态框 */
+  --glass-input: color-mix(in srgb, var(--input-bg) 42%, transparent);      /* 输入 / 下拉 / 触发器 */
+  --glass-input-soft: color-mix(in srgb, var(--input-bg) 38%, transparent); /* 结果区 / 日志区 / 目录条 */
+  --glass-inset: color-mix(in srgb, var(--surface-inset) 54%, transparent); /* 内嵌小块（统计卡 / KPI / chip） */
+  --glass-control: color-mix(in srgb, var(--surface-2) 50%, transparent);   /* 次级按钮 / 图标按钮 / 页签 */
+  --glass-control-hover: color-mix(in srgb, var(--surface-3) 48%, transparent); /* 次级按钮 hover */
+  --glass-hover: color-mix(in srgb, var(--surface-3) 42%, transparent);     /* 导航 hover */
   --glass-active: color-mix(in srgb, var(--accent-soft) 70%, transparent);  /* 导航选中 */
-  --glass-canvas: color-mix(in srgb, var(--surface-0) 10%, transparent);    /* 内容区薄底（兜文字可读性） */
+  --glass-canvas: color-mix(in srgb, var(--surface-0) 6%, transparent);     /* 内容区薄底（兜文字可读性） */
 
   /* 毛玻璃强度：与上面成对使用，别在规则里写 px */
   --glass-blur-card: 12px;
@@ -293,12 +293,17 @@
 
   /* 玻璃层浅色那套：白色 surface 本来就亮，多让一点背景图透出来（52% → 40%）。
      浮层 / 模态 / 导航态不随主题变（浅色已经够透，再降就看不清边界）。 */
-  --glass-card: color-mix(in srgb, var(--surface-2) 40%, transparent);
-  --glass-side: color-mix(in srgb, var(--surface-1) 40%, transparent);
-  --glass-input: color-mix(in srgb, var(--input-bg) 45%, transparent);
-  --glass-input-soft: color-mix(in srgb, var(--input-bg) 42%, transparent);
-  --glass-inset: color-mix(in srgb, var(--surface-inset) 55%, transparent);
-  --glass-control: color-mix(in srgb, var(--surface-2) 52%, transparent);
+  --glass-card: color-mix(in srgb, var(--surface-2) 34%, transparent);
+  --glass-side: color-mix(in srgb, var(--surface-1) 32%, transparent);
+  --glass-overlay: color-mix(in srgb, var(--surface-2) 82%, transparent);
+  --glass-modal: color-mix(in srgb, var(--surface-2) 80%, transparent);
+  --glass-input: color-mix(in srgb, var(--input-bg) 32%, transparent);
+  --glass-input-soft: color-mix(in srgb, var(--input-bg) 28%, transparent);
+  --glass-inset: color-mix(in srgb, var(--surface-inset) 44%, transparent);
+  --glass-control: color-mix(in srgb, var(--surface-2) 40%, transparent);
+  --glass-control-hover: color-mix(in srgb, var(--surface-3) 38%, transparent);
+  --glass-hover: color-mix(in srgb, var(--surface-3) 38%, transparent);
+  --glass-canvas: color-mix(in srgb, var(--surface-0) 8%, transparent);
 
   /* 浅色下徽标改成「浅底+深字」，对比度都过 AA；表格形态用实色底+白字，
      因为浅底深字放在斑马纹表格里会看不出边界。 */

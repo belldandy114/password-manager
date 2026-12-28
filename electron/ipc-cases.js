@@ -15,9 +15,9 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { ipcMain, shell, dialog } = require('electron');
 const { CASE_EXTS, safeName, resolveInside, uniqueName, canMoveInto } = require('./cases-paths');
 const { CASE_MD_MAX_BYTES, parseCaseMarkdown, applyStatusMarks } = require('./case-md');
+const { CASE_XMIND_MAX_BYTES, parseCaseXmindBuffer } = require('./case-xmind');
 const {
   emptyExecStore, sanitizeExecStore, setCaseStatus, resetFile,
   remapExecPath, removeExecPath, hasExecPath, progressOf,
@@ -26,7 +26,12 @@ const {
 /** 列表里不展示的系统垃圾文件 */
 const IGNORED = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
 
+/** @param {any} [deps] */
 function registerCasesIpc(deps = {}) {
+  const electronPkg = require('electron');
+  const ipcMain = /** @type {import('electron').IpcMain} */ (deps.ipcMain || electronPkg.ipcMain);
+  const shell = /** @type {import('electron').Shell} */ (deps.shell || electronPkg.shell);
+  const dialog = /** @type {import('electron').Dialog} */ (deps.dialog || electronPkg.dialog);
   const getWindow = typeof deps.getWindow === 'function' ? deps.getWindow : () => null;
   const dataDir = String(deps.dataDir || '');
   const atomicWrite = typeof deps.writeFileAtomic === 'function' ? deps.writeFileAtomic : null;
@@ -34,26 +39,30 @@ function registerCasesIpc(deps = {}) {
   const configFile = path.join(dataDir, 'cases.json');
   const execFile = path.join(dataDir, 'cases-exec.json');
 
-  /* ---------------- 用例执行：Markdown 解析缓存 + 状态存取 ---------------- */
+  /* ---------------- 用例执行：Markdown / XMind 解析缓存 + 状态存取 ---------------- */
 
-  /** 仅 .md / .markdown 参与应用内执行 */
-  const isCaseMd = (nameOrExt) => {
-    const ext = String(nameOrExt || '').toLowerCase();
-    return ext === '.md' || ext === '.markdown' || ext.endsWith('.md') || ext.endsWith('.markdown');
+  const isMdExt = (ext) => ext === '.md' || ext === '.markdown';
+  const isXmindExt = (ext) => ext === '.xmind';
+  /** 参与应用内执行的用例文件类型：Markdown + XMind */
+  const isCaseExecExt = (ext) => isMdExt(ext) || isXmindExt(ext);
+  const maxCaseBytesOf = (ext) => (isXmindExt(ext) ? CASE_XMIND_MAX_BYTES : CASE_MD_MAX_BYTES);
+  const parseCasesFromBuffer = async (buf, ext) => {
+    if (isXmindExt(ext)) return parseCaseXmindBuffer(buf);
+    const { decodeTextBuffer } = require('./text-encoding');
+    return parseCaseMarkdown(decodeTextBuffer(buf).text);
   };
 
   /** 解析缓存：按绝对路径存，mtimeMs + size 变了才重读；上限 500 条防无限增长 */
   const parsedCache = new Map();
-  const casesOfFile = (full, st, ext) => {
-    if (!ext || (ext !== '.md' && ext !== '.markdown')) return [];
-    if (st.size > CASE_MD_MAX_BYTES) return [];
+  const casesOfFile = async (full, st, ext) => {
+    if (!isCaseExecExt(ext)) return [];
+    if (st.size > maxCaseBytesOf(ext)) return [];
     const hit = parsedCache.get(full);
     if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.cases;
     let cases = [];
     try {
-      const { decodeTextBuffer } = require('./text-encoding');
-      const { text } = decodeTextBuffer(fs.readFileSync(full));
-      cases = parseCaseMarkdown(text);
+      const buf = await fs.promises.readFile(full);
+      cases = await parseCasesFromBuffer(buf, ext);
     } catch { cases = []; }
     if (parsedCache.size > 500) parsedCache.clear();
     parsedCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, cases });
@@ -106,9 +115,9 @@ function registerCasesIpc(deps = {}) {
     if (!fs.existsSync(target)) return { error: '文件不存在' };
     let st;
     try { st = fs.statSync(target); } catch (e) { return { error: e.message }; }
-    if (!st.isFile()) return { error: '只能对 Markdown 用例文件执行' };
+    if (!st.isFile()) return { error: '只能对 Markdown / XMind 用例文件执行' };
     const ext = path.extname(target).toLowerCase();
-    if (!isCaseMd(ext)) return { error: '仅支持 .md / .markdown 用例文件' };
+    if (!isCaseExecExt(ext)) return { error: '仅支持 .md / .markdown / .xmind 用例文件' };
     return { cfg, full: target, rel: toPosixRel(cfg.root, target), st, ext };
   };
 
@@ -121,9 +130,9 @@ function registerCasesIpc(deps = {}) {
     return hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size ? hit.cases : undefined;
   };
 
-  /** 某文件当前进度：没解析出用例时返回 undefined（列表里不显示进度块） */
-  const progressForFile = (rel, full, st, ext, cachedOnly = false) => {
-    const cases = cachedOnly ? cachedCasesOfFile(full, st) : casesOfFile(full, st, ext);
+  /** 某文件当前进度（只查解析缓存）：没解析出用例时返回 undefined（列表里不显示进度块） */
+  const progressForFile = (rel, full, st) => {
+    const cases = cachedCasesOfFile(full, st);
     if (!cases || !cases.length) return undefined;
     try {
       return progressOf(cases, loadExec().files[rel]);
@@ -166,6 +175,8 @@ function registerCasesIpc(deps = {}) {
    * 写回失败会抛错，调用方据此不保存本次状态（避免界面显示已保存但文件没写上）。
    */
   const writeMarksToCaseFile = (info, cases, fileRecords) => {
+    // XMind 是二进制归档，状态只落 cases-exec.json；只有 Markdown 源文件支持行内圆点回写
+    if (!isMdExt(info.ext)) return;
     const buf = fs.readFileSync(info.full);
     const { decodeTextBuffer } = require('./text-encoding');
     const { text, encoding } = decodeTextBuffer(buf);
@@ -331,8 +342,8 @@ function registerCasesIpc(deps = {}) {
           dirs.push({ name: e.name, rel: childRel, mtime: st.mtime.toISOString(), fileCount: count, dirCount: subDirs });
         } else {
           const ext = path.extname(e.name).toLowerCase();
-          // Markdown 用例：只带缓存命中的进度（不阻塞目录列表）；未命中的由 cases:progress 后台补
-          const prog = progressForFile(childRel, full, st, ext, true);
+          // 可执行用例：只带缓存命中的进度（不阻塞目录列表）；未命中的由 cases:progress 后台补
+          const prog = progressForFile(childRel, full, st);
           files.push({
             name: e.name,
             rel: childRel,
@@ -742,7 +753,7 @@ function registerCasesIpc(deps = {}) {
           let st = null;
           try { st = fs.statSync(full); } catch { /* 忽略 */ }
           const ext = path.extname(e.name).toLowerCase();
-          const prog = st ? progressForFile(childRel, full, st, ext, true) : undefined;
+          const prog = st ? progressForFile(childRel, full, st) : undefined;
           hits.push({
             name: e.name,
             rel: childRel,
@@ -785,16 +796,14 @@ function registerCasesIpc(deps = {}) {
           const { target, error } = resolveInside(cfg.root, rel);
           if (error) continue;
           const ext = path.extname(target).toLowerCase();
-          if (ext !== '.md' && ext !== '.markdown') continue;
+          if (!isCaseExecExt(ext)) continue;
           try {
             const st = await fs.promises.stat(target);
-            if (!st.isFile() || st.size > CASE_MD_MAX_BYTES) continue;
+            if (!st.isFile() || st.size > maxCaseBytesOf(ext)) continue;
             let cases = cachedCasesOfFile(target, st);
             if (!cases) {
-              const { decodeTextBuffer } = require('./text-encoding');
               const buf = await fs.promises.readFile(target);
-              const { text } = decodeTextBuffer(buf);
-              cases = parseCaseMarkdown(text);
+              cases = await parseCasesFromBuffer(buf, ext);
               if (parsedCache.size > 500) parsedCache.clear();
               parsedCache.set(target, { mtimeMs: st.mtimeMs, size: st.size, cases });
             }
@@ -816,7 +825,7 @@ function registerCasesIpc(deps = {}) {
     try {
       const info = openCaseFile(rel);
       if (info.error) return { success: false, error: info.error };
-      const cases = casesOfFile(info.full, info.st, info.ext);
+      const cases = await casesOfFile(info.full, info.st, info.ext);
       const recs = loadExec().files[info.rel] || {};
       const statuses = {};
       for (const c of cases) {
@@ -842,7 +851,7 @@ function registerCasesIpc(deps = {}) {
       }
       const info = openCaseFile(rel);
       if (info.error) return { success: false, error: info.error };
-      const cases = casesOfFile(info.full, info.st, info.ext);
+      const cases = await casesOfFile(info.full, info.st, info.ext);
       if (!cases.some(c => c.id === caseId)) {
         return { success: false, error: '用例不存在或文件已变更，请重新解析后再试' };
       }
@@ -867,7 +876,7 @@ function registerCasesIpc(deps = {}) {
     try {
       const info = openCaseFile(rel);
       if (info.error) return { success: false, error: info.error };
-      const cases = casesOfFile(info.full, info.st, info.ext);
+      const cases = await casesOfFile(info.full, info.st, info.ext);
       const hadRecords = hasExecPath(loadExec(), info.rel);
       const next = resetFile(loadExec(), info.rel);
       // 清掉源文件里的状态标记；写失败则保留原状态记录

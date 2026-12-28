@@ -28,15 +28,43 @@ export interface MemberAccountRow extends EntryAccount {
   entryId: string;
   entryName: string;
   envType: string;
+  /** primary = 网址条目顶层的 username/password；other = entry.accounts 里的角色账号 */
+  source: 'primary' | 'other';
 }
 
-/** 聚合：所有条目的 accounts 摊平成表格行（契约 §3.2 的 flatMap 口径） */
+/** 主账号行的固定 id 前缀：与 entry.accounts 的 acc-* id 空间隔离，避免同 id 串行 */
+export const PRIMARY_ACCOUNT_PREFIX = 'primary:';
+export const PRIMARY_ACCOUNT_ROLE = '主账号';
+export function primaryAccountId(entryId: string): string {
+  return `${PRIMARY_ACCOUNT_PREFIX}${entryId}`;
+}
+export function isPrimaryAccountId(id: string): boolean {
+  return String(id || '').startsWith(PRIMARY_ACCOUNT_PREFIX);
+}
+
+/**
+ * 聚合：每个网址只取一份账号——顶层 username/password 作为「主账号」行（两者都为空时不占行），
+ * 再把 entry.accounts 里的其他角色账号逐条摊平。仍然不存副本，读的是同一份 entry。
+ */
 export function flattenMemberAccounts(entries: PasswordEntry[] | null | undefined): MemberAccountRow[] {
   if (!Array.isArray(entries)) return [];
   const out: MemberAccountRow[] = [];
   for (const e of entries) {
+    if (String(e.username || '').trim() || String(e.password || '').trim()) {
+      out.push({
+        id: primaryAccountId(e.id),
+        role: PRIMARY_ACCOUNT_ROLE,
+        username: e.username || '',
+        password: e.password || '',
+        note: e.notes || '',
+        entryId: e.id,
+        entryName: e.name,
+        envType: e.envType,
+        source: 'primary',
+      });
+    }
     for (const a of e.accounts || []) {
-      out.push({ ...a, entryId: e.id, entryName: e.name, envType: e.envType });
+      out.push({ ...a, entryId: e.id, entryName: e.name, envType: e.envType, source: 'other' });
     }
   }
   return out;
@@ -60,12 +88,21 @@ export function filterMemberAccounts(
 export function sortMemberAccounts(rows: MemberAccountRow[]): MemberAccountRow[] {
   return [...rows].sort((a, b) => (
     String(a.entryName || '').localeCompare(String(b.entryName || ''), 'zh')
+    || (a.source === b.source ? 0 : (a.source === 'primary' ? -1 : 1))
     || String(a.role || '').localeCompare(String(b.role || ''), 'zh')
   ));
 }
 
 /** 写入：同 id 原位替换，新 id 追加到尾部；返回新对象，不改入参 */
 export function upsertAccount(entry: PasswordEntry, account: EntryAccount): PasswordEntry {
+  if (account.id === primaryAccountId(entry.id)) {
+    return {
+      ...entry,
+      username: account.username,
+      password: account.password,
+      notes: account.note !== undefined ? account.note : entry.notes,
+    };
+  }
   const prev = entry.accounts || [];
   const hit = prev.some(a => a.id === account.id);
   return {
@@ -76,6 +113,9 @@ export function upsertAccount(entry: PasswordEntry, account: EntryAccount): Pass
 
 /** 删除：只摘掉匹配 id 的那个账号；返回新对象，不改入参 */
 export function removeAccount(entry: PasswordEntry, accountId: string): PasswordEntry {
+  if (accountId === primaryAccountId(entry.id)) {
+    return { ...entry, username: '', password: '' };
+  }
   return { ...entry, accounts: (entry.accounts || []).filter(a => a.id !== accountId) };
 }
 
@@ -201,6 +241,7 @@ export function MemberAccountsTab({
   };
 
   const draftEntry = draft ? entryOf(draft.entryId) : null;
+  const draftIsPrimary = !!draft && draft.account.id === primaryAccountId(draft.entryId);
 
   return (
     <div className="mem-acc">
@@ -254,6 +295,7 @@ export function MemberAccountsTab({
             {rows.map((row) => {
               const role = row.role || '未填角色';
               const visible = shown.has(row.id);
+              const isPrimary = row.source === 'primary';
               return (
                 <tr key={`${row.entryId}:${row.id}`}>
                   <td>
@@ -304,6 +346,8 @@ export function MemberAccountsTab({
                       type="button"
                       className="btn btn-ghost btn-sm"
                       aria-label="删除"
+                      disabled={isPrimary}
+                      title={isPrimary ? '主账号随网址维护，请在「所有网址」中编辑或删除该网址' : `删除 ${role}`}
                       onClick={() => askDelete(row)}
                     ><Icons.trash size={12} /> 删除</button>
                   </td>
@@ -317,7 +361,7 @@ export function MemberAccountsTab({
       <Modal
         open={!!draft}
         onClose={() => setDraft(null)}
-        title={draft?.isNew ? '新增成员账号' : '编辑成员账号'}
+        title={draft?.isNew ? '新增成员账号' : (draftIsPrimary ? '编辑主账号' : '编辑成员账号')}
         footer={
           <>
             <button type="button" className="btn btn-secondary" onClick={() => setDraft(null)}>取消</button>
@@ -334,12 +378,21 @@ export function MemberAccountsTab({
           <>
             <div className="form-group">
               <label>所属网址 *</label>
-              <EntryPicker
-                options={entryOptions}
-                value={draft.entryId}
-                onChange={id => patchDraft({ entryId: id })}
-              />
-              <div className="input-hint">账号属于某一条网址；改这里等于把它挂到另一个条目上</div>
+              {draftIsPrimary ? (
+                <>
+                  <input type="text" aria-label="所属网址" value={draftEntry?.name || ''} disabled readOnly />
+                  <div className="input-hint">主账号属于网址本身，所属网址不可在这里更改</div>
+                </>
+              ) : (
+                <>
+                  <EntryPicker
+                    options={entryOptions}
+                    value={draft.entryId}
+                    onChange={id => patchDraft({ entryId: id })}
+                  />
+                  <div className="input-hint">账号属于某一条网址；改这里等于把它挂到另一个条目上</div>
+                </>
+              )}
             </div>
             <div className="form-group">
               <label>角色</label>
@@ -349,6 +402,7 @@ export function MemberAccountsTab({
                 value={draft.account.role}
                 onChange={e => patchDraft({ role: e.target.value })}
                 placeholder="管理员 / 普通用户 / 只读"
+                disabled={draftIsPrimary}
               />
             </div>
             <div className="form-group">

@@ -395,6 +395,17 @@ export function Home() {
   const todoAllEmpty = bugList.length === 0 && downEnvs.length === 0 && failedSets.length === 0;
   /** 整板都空（连密码库条目和笔记都没有）：左栏「最近改动」、右栏「最近记录」也只剩一行空提示，一起收进合并空态 */
   const boardAllEmpty = todoAllEmpty && recentEntries.length === 0 && realNotes.length === 0;
+  /** 首页顶部概览条：一句结论 + 数字摘要 + 最常用入口，避免一上来就是一排同权重面板 */
+  const heroPending = bugStats.total + downEnvs.length + failedSets.length + (backupStale ? 1 : 0);
+  const heroTitle = heroPending > 0
+    ? `今天有 ${heroPending} 项需要处理`
+    : '今天状态平稳，可以专注手头的活';
+  const heroSub = [
+    `未关闭缺陷 ${bugStats.total}`,
+    `不可达环境 ${downEnvs.length}`,
+    `回归失败 ${failedSets.length}`,
+    backupDays === null ? '尚未备份' : `距上次备份 ${backupDays} 天`,
+  ].join(' · ');
   const todoEmpty = todoAllEmpty
     ? todoEmptyGuide({
       bugFetched: bugs.length > 0,
@@ -419,6 +430,31 @@ export function Home() {
             </button>
           }
         />
+
+        <section className="home-hero" aria-label="今日概览">
+          <div className="home-hero-copy">
+            <div className="home-hero-kicker">
+              <span className="home-hero-pulse" aria-hidden="true" />
+              今日工作台
+            </div>
+            <h3 className="home-hero-title">{heroTitle}</h3>
+            <p className="home-hero-sub">{heroSub}</p>
+          </div>
+          <div className="home-hero-actions" aria-label="常用入口">
+            <button type="button" className="home-hero-action is-primary" onClick={() => go('passwordManager')}>
+              <Icons.key size={15} /><span>网址管理</span>
+            </button>
+            <button type="button" className="home-hero-action" onClick={() => go('cases')}>
+              <Icons.folder size={15} /><span>用例库</span>
+            </button>
+            <button type="button" className="home-hero-action" onClick={() => go('dataGenerator')}>
+              <Icons.db size={15} /><span>造测试数据</span>
+            </button>
+            <button type="button" className="home-hero-action" onClick={() => go('toolbox')}>
+              <Icons.tool size={15} /><span>工具箱</span>
+            </button>
+          </div>
+        </section>
 
         <div className="home-layout">
           {/* ================= 左栏：需要动手的清单 ================= */}
@@ -761,7 +797,6 @@ export function Home() {
     </div>
   );
 }
-
 
 
 

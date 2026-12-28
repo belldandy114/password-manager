@@ -21,8 +21,9 @@ import { CaseProgressBar, progressText } from '../components/CaseProgressBar';
  * 定位：**文件管家**。用例文件由 xmind / Excel / Markdown 编辑，这里只负责
  * 「按系统/模块收纳 → 双击交给系统默认应用 → 需要时导出」。
  *
- * 刻意不做的事：不解析 xmind/csv 二进制、不做富文本编辑器 ——
- * 只在应用内解析 Markdown 用例（XMind 导入的 Markdown 与手写格式），用于执行打点。
+ * 刻意不做的事：编辑 xmind/csv 内容、不做富文本编辑器 ——
+ * 应用内解析 Markdown 与 XMind 用例（content.json / content.xml），用于执行打点；
+ * XMind 进度只记在应用内，不改二进制源文件。
  */
 
 const MAX_DEPTH = 2; // Test_Cases/<系统>/<模块>，再深就成文件管理器了
@@ -36,12 +37,12 @@ function extLabel(ext: string): string {
   return e.length > 4 ? e.slice(0, 4) : e;
 }
 
-/** 仅 Markdown 用例支持应用内执行 */
-const isMdExt = (ext: string) => ext === '.md' || ext === '.markdown';
-/** 按文件路径判断是否 Markdown（后台补进度时拿到的是 rel 而不是 ext） */
-const isMdRel = (rel: string) => {
+/** 支持应用内执行的用例类型：Markdown + XMind */
+const isExecExt = (ext: string) => ext === '.md' || ext === '.markdown' || ext === '.xmind';
+/** 按文件路径判断是否可执行用例（后台补进度时拿到的是 rel 而不是 ext） */
+const isExecRel = (rel: string) => {
   const low = rel.toLowerCase();
-  return low.endsWith('.md') || low.endsWith('.markdown');
+  return low.endsWith('.md') || low.endsWith('.markdown') || low.endsWith('.xmind');
 };
 
 export function Cases() {
@@ -81,9 +82,9 @@ export function Cases() {
   const [previewSheet, setPreviewSheet] = useState(0);
   /** 预览里哪些用例已展开（默认全部收起，点「展开」才显示三段内容） */
   const [expandedPreview, setExpandedPreview] = useState<Set<string>>(new Set());
-  /** 执行用例弹窗：当前打开的 Markdown 用例文件 */
+  /** 执行用例弹窗：当前打开的 Markdown / XMind 用例文件 */
   const [runner, setRunner] = useState<{ rel: string; name: string } | null>(null);
-  /** 后台补齐的 Markdown 用例进度（rel → 进度）：目录列表不再等解析，先出文件再逐个补进度 */
+  /** 后台补齐的可执行用例进度（rel → 进度）：目录列表不再等解析，先出文件再逐个补进度 */
   const [progressMap, setProgressMap] = useState<Record<string, CaseProgress>>({});
   const [progressLoading, setProgressLoading] = useState(false);
   const progressSeq = useRef(0);
@@ -100,7 +101,7 @@ export function Cases() {
    * 用序号守卫：期间切了目录/改了搜索词，旧请求的结果直接丢弃。
    */
   const loadProgress = useCallback(async (targetRels: string[]) => {
-    const mdRels = [...new Set(targetRels.filter(isMdRel))];
+    const mdRels = [...new Set(targetRels.filter(isExecRel))];
     const seq = ++progressSeq.current;
     if (!mdRels.length) { setProgressLoading(false); return; }
     setProgressLoading(true);
@@ -207,7 +208,7 @@ export function Cases() {
     if (!r.ok) { setPreview({ rel: targetRel, name: label, data: null, loading: false, err: r.error }); return; }
     const data = r.data as CasesPreview;
     let caseExec: CasesExecGetResult | null = null;
-    if (data.kind === 'markdown' && isMdRel(targetRel)) {
+    if (data.kind === 'markdown' && isExecRel(targetRel)) {
       const ex = await callIpc<CasesExecGetResult>(() => window.electronAPI.casesExecGet(targetRel));
       if (ex.ok && ex.data && ex.data.cases.length > 0) caseExec = ex.data;
     }
@@ -598,7 +599,7 @@ export function Cases() {
 
   const fileRow = (f: CasesFile) => {
     const prog = progOf(f);
-    const md = isMdExt(f.ext);
+    const md = isExecExt(f.ext);
     return (
     <div
       key={f.rel}
@@ -716,7 +717,7 @@ export function Cases() {
         <PageHead
           icon={<Icons.folder size={16} />}
           title="用例库"
-          desc="按「系统 / 模块」收纳 xmind、Excel、Markdown 用例；Markdown 用例可在应用内执行并记录进度，双击仍用系统默认应用打开。注意：这里是明文目录，不像密码库那样加密"
+          desc="按「系统 / 模块」收纳 xmind、Excel、Markdown 用例；Markdown 与 XMind 用例可在应用内执行并记录进度（XMind 进度只记在应用内），双击仍用系统默认应用打开。注意：这里是明文目录，不像密码库那样加密"
           tools={
             configured ? (
               <>
@@ -983,7 +984,7 @@ export function Cases() {
                       </div>
                       {hits.map(h => {
                         const prog = progOf(h);
-                        const md = isMdExt(h.ext);
+                        const md = isExecExt(h.ext);
                         return (
                         <div
                           key={h.rel}

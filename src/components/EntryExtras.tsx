@@ -3,11 +3,14 @@ import type { PasswordEntry, PasswordHistoryItem, CustomField, Attachment, Note 
 import { copySensitive } from '../utils/clipboard';
 import { useStore } from '../store/useStore';
 import { Icons } from './ui';
+import { FormFold } from './FormFold';
 
 interface Props {
   form: PasswordEntry;
   onChange: (patch: Partial<PasswordEntry>) => void;
   isEditing: boolean;
+  folds: { totp: boolean; fields: boolean; attachments: boolean };
+  onToggleFold: (key: 'totp' | 'fields' | 'attachments') => void;
 }
 
 /** TOTP 动态码预览（每 30 秒刷新） */
@@ -168,7 +171,7 @@ function RelatedNotes({ entryId }: { entryId: string }) {
   );
 }
 
-export function EntryExtras({ form, onChange, isEditing }: Props) {
+export function EntryExtras({ form, onChange, isEditing, folds, onToggleFold }: Props) {
   const [history, setHistory] = useState<PasswordHistoryItem[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const fields = form.customFields || [];
@@ -208,10 +211,12 @@ export function EntryExtras({ form, onChange, isEditing }: Props) {
   return (
     <>
       {/* TOTP */}
-      <div className="form-group">
-        <div className="field-label-row">
-          <label>两步验证（TOTP）</label>
-        </div>
+      <FormFold
+        title="两步验证（TOTP）"
+        meta={form.totpSecret ? '已配置' : '未配置'}
+        open={folds.totp}
+        onToggle={() => onToggleFold('totp')}
+      >
         <input
           type="text"
           value={form.totpSecret || ''}
@@ -220,14 +225,22 @@ export function EntryExtras({ form, onChange, isEditing }: Props) {
         {form.totpSecret ? <TotpPreview secret={form.totpSecret} /> : (
           <div className="input-hint">配置后可在列表里直接查看 6 位动态验证码</div>
         )}
-      </div>
+      </FormFold>
 
       {/* 自定义字段 */}
-      <div className="form-group">
-        <div className="field-label-row">
-          <label>自定义字段</label>
-          <button type="button" className="entry-mini-btn" onClick={addField}><span className="entry-mini-plus">+</span>添加字段</button>
-        </div>
+      <FormFold
+        title="自定义字段"
+        meta={fields.length ? `${fields.length} 项` : '未配置'}
+        open={folds.fields}
+        onToggle={() => onToggleFold('fields')}
+        action={(
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => { if (!folds.fields) onToggleFold('fields'); addField(); }}
+          ><span className="entry-mini-plus">+</span>添加字段</button>
+        )}
+      >
         {fields.length === 0 && <div className="input-hint">可添加“安全问题”“API Key”“二级密码”等任意字段</div>}
         {fields.map(f => (
           <div key={f.id} className="custom-field-row">
@@ -245,14 +258,22 @@ export function EntryExtras({ form, onChange, isEditing }: Props) {
             <button type="button" className="entry-row-del" onClick={() => removeField(f.id)} title="删除字段" aria-label="删除字段">×</button>
           </div>
         ))}
-      </div>
+      </FormFold>
 
       {/* 附件 */}
-      <div className="form-group">
-        <div className="field-label-row">
-          <label>附件</label>
-          <button type="button" className="entry-mini-btn" onClick={pickAttachment}><span className="entry-mini-plus">+</span>添加附件</button>
-        </div>
+      <FormFold
+        title="附件"
+        meta={attachments.length ? `${attachments.length} 个` : '未配置'}
+        open={folds.attachments}
+        onToggle={() => onToggleFold('attachments')}
+        action={(
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => { if (!folds.attachments) onToggleFold('attachments'); void pickAttachment(); }}
+          ><span className="entry-mini-plus">+</span>添加附件</button>
+        )}
+      >
         {attachments.length === 0 && <div className="input-hint">可上传密钥文件、证书等，内容会加密存储在本地（单个 ≤ 20MB）</div>}
         {attachments.map(att => (
           <div key={att.id} className="attachment-row">
@@ -265,7 +286,7 @@ export function EntryExtras({ form, onChange, isEditing }: Props) {
             <button type="button" className="entry-row-del" onClick={() => removeAttachment(att)} title="删除附件" aria-label="删除附件">×</button>
           </div>
         ))}
-      </div>
+      </FormFold>
 
       {/* 相关笔记（反向关联）：只在编辑已有条目时显示，新建时还没有 id 可反查 */}
       {isEditing && form.id && <RelatedNotes entryId={String(form.id)} />}

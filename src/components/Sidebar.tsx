@@ -70,6 +70,14 @@ export function Sidebar({ currentPage, onNavigate, onLock, onNotices }: Props) {
    */
   const groupOfPage = GROUPS.find(g => g.items.some(item => item.id === currentPage));
   const [picked, setPicked] = useState('');
+  // 首页/工作台等入口用 requestNavigate 跳页时 currentPage 会变，但 picked 里残留的手点分组
+  // 会把真正的目标分组压住（例如先手点「测试」再在工作台点「去网址管理」，侧栏还停在测试）。
+  // 路由落到某个分组页面时以路由为准；手点 tab 浏览（currentPage 不变）仍保留手点选择。
+  useEffect(() => {
+    const g = GROUPS.find(group => group.items.some(item => item.id === currentPage));
+    // 路由切到分组页面 → 跟到该分组；切到工作台/设置等非分组页 → 回到第一分组（默认态）
+    setPicked(g ? g.key : '');
+  }, [currentPage]);
   const activeKey = picked || groupOfPage?.key || GROUPS[0].key;
   const activeIndex = Math.max(0, GROUPS.findIndex(g => g.key === activeKey));
   const activeGroup = GROUPS[activeIndex];
@@ -313,4 +321,3 @@ const GROUPS: { key: string; title: string; tab: string; items: NavItem[] }[] = 
     ],
   },
 ];
-

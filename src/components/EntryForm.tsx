@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import type { PasswordEntry, PasswordGenOptions } from '../types';
 import { Modal } from './Modal';
 import { EntryExtras } from './EntryExtras';
+import { FormFold } from './FormFold';
 import { passwordStrength } from '../utils/security';
 import { Icons } from './ui';
 /** 非 button 元素的键盘激活：Enter / Space 触发自身 click（复用原 onClick） */
@@ -45,6 +46,13 @@ export function EntryForm({ open, entry, tags, onSave, onClose, seed }: Props) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [showTagSuggestions, setShowTagSuggestions] = useState(false);
   const tagBlurTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [folds, setFolds] = useState({
+    accounts: false,
+    totp: false,
+    fields: false,
+    attachments: false,
+  });
+  const toggleFold = (key: keyof typeof folds) => setFolds(prev => ({ ...prev, [key]: !prev[key] }));
 
   // 密码生成器
   const [showGen, setShowGen] = useState(false);
@@ -66,6 +74,13 @@ export function EntryForm({ open, entry, tags, onSave, onClose, seed }: Props) {
       setErrors({});
       setShowTagSuggestions(false);
       setShowGen(false);
+      // 新建时默认收起附加区块；编辑已有条目时把已有内容的区块展开，避免旧数据被藏起来
+      setFolds({
+        accounts: !!(entry && entry.accounts && entry.accounts.length),
+        totp: !!(entry && entry.totpSecret),
+        fields: !!(entry && entry.customFields && entry.customFields.length),
+        attachments: !!(entry && entry.attachments && entry.attachments.length),
+      });
     }
   }, [open, entry, seed]);
 
@@ -272,12 +287,20 @@ export function EntryForm({ open, entry, tags, onSave, onClose, seed }: Props) {
         )}
       </div>
 
-      {/* 其他角色账号：一个地址下往往有 admin / 普通用户 / 只读 三套 */}
-      <div className="form-group">
-        <div className="field-label-row">
-          <label>其他角色账号</label>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={addAccount}>+ 添加</button>
-        </div>
+      {/* 其他角色账号：一个地址下往往有 admin / 普通用户 / 只读 三套；默认收起，点标题展开 */}
+      <FormFold
+        title="其他角色账号"
+        meta={accounts.length ? `${accounts.length} 个` : '未配置'}
+        open={folds.accounts}
+        onToggle={() => toggleFold('accounts')}
+        action={(
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => { setFolds(prev => ({ ...prev, accounts: true })); addAccount(); }}
+          ><span className="entry-mini-plus">+</span> 添加</button>
+        )}
+      >
         {accounts.length === 0 ? (
           <div className="input-hint">
             一个地址下有多个角色时（管理员 / 普通用户 / 只读）在这里各存一套；上面的账号密码仍是最常用的那个
@@ -320,9 +343,15 @@ export function EntryForm({ open, entry, tags, onSave, onClose, seed }: Props) {
             ))}
           </div>
         )}
-      </div>
+      </FormFold>
 
-      <EntryExtras form={form} onChange={applyPatch} isEditing={!!entry} />
+      <EntryExtras
+        form={form}
+        onChange={applyPatch}
+        isEditing={!!entry}
+        folds={{ totp: folds.totp, fields: folds.fields, attachments: folds.attachments }}
+        onToggleFold={toggleFold}
+      />
 
       <div className="form-group">
         <label>标签</label>
@@ -383,4 +412,3 @@ export function EntryForm({ open, entry, tags, onSave, onClose, seed }: Props) {
     </Modal>
   );
 }
-

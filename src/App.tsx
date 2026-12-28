@@ -671,6 +671,7 @@ function App() {
         data-autolock-gate={autoLockGate.gate}
         data-autolock-suppress={autoLockGate.suppress ? '1' : '0'}
       >
+        <BackgroundLayer />
         <Login onLogin={handleLogin} />
         <TipBar />
       </div>
@@ -832,7 +833,6 @@ function App() {
 }
 
 export default App;
-
 
 
 
