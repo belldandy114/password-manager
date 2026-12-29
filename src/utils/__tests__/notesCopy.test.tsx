@@ -46,7 +46,13 @@ const cardOf = (root: ParentNode, title: string) => (
   CARDS(root).find(c => (c.querySelector('.card2-title')?.textContent || '') === title) as HTMLElement
 );
 const copyBtnOf = (card: HTMLElement) => card.querySelector('.card2-actions button[title*="复制"]') as HTMLElement;
-const dialogOf = () => document.querySelector('[role="dialog"]') as HTMLElement;
+// 对话框可能还没渲染（CI 负载高时异步读盘更慢）：返回 null 会让 waitFor 立刻以 null 通过，
+// 后面 dlg.querySelector 才炸。这里抛错让 waitFor 继续重试到对话框真正出现。
+const dialogOf = () => {
+  const d = document.querySelector('[role="dialog"]');
+  if (!d) throw new Error('dialog not rendered yet');
+  return d as HTMLElement;
+};
 
 beforeAll(() => {
   (window as unknown as { matchMedia: unknown }).matchMedia = (q: string) => ({

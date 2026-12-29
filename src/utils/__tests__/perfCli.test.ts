@@ -470,7 +470,11 @@ describe('perf-cli · 退出码 3 / 4 / 5 / 6 / 8（假 JMeter 错误分支）',
     fs.mkdirSync(data, { recursive: true });
     const outDir = makeOut(root);
     const jmx = writeJmx(root);
-    const r = runCli(['run', '--script', jmx, '--out', outDir, '--json'], { PM_DATA_DIR: data });
+    // JDK 用夹具提供：cleanEnv 已剥离 JAVA_HOME/PATH，Java 探测会去扫宿主常见安装目录，
+    // CI（GitHub windows-latest 的 JDK 在 hostedtoolcache）扫不到 → java+jmeter 两条 error → E_PREFLIGHT/4，
+    // 与宿主环境耦合。显式 --java-home 后只剩「缺省 jmeterPath 且探测不到 JMeter」这一条，才测的是单因保留旧码。
+    const jdk = makeFakeJdk(root);
+    const r = runCli(['run', '--script', jmx, '--out', outDir, '--java-home', jdk, '--json'], { PM_DATA_DIR: data });
     expect(r.status).toBe(3);
     const j = parseSingleJson(r.stdout);
     expect(j.ok).toBe(false);
