@@ -2051,7 +2051,8 @@ html[data-bg='image'] .sql-side .api-side-group { background-color: transparent;
   top: auto;
   padding: 8px 4px 4px;
 }
-.api-side.api-side-v2 .api-side-list { padding: 0 10px 8px; }
+/* r9 回归：左右留白保持 6px（与基础 .api-side-list 一致），否则历史行名称宽度 106px < 110px 门限 */
+.api-side.api-side-v2 .api-side-list { padding: 0 6px 8px; }
 .api-side.api-side-v2 .api-side-empty {
   padding: 12px 6px;
   font-size: 12px;
