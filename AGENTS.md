@@ -117,8 +117,8 @@ Key security properties:
 - Encryption changes must be carefully reviewed; vault data loss is unrecoverable
 - CSS uses a CSS custom property theme system — always use `var(--*)` instead of hardcoded colors
 - ⚠️ 三份样式表按 `global.css → pages.css → redesign.css` 顺序加载，同名选择器重复很多
-  （实测：规则 3,926 条 <!-- fact:css-rules: 3926 --> / 选择器 3,600 个
-  <!-- fact:css-selectors: 3600 -->，**重复 262 个 = 声明冲突 262 + 完全重复 0**）。
+  （实测：规则 4,060 条 <!-- fact:css-rules: 4060 --> / 选择器 3,733 个
+  <!-- fact:css-selectors: 3733 -->，**重复 263 个 = 声明冲突 263 + 完全重复 0**）。
   按钮变形那次就是后加载的密度规则覆盖了前面的样式。
   新增/修复样式一律写在 `src/styles/redesign/99-additions.css` 末尾并注明原因，不要靠改前面的文件「猜」优先级。
 - `redesign.css`（10,691 行）已按原顺序切成 `src/styles/redesign/01-*.css … 08-*.css` 片段，
@@ -297,13 +297,18 @@ USE_PACKED=1 node scripts/ui-startup-test.js    # 打包版（需先 npm run pac
 搬完必须扫一遍漏 require 的 Node 核心模块（`ipc-zentao.js` 漏 `crypto` 曾伪装成「登录页返回 HTTP 404」）。
 完整踩坑记录与「后续候选」表见 `docs/agents/ipc-split.md`。
 
-## 压力测试（JMeter 非 GUI）
+## 压力测试（JMeter 非 GUI · v2 运行中心）
 
-只跑 `-n` 模式：`electron/jmeter-args.js`（纯函数，16 条单测）+ `electron/ipc-jmeter.js` + `src/pages/PerfTest.tsx`。
+纯 Node 内核（`perf-store / perf-env / perf-redact / perf-stream / perf-runner / perf-compare / perf-cli`）+ Electron 适配器 `electron/ipc-jmeter.js` + `src/pages/PerfTest.tsx`（`src/components/perftest/*`）；按 `docs/契约-压力测试改造-v2.md` 实现，细节见 `docs/agents/perf-test.md`。
+- 落盘：`<outDir>/<scriptKey>/<seq>/`（`run.json` schema 1、`result.jtl`、`jmeter.log`、`jmeter-engine.log`、`report/index.html`；`summary.md / compare.md / metrics.csv` 导出时生成）；旧平铺 `report-<时间戳>/` 已废弃；`jmeter:history` 从 `run.json` 派生。
+- CLI（不 require electron）：`node electron/perf-cli.js detect|run|runs list|compare|export …`（打包版 `ELECTRON_RUN_AS_NODE=1`）；`run` 支持 `--save|--no-save`、`--save-log|--no-save-log`、`--trial`（1×1 试跑，不占序号/不写 run.json），`export --which compare|metrics|summary|json`；退出码 0/2/3/4/5/6/7/8。
+- 流式与上限：`jmeter:output` 批次信封（≤200 行/批、150ms 窗口 ≈6.67 批/秒）；单行 ≤8192 字节截断；界面环形 4000 行 + 省略计数；`jmeter.log` 上限 100 MB；jtl 聚合闸门 256 MB / 200 万行（超限 `metrics.omitted` + `jmeter:done.omitted` → 提示改用 HTML 报告）；`jmeter:progress` 报解析进度。
+- 预检 / 保存 / 清理：`run()` 先 `preflight`（error 项一次列全、不占序号不 spawn；单因保旧码、多因或新类 → `E_PREFLIGHT/4`）；`saveResult/saveLog`（缺省 true，关则结束删对应制品，`run.json` 始终保留）；`perf:prune` 保留全部 `run.json`、超 `keep`（默认 20）只清旧制品；`perf:run-delete` 删整次运行；两者写 `logs/app.log` 审计。
+- 脱敏（AC-45）：日志行 `redactLine` 单一卡口（含 `-Jpassword=` / `-Dsecret=` / `--token=` 命令行形态，保留 `${…}`）；`run.json` 人写字段（`error.message` / `script.name` / `script.libRel`）与 `summary.md / compare.md / metrics.csv` 落盘前过 `redactText`；`extraArgs` 只存 sha256；`jmeter-engine.log` 例外（JMeter `-j` 直写，未脱敏；`security.engineLogRedacted:false`）。
 四个必须记住的坑：① Windows 上 `.bat` 不能直接 spawn（要 `cmd.exe /c`）；② 停止要 `taskkill /PID <pid> /T /F` 杀进程树；
-③ 报告模式 `-o` 要求目录为空，所以每次建 `report-<时间戳>/`、jtl 放它旁边；④ 输出流式 + 界面只留最近 4000 行。
+③ 报告模式 `-o` 要求目录为空：每个 run 目录下新建 `report/`，`result.jtl` 与 `run.json` 放在 `report/` 之外；④ 输出流式 + 限量（见上）。
 线程/循环覆盖靠 `-Jthreads=N -Jloops=N`，脚本里必须用 `${__P(threads,默认值)}` 才生效。
-回归用假 JMeter（`scripts/ui-round10-test.js`，14 条断言），**不要拿真实 JMeter 打内网做回归**。细节见 `docs/agents/perf-test.md`。
+回归用假 JMeter：`scripts/ui-round10-test.js`（实测 67 条断言）、`scripts/ui-jmxlib-test.js`（22 条）、`scripts/ui-bg-glass-test.js`（64 条）；**不要拿真实 JMeter 打内网做回归**。
 
 
 ## 发布与排障基础设施（1.9.x，细节见 `docs/agents/release-tools.md`）

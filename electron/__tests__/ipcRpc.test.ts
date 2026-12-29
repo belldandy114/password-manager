@@ -381,7 +381,9 @@ describe('E1/E5 · 主进程接线（源码级）', () => {
       if (m) legacy += m.length;
     }
     // 基线 231；F1/F2 新增 ipc-ai.js 的 ai:test-connection / ai:ask 两条 → 233；
-    // 用例执行新增 cases:exec-get / exec-set / exec-reset 三条 → 236；后台进度 cases:progress 一条 → 237
-    expect(legacy).toBe(237);
+    // 用例执行新增 cases:exec-get / exec-set / exec-reset 三条 → 236；后台进度 cases:progress 一条 → 237；
+    // 压力测试 v2 M2-D（t14）新增 perf:runs / perf:baseline-set / perf:export 三条 → 240；
+    // 压力测试 v2 M4-D（t27）新增 perf:preflight / perf:run-delete / perf:prune 三条 → 243
+    expect(legacy).toBe(243);
   });
 });

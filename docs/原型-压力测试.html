@@ -1,0 +1,2666 @@
+<!doctype html>
+<!--
+  压力测试 · 交互原型（静态单文件，离线可开）
+  对应需求文档：docs/需求规划-压力测试.md
+  演示范围：运行结果 + 自动比对、运行记录、环境探测、保存开关与序号、.jtl 指标、新建脚本向导（5 步）、命令行用法。
+  深链（便于直接打开某个状态）：#history / #cli / #light / #wizard1…6 / #wizard2m（手工填写） / #wizard3（流程编排） / #wizard5（断言·提取·加签） / #wizard6s（阶梯压测）
+  数据均为演示用假数据，未连真实 JMeter。
+  向导六步：1 基本信息 · 2 请求内容（接口目录 / 手工填写：局部请求头、JSON、表单、form-data 文件、原始文本）· 3 流程编排（全局请求头 + setUp / 主线程组（失败策略 on_sample_error）/ tearDown 线程组；事务 / 循环（Loop·While·ForEach）/ If / 仅一次 / 分支 Switch / 随机 / 随机顺序 / 配比 Throughput / 限时 Runtime / 重试模板 / 变量生成（时间戳·随机·UUID·手机号） / 固定·随机·目标吞吐定时器 / 流程动作 Flow Control Action）· 4 数据与变量 · 5 断言·提取·加签 · 6 负载与校验
+  设计门豁免登记：nested-cards（卡片内的指标块 / 日志窗 / 校验块是工具面板的功能性子块，无外投影，仅 1px 边与底色区分，属于设计选择）
+-->
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>压力测试 · 交互原型</title>
+<style>
+/* ============ tokens（深色为默认，与测试中台的靛蓝 / 深灰系对齐） ============ */
+:root{
+  --bg:#0a0c14; --bg-2:#0f111a; --panel:#141726; --panel-2:#191c2e; --inset:#0d0f1a; --sidebar:#070910;
+  --line:rgba(255,255,255,.075); --line-2:rgba(255,255,255,.14);
+  --text:#e9ebf5; --text-2:#a9aec7; --text-3:#8b91b0;
+  --accent:#6366f1; --accent-2:#9093ff; --accent-ink:#c7c9ff;
+  --accent-soft:rgba(99,102,241,.16); --accent-line:rgba(99,102,241,.45);
+  --ok:#3ddc97; --ok-soft:rgba(61,220,151,.12); --ok-line:rgba(61,220,151,.34);
+  --bad:#fb7185; --bad-soft:rgba(251,113,133,.12); --bad-line:rgba(251,113,133,.34);
+  --warn:#f5b942; --warn-soft:rgba(245,185,66,.12); --warn-line:rgba(245,185,66,.34);
+  --info:#57b6f5; --info-soft:rgba(87,182,245,.12);
+  --input:#0d0f1a; --hover:rgba(255,255,255,.028);
+  --radius:16px; --radius-s:10px;
+  --shadow:0 1px 0 rgba(255,255,255,.03) inset, 0 14px 34px rgba(0,0,0,.32);
+  --mono:'Cascadia Code','JetBrains Mono',Consolas,'Courier New',monospace;
+  --sans:'Segoe UI','PingFang SC','Microsoft YaHei',system-ui,sans-serif;
+}
+html[data-theme="light"]{
+  --bg:#eef1f7; --bg-2:#f5f6fb; --panel:#ffffff; --panel-2:#f5f6fc; --inset:#f6f7fc; --sidebar:#ffffff;
+  --line:#e2e5f0; --line-2:#cdd1e3;
+  --text:#171a2b; --text-2:#4a5070; --text-3:#616887;
+  --accent:#5b5fe0; --accent-2:#4448c8; --accent-ink:#3730a3;
+  --accent-soft:rgba(99,102,241,.10); --accent-line:rgba(99,102,241,.38);
+  --ok:#0f9d58; --ok-soft:rgba(16,150,85,.10); --ok-line:rgba(16,150,85,.32);
+  --bad:#d9304b; --bad-soft:rgba(217,48,75,.08); --bad-line:rgba(217,48,75,.30);
+  --warn:#9a5b00; --warn-soft:rgba(180,120,10,.12); --warn-line:rgba(180,120,10,.34);
+  --info:#0b72b5; --info-soft:rgba(11,114,181,.10);
+  --input:#ffffff; --hover:rgba(20,30,80,.04);
+  --shadow:0 1px 0 rgba(255,255,255,.8) inset, 0 12px 28px rgba(30,40,90,.08);
+}
+*{box-sizing:border-box}
+[hidden]{display:none !important}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;min-height:100vh}
+body.no-scroll{overflow:hidden}
+h1,h2,h3,h4,p{margin:0}
+button{font-family:inherit}
+button,input,select{font-size:inherit}
+:focus-visible{outline:2px solid var(--accent-2);outline-offset:2px}
+::selection{background:var(--accent-soft)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:99px;border:2px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ============ app shell ============ */
+.app{display:flex;min-height:100vh}
+.sidebar{width:214px;flex:0 0 214px;background:var(--sidebar);border-right:1px solid var(--line);padding:16px 12px 14px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh;overflow:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 6px 14px}
+.brand-logo{width:32px;height:32px;border-radius:10px;background:linear-gradient(135deg,#6366f1,#8b5cf6);display:grid;place-items:center;color:#fff;flex:none;box-shadow:0 6px 14px rgba(99,102,241,.35)}
+.brand-name{font-size:14px;font-weight:700;letter-spacing:.02em}
+.brand-sub{font-size:12px;color:var(--text-3)}
+.nav-group{font-size:12px;color:var(--text-3);letter-spacing:.06em;padding:12px 8px 4px}
+.nav-item{display:flex;align-items:center;gap:9px;height:34px;padding:0 10px;border-radius:9px;color:var(--text-2);font-size:13px;text-decoration:none;cursor:default;transition:background .15s,color .15s}
+.nav-item svg{flex:none;opacity:.85}
+.nav-item:hover{background:var(--hover);color:var(--text)}
+.nav-item.active{background:var(--accent-soft);color:var(--text);font-weight:600;box-shadow:inset 2px 0 0 var(--accent)}
+.nav-item.active svg{color:var(--accent-2);opacity:1}
+.sb-foot{margin-top:auto;padding:12px 8px 0;border-top:1px solid var(--line);font-size:12px;color:var(--text-3);line-height:1.6}
+.main{flex:1;min-width:0}
+.page{max-width:1480px;margin:0 auto;padding:22px 26px 56px}
+
+/* ============ page head ============ */
+.page-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.ph-left{display:flex;align-items:center;gap:12px;min-width:0}
+.ph-icon{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,rgba(99,102,241,.95),rgba(139,92,246,.9));display:grid;place-items:center;color:#fff;flex:none;box-shadow:0 8px 20px rgba(99,102,241,.32)}
+.ph-title{font-size:23px;font-weight:700;letter-spacing:.01em;line-height:1.2}
+.ph-sub{font-size:12.5px;color:var(--text-2);margin-top:2px}
+.ph-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.proto-badge{font-size:12px;color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:999px;padding:3px 10px;font-weight:600;white-space:nowrap}
+
+/* ============ buttons / inputs ============ */
+.btn{height:34px;padding:0 14px;border-radius:9px;border:1px solid transparent;font-weight:600;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;transition:transform .06s ease, filter .15s ease, background .15s ease, border-color .15s ease}
+.btn:active{transform:translateY(1px)}
+.btn.primary{background:linear-gradient(180deg,#6f72f5,#5a5de6);color:#fff;box-shadow:0 1px 0 rgba(255,255,255,.2) inset,0 6px 16px rgba(99,102,241,.28)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.ghost{background:var(--panel-2);border-color:var(--line-2);color:var(--text-2)}
+.btn.ghost:hover{color:var(--text);border-color:var(--accent-line)}
+.btn.danger{background:var(--bad-soft);border-color:var(--bad-line);color:var(--bad)}
+.btn.sm{height:28px;padding:0 10px;font-size:12px;border-radius:8px}
+.btn.big{height:40px;flex:1;font-size:14px}
+.btn:disabled{opacity:.45;cursor:not-allowed;filter:none;transform:none}
+.link-btn{background:none;border:none;color:var(--accent-2);font-size:12px;cursor:pointer;padding:2px 6px;border-radius:6px;min-height:24px;display:inline-flex;align-items:center;white-space:nowrap}
+.link-btn:hover{text-decoration:underline;color:var(--accent-ink)}
+input[type=text],input:not([type]),select{font-family:inherit;color:var(--text);background:var(--input);border:1px solid var(--line-2);border-radius:9px;height:34px;padding:0 10px;min-width:0;width:100%}
+input:focus,select:focus{outline:none;border-color:var(--accent-line);box-shadow:0 0 0 3px var(--accent-soft)}
+input::placeholder{color:var(--text-3)}
+.fld{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--text-2);min-width:0}
+.fld>span{font-weight:600;letter-spacing:.02em}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--text-3);font-weight:400}
+
+/* custom checkbox/radio */
+.ck{position:relative;display:inline-flex;align-items:center;gap:8px;min-height:26px;padding:2px 0;cursor:pointer;font-size:13px;color:var(--text);line-height:1.35}
+.ck>input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;z-index:1;min-width:24px;min-height:24px}
+.ck>i.box{width:16px;height:16px;flex:none;border-radius:5px;border:1.5px solid var(--line-2);background:var(--input);display:grid;place-items:center;transition:all .15s}
+.ck>input:checked + i.box{background:var(--accent);border-color:var(--accent)}
+.ck>input:checked + i.box::after{content:"";width:9px;height:5px;border-left:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(-45deg) translateY(-1px)}
+.ck>input:focus-visible + i.box{outline:2px solid var(--accent-2);outline-offset:2px}
+.ck.only{min-width:26px;min-height:26px;justify-content:center;padding:0}
+
+/* ============ cards ============ */
+.grid{display:grid;grid-template-columns:392px minmax(0,1fr);gap:16px;align-items:start}
+.col-left{display:flex;flex-direction:column;gap:14px;min-width:0}
+.col-right{min-width:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px;box-shadow:var(--shadow);min-width:0}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.card-head h2{font-size:13.5px;font-weight:700;letter-spacing:.02em}
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap;line-height:1}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}
+.pill.bad{background:var(--bad-soft);color:var(--bad)}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+.pill.info{background:var(--info-soft);color:var(--info)}
+.pill.neutral{background:var(--panel-2);color:var(--text-2);border:1px solid var(--line)}
+.dot{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block}
+
+/* env */
+.env-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--line);border-radius:12px;background:var(--inset)}
+.env-row + .env-row{margin-top:8px}
+.env-ico{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--accent-ink);background:var(--accent-soft);border:1px solid var(--accent-line);font-family:var(--mono);flex:none}
+.env-ico.teal{color:var(--ok);background:var(--ok-soft);border-color:var(--ok-line)}
+.env-main{min-width:0;flex:1}
+.env-name{font-weight:600;font-size:13px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.env-path{font-size:12px;color:var(--text-3);white-space:normal;overflow-wrap:anywhere;font-family:var(--mono);margin-top:1px;line-height:1.45}
+.env-side{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none}
+.src-chip{font-size:12px;padding:1px 7px;border-radius:6px;font-weight:600;white-space:nowrap;line-height:18px}
+.src-chip.auto{background:var(--info-soft);color:var(--info)}
+.src-chip.manual{background:var(--accent-soft);color:var(--accent-ink)}
+.env-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--text-2);margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+.env-foot .oktext{color:var(--ok);font-weight:600}
+.env-foot .link-btn{margin-left:auto}
+
+/* run config */
+.rc-script{display:flex;align-items:center;gap:8px;padding:9px 10px;border:1px solid var(--line-2);border-radius:10px;background:var(--input)}
+.rc-script select{border:none;background:transparent;height:26px;padding:0;flex:1;font-weight:600;font-size:13px}
+.rc-script select:focus{box-shadow:none}
+.rc-script .tag{font-size:12px;color:var(--text-3);white-space:nowrap}
+.params-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.switch-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--inset)}
+.sw-title{font-size:13px;font-weight:600}
+.sw-sub{font-size:12px;color:var(--text-3);margin-top:1px}
+.switch{width:44px;height:26px;border-radius:999px;background:var(--line-2);position:relative;border:none;cursor:pointer;transition:background .18s;flex:none;padding:0}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .18s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.switch[aria-checked="true"]{background:var(--accent)}
+.switch[aria-checked="true"]::after{transform:translateX(18px)}
+.seg{display:inline-flex;background:var(--input);border:1px solid var(--line);border-radius:10px;padding:2px;gap:2px}
+.seg button{border:none;background:transparent;color:var(--text-2);font-size:12px;font-weight:600;height:28px;padding:0 10px;border-radius:7px;cursor:pointer;white-space:nowrap}
+.seg button.is-on{background:var(--accent-soft);color:var(--accent-ink)}
+.mode-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
+.mode-row .hint{font-size:12px;color:var(--text-3)}
+.save-row{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin-top:10px}
+.save-row .ck{font-size:12.5px;align-items:flex-start}
+.save-row .ck>i.box{margin-top:2px}
+.save-row .ck em{font-style:normal;color:var(--text-3);font-size:12px;display:block}
+.out-row{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--text-2)}
+.out-path{font-family:var(--mono);font-size:12px;color:var(--text-2);background:var(--inset);border:1px solid var(--line);border-radius:7px;padding:3px 8px;flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.5}
+.next-seq{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--text-2)}
+.next-seq b{color:var(--accent-ink);font-family:var(--mono);font-weight:700}
+.next-seq .muted{color:var(--text-3)}
+.precheck{margin-top:10px;border:1px solid var(--line);border-radius:10px;background:var(--inset);padding:8px 10px;display:flex;flex-direction:column;gap:5px}
+.pc-item{display:flex;gap:7px;align-items:flex-start;font-size:12px;color:var(--text-2);line-height:1.45}
+.pc-item b{flex:none;font-weight:700;width:12px;text-align:center}
+.pc-item.ok b{color:var(--ok)}
+.pc-item.warn b{color:var(--warn)}
+.pc-item.warn span{color:var(--warn)}
+.run-actions{display:flex;gap:8px;margin-top:12px}
+
+/* script library */
+.script-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.script-list li{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:9px;font-size:13px}
+.script-list li:hover{background:var(--hover)}
+.script-list li.is-current{background:var(--accent-soft)}
+.script-list .sdot{width:6px;height:6px;border-radius:50%;background:var(--text-3);flex:none}
+.script-list li.is-current .sdot{background:var(--accent-2)}
+.sl-main{min-width:0;flex:1}
+.sl-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sl-meta{font-size:12px;color:var(--text-3)}
+.sl-tag{font-size:12px;color:var(--ok);font-weight:600;white-space:nowrap}
+.sl-tag.new{color:var(--warn)}
+
+/* ============ main tabs card ============ */
+.card-main{padding:6px 18px 18px}
+.tabs-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.tabs{display:flex;gap:2px;flex-wrap:wrap}
+.tab{background:none;border:none;border-bottom:2px solid transparent;padding:11px 12px 10px;color:var(--text-2);font-size:13.5px;font-weight:600;cursor:pointer;display:inline-flex;gap:7px;align-items:center;min-height:40px}
+.tab:hover{color:var(--text)}
+.tab.is-active{color:var(--text);border-bottom-color:var(--accent)}
+.tab .count{font-size:12px;font-weight:600;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:0 7px;color:var(--text-2);line-height:18px}
+.tab.is-active .count{color:var(--accent-ink);border-color:var(--accent-line);background:var(--accent-soft)}
+.tabs-side{font-size:12px;color:var(--text-3);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pane{display:none;padding-top:14px}
+.pane.is-active{display:block;animation:fade .18s ease}
+@keyframes fade{from{opacity:.4;transform:translateY(2px)}to{opacity:1;transform:none}}
+
+/* result view */
+.result-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.rh-left{display:flex;align-items:center;gap:12px;min-width:0}
+.seq-badge{font-family:var(--mono);font-weight:700;font-size:15px;padding:7px 10px;border-radius:10px;background:var(--accent-soft);color:var(--accent-ink);border:1px solid var(--accent-line);white-space:nowrap;line-height:1.1}
+.seq-badge.sm{font-size:13px;padding:4px 8px}
+.rh-title{font-size:16px;font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rh-sub{font-size:12px;color:var(--text-3);margin-top:2px}
+.rh-actions{display:flex;gap:6px;flex-wrap:wrap}
+
+.verdict{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 16px;border-radius:14px;border:1px solid var(--line);background:var(--inset);margin-top:14px}
+.verdict.up{border-color:var(--ok-line);background:linear-gradient(92deg,var(--ok-soft),transparent 72%)}
+.verdict.down{border-color:var(--bad-line);background:linear-gradient(92deg,var(--bad-soft),transparent 72%)}
+.verdict.flat{border-color:var(--line-2);background:linear-gradient(92deg,var(--info-soft),transparent 72%)}
+.verdict.mixed{border-color:var(--warn-line);background:linear-gradient(92deg,var(--warn-soft),transparent 72%)}
+.verdict.un{border-color:var(--warn-line);background:linear-gradient(92deg,var(--warn-soft),transparent 72%)}
+.verdict.first{border-color:var(--line-2)}
+.v-left{min-width:0}
+.v-badge{display:inline-flex;align-items:center;gap:8px;font-size:21px;font-weight:800;letter-spacing:.02em;line-height:1.2}
+.v-sym{width:28px;height:28px;border-radius:10px;display:grid;place-items:center;font-size:16px;font-weight:800;background:currentColor;color:var(--panel);flex:none}
+.v-badge .v-sym{color:#0b0d16}
+.verdict.up .v-badge{color:var(--ok)}
+.verdict.down .v-badge{color:var(--bad)}
+.verdict.flat .v-badge{color:var(--info)}
+.verdict.mixed .v-badge,.verdict.un .v-badge{color:var(--warn)}
+.verdict.first .v-badge{color:var(--text-2)}
+.v-sym{background:var(--panel-2)}
+.verdict.up .v-sym{background:var(--ok)}
+.verdict.down .v-sym{background:var(--bad)}
+.verdict.flat .v-sym{background:var(--info)}
+.verdict.mixed .v-sym,.verdict.un .v-sym{background:var(--warn)}
+.verdict.first .v-sym{background:var(--line-2)}
+.v-reason{font-size:13px;color:var(--text);margin-top:5px;font-variant-numeric:tabular-nums;line-height:1.5}
+.v-right{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none}
+.v-base{font-size:12px;color:var(--text-2);white-space:nowrap}
+.v-base b{font-family:var(--mono);color:var(--text)}
+.cmp-notes{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;align-items:center}
+.cmp-chip{font-size:12px;padding:2px 8px;border-radius:7px;background:var(--panel-2);border:1px solid var(--line);color:var(--text-2);line-height:1.5}
+.cmp-chip.ok{color:var(--ok);border-color:var(--ok-line);background:var(--ok-soft)}
+.cmp-chip.warn{color:var(--warn);border-color:var(--warn-line);background:var(--warn-soft)}
+.rule-note{margin-left:auto;font-size:12px;color:var(--text-3)}
+
+.mgrid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-top:14px}
+.mcard{background:var(--inset);border:1px solid var(--line);border-radius:12px;padding:11px 12px;min-width:0}
+.mc-label{font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mc-val{font-size:22px;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums;margin-top:3px;line-height:1.2;font-family:var(--mono)}
+.mc-val small{font-size:12px;font-weight:600;color:var(--text-3);margin-left:3px;font-family:var(--sans)}
+.mc-delta{margin-top:7px;display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;font-size:12px;font-weight:700;min-height:18px}
+.mc-verdict{font-size:12px;font-weight:700;padding:0 6px;border-radius:5px;border:1px solid currentColor;line-height:18px;white-space:nowrap}
+.tbl.compact th,.tbl.compact td{padding-left:9px;padding-right:9px}
+.tbl td.lbl{white-space:normal;min-width:120px}
+.tone-up{color:var(--ok)}
+.tone-down{color:var(--bad)}
+.tone-flat{color:var(--text-2)}
+.tone-neutral{color:var(--text-3)}
+
+.sec-title{display:inline-flex;align-items:center;gap:10px;font-size:12.5px;font-weight:700;color:var(--text-2);margin:20px 0 8px;letter-spacing:.03em;max-width:100%;flex-wrap:wrap}
+.sec-title::after{content:"";flex:none;width:22px;height:1px;background:var(--line-2)}
+.sec-title .muted{font-weight:400;letter-spacing:0}
+.tbl-wrap{border:1px solid var(--line);border-radius:12px;overflow:auto;background:var(--inset)}
+.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.tbl th{text-align:left;font-size:12px;font-weight:600;color:var(--text-3);letter-spacing:.02em;padding:8px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+.tbl tr:last-child td{border-bottom:none}
+.tbl tbody tr{transition:background .12s}
+.tbl tbody tr:hover{background:var(--hover)}
+.tbl .num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono);font-size:12.5px}
+.tbl th.num{text-align:right}
+.tbl td.lbl{font-weight:600}
+.tbl td .wrap{white-space:normal}
+.vtag{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;font-size:12px;font-weight:700;line-height:1;white-space:nowrap}
+.vtag.up{color:var(--ok);background:var(--ok-soft)}
+.vtag.down{color:var(--bad);background:var(--bad-soft)}
+.vtag.flat{color:var(--text-2);background:var(--panel-2);border:1px solid var(--line)}
+.vtag.un{color:var(--warn);background:var(--warn-soft)}
+.vtag.mixed{color:var(--warn);background:var(--warn-soft)}
+
+.artifacts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.art-label{font-size:12px;color:var(--text-3);margin-right:2px}
+.file-chip{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:12px;color:var(--text-2);background:var(--inset);border:1px solid var(--line);border-radius:8px;padding:4px 9px;line-height:1.5}
+.file-chip em{font-style:normal;color:var(--text-3)}
+.file-chip svg{color:var(--accent-2);flex:none}
+.note-box{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--text-2);background:var(--inset);border:1px solid var(--line);border-radius:10px;padding:10px 12px;line-height:1.55}
+.note-box b{color:var(--text)}
+.note-box.warn{border-color:var(--warn-line);background:var(--warn-soft);color:var(--text)}
+
+.console{margin-top:16px;border:1px solid rgba(255,255,255,.08);border-radius:12px;overflow:hidden;background:#070910}
+.console-head{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#0d1020;border-bottom:1px solid rgba(255,255,255,.07);font-size:12px;color:#9aa0bd}
+.console-head .tl{display:flex;gap:5px;margin-right:4px}
+.console-head .tl i{width:8px;height:8px;border-radius:50%;display:block}
+.console-head .tl i:nth-child(1){background:#ff5f57}
+.console-head .tl i:nth-child(2){background:#febc2e}
+.console-head .tl i:nth-child(3){background:#28c840}
+.console-head .spacer{flex:1}
+.console pre{margin:0;padding:11px 14px;font-family:var(--mono);font-size:12px;line-height:1.7;color:#c9cee6;height:182px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.c-dim{color:#7f87a8}
+.c-ok{color:#5fe0a6}
+.c-warn{color:#f5c451}
+.c-bad{color:#ff8b9a}
+.c-accent{color:#a3a6ff}
+
+.progress{height:6px;border-radius:999px;background:var(--panel-2);overflow:hidden;margin-top:12px}
+.progress i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent-2));border-radius:999px;transition:width .12s linear}
+.phase-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.phase{padding:4px 11px;border-radius:8px;font-size:12px;font-weight:600;background:var(--panel-2);border:1px solid var(--line);color:var(--text-3)}
+.phase.is-on{color:var(--accent-ink);border-color:var(--accent-line);background:var(--accent-soft)}
+.phase.is-done{color:var(--ok);border-color:var(--ok-line);background:var(--ok-soft)}
+.pulse{width:8px;height:8px;border-radius:50%;background:var(--info);display:inline-block;animation:pulse 1.1s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(87,182,245,.55)}70%{box-shadow:0 0 0 7px rgba(87,182,245,0)}100%{box-shadow:0 0 0 0 rgba(87,182,245,0)}}
+
+/* history tab */
+.hist-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.hist-note{font-size:12px;color:var(--text-3);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+tr.hrow{cursor:pointer}
+tr.hrow.is-active{background:var(--accent-soft)}
+tr.hrow.is-active:hover{background:var(--accent-soft)}
+
+/* jtl tab */
+.jtl-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.jtl-row .path{flex:1;min-width:200px;font-family:var(--mono);font-size:12px;color:var(--text-2);background:var(--inset);border:1px solid var(--line);border-radius:10px;min-height:34px;display:flex;align-items:center;padding:0 12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ============ modal ============ */
+.modal-mask{position:fixed;inset:0;background:rgba(4,6,12,.68);backdrop-filter:blur(6px);z-index:60;display:flex;align-items:center;justify-content:center;padding:22px}
+.modal{width:min(1080px,100%);max-height:calc(100vh - 44px);display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line-2);border-radius:20px;box-shadow:0 30px 90px rgba(0,0,0,.55);overflow:hidden;animation:pop .18s ease}
+.modal.narrow{width:min(860px,100%)}
+@keyframes pop{from{opacity:.5;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}
+.modal-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;padding:18px 22px 10px}
+.modal-head h2{font-size:19px;font-weight:700}
+.modal-head p{font-size:12.5px;color:var(--text-2);margin-top:4px;line-height:1.55}
+.icon-btn{width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--panel-2);color:var(--text-2);cursor:pointer;display:grid;place-items:center;flex:none}
+.icon-btn:hover{color:var(--text);border-color:var(--line-2)}
+.modal-body{padding:6px 22px 18px;overflow:auto;min-height:0;flex:1}
+.modal-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 22px;border-top:1px solid var(--line);background:var(--panel-2)}
+.foot-info{font-size:12px;color:var(--text-2)}
+.foot-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+/* wizard */
+.stepper{display:flex;gap:6px;list-style:none;margin:0;padding:0 22px 12px;flex-wrap:wrap}
+.stepper li{display:flex;align-items:center;gap:7px;padding:5px 10px 5px 6px;border-radius:9px;font-size:12px;color:var(--text-3);border:1px solid transparent;white-space:nowrap}
+.stepper li b{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:var(--panel-2);border:1px solid var(--line);font-size:12px;font-family:var(--mono);font-weight:700;color:var(--text-3)}
+.stepper li.is-current{color:var(--text);background:var(--accent-soft);border-color:var(--accent-line);font-weight:600}
+.stepper li.is-current b{background:var(--accent);border-color:var(--accent);color:#fff}
+.stepper li.is-done{color:var(--ok)}
+.stepper li.is-done b{background:var(--ok-soft);border-color:var(--ok-line);color:var(--ok)}
+.wz-step{display:none}
+.wz-step.is-active{display:block;animation:fade .18s ease}
+.wz-label{font-size:12.5px;font-weight:700;color:var(--text-2);letter-spacing:.02em;margin-bottom:8px}
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.wz-basic{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:12px}
+.typecards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.typecard{position:relative;display:block;cursor:pointer}
+.typecard input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;z-index:1}
+.typecard-inner{display:flex;flex-direction:column;gap:4px;height:100%;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--inset);transition:all .15s}
+.typecard-inner:hover{border-color:var(--line-2)}
+.typecard input:checked + .typecard-inner{border-color:var(--accent-line);background:var(--accent-soft);box-shadow:0 0 0 1px var(--accent-line)}
+.typecard input:focus-visible + .typecard-inner{outline:2px solid var(--accent-2);outline-offset:2px}
+.tc-title{font-size:13.5px;font-weight:700}
+.tc-desc{font-size:12px;color:var(--text-2);line-height:1.5}
+.wz-hint{font-size:12px;color:var(--text-2);line-height:1.6;margin-top:12px;padding:9px 11px;border-radius:10px;background:var(--inset);border:1px solid var(--line)}
+.wz-hint code,.wz-hint-inline code{font-family:var(--mono);font-size:12px;color:var(--accent-ink);background:var(--panel-2);border:1px solid var(--line);border-radius:5px;padding:0 5px}
+.wz-hint-inline{font-size:12px;color:var(--text-3);line-height:1.6}
+.wz-row-between{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:11px}
+.wz-cols{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:14px;align-items:start}
+.api-list{display:flex;flex-direction:column;gap:6px}
+.api-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:11px;background:var(--inset);min-width:0}
+.m-badge{font-family:var(--mono);font-size:12px;font-weight:700;padding:2px 6px;border-radius:5px;min-width:46px;text-align:center;flex:none;line-height:1.4}
+.m-get{color:var(--ok);background:var(--ok-soft)}
+.m-post{color:var(--accent-ink);background:var(--accent-soft)}
+.m-del{color:var(--bad);background:var(--bad-soft)}
+.api-main{min-width:0;flex:1;display:flex;flex-direction:column}
+.api-name{font-weight:600;font-size:13px;line-height:1.35}
+.api-url{font-family:var(--mono);font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.manual-box{margin-top:10px;padding:12px;border:1px dashed var(--line-2);border-radius:12px;background:var(--inset)}
+.wz-inline-actions{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+.picked{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.picked li{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--inset);font-size:13px;min-width:0}
+.picked .pk-i{font-family:var(--mono);font-size:12px;color:var(--text-3);flex:none;width:16px}
+.picked .pk-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.picked .pk-url{font-family:var(--mono);font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;margin-left:auto}
+.picked .pk-empty{color:var(--text-3);font-size:12.5px;padding:10px;border:1px dashed var(--line);border-radius:10px;justify-content:center}
+
+/* step 3 csv */
+.csv-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--inset)}
+.csv-file{font-family:var(--mono);font-size:12.5px;font-weight:600;color:var(--accent-ink)}
+.csv-meta{font-size:12px;color:var(--text-3)}
+.csv-opts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+.map-table input{height:28px;font-size:12px;font-family:var(--mono)}
+.opts-row{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:12px;align-items:center}
+.var-chips{display:flex;flex-wrap:wrap;gap:6px}
+.code-chip{font-family:var(--mono);font-size:12px;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;padding:1px 7px;color:var(--accent-ink);white-space:nowrap}
+.wz-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}
+
+/* step 4 */
+.wz-req-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.rq-tab{border:1px solid var(--line);background:var(--inset);color:var(--text-2);font-size:12.5px;font-weight:600;padding:5px 11px;border-radius:999px;cursor:pointer;min-height:28px;display:inline-flex;align-items:center;gap:6px}
+.rq-tab.is-active{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink)}
+.cfg-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:12px}
+.cfg-card{border:1px solid var(--line);border-radius:12px;background:var(--inset);padding:12px 14px;min-width:0}
+.cfg-card + .cfg-card{margin-top:12px}
+.cfg-card h4{margin:0 0 6px;font-size:12.5px;color:var(--text-2);font-weight:700;letter-spacing:.02em;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cfg-item{padding:3px 0;display:flex;width:100%}
+.ex-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;padding:7px 0;border-top:1px dashed var(--line)}
+.ex-row:first-of-type{border-top:none}
+.ex-type{font-size:12px;color:var(--text-3);min-width:64px}
+.ex-arrow{color:var(--text-3)}
+.crypto-row{padding:8px 0;border-top:1px dashed var(--line);font-size:12.5px}
+.crypto-row:first-of-type{border-top:none}
+.cr-title{font-weight:600;display:flex;align-items:center;gap:8px}
+.cr-detail{font-size:12px;color:var(--text-2);margin-top:4px;line-height:1.7}
+.value-strip{margin-top:12px;padding:9px 12px;border-radius:10px;border:1px dashed var(--line-2);background:var(--inset);font-size:12.5px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;color:var(--text-2)}
+.mini-count{font-size:12px;font-weight:600;color:var(--text-3);background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:0 8px}
+
+/* step 5 */
+.load-card{border:1px solid var(--line);border-radius:12px;background:var(--inset);padding:14px 16px}
+.load-title{font-size:13px;font-weight:700;margin-bottom:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.load-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.load-chip{font-size:12px;background:var(--panel-2);border:1px solid var(--line);border-radius:7px;padding:2px 8px;color:var(--text-2)}
+.timeline{display:flex;flex-direction:column;gap:7px;margin-top:12px}
+.tl-row{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--text-2)}
+.tl-lab{width:48px;flex:none;font-family:var(--mono)}
+.tl-track{flex:1;height:22px;border-radius:7px;background:var(--panel-2);border:1px solid var(--line);display:flex;align-items:center;padding:0 4px}
+.tl-track i{display:block;border-radius:4px;background:linear-gradient(90deg,var(--accent),var(--accent-2));opacity:.55}
+.tl-val{width:118px;flex:none;text-align:right;font-family:var(--mono);font-size:12px}
+.plugin-note{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--info-soft);border:1px solid rgba(87,182,245,.3);font-size:12.5px;line-height:1.65;color:var(--text)}
+.plugin-note .code-chip{font-size:12px}
+.checklist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.checklist li{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.5;color:var(--text-2)}
+.checklist li b{flex:none;width:14px;font-weight:800}
+.checklist li.ok b{color:var(--ok)}
+.checklist li.warn b{color:var(--warn)}
+.checklist li.warn{color:var(--text)}
+.gen-summary{margin-top:14px;padding:11px 14px;border-radius:12px;border:1px solid var(--accent-line);background:var(--accent-soft);font-size:12.5px;display:flex;gap:6px 8px;flex-wrap:wrap;align-items:center;line-height:1.6}
+
+/* cli terminal */
+.term{border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,.08);background:#06080f;margin-top:12px}
+.term-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#0d1020;border-bottom:1px solid rgba(255,255,255,.07);font-size:12px;color:#9aa0bd}
+.term-bar .tl{display:flex;gap:5px;margin-right:4px}
+.term-bar .tl i{width:8px;height:8px;border-radius:50%;display:block}
+.term-bar .tl i:nth-child(1){background:#ff5f57}
+.term-bar .tl i:nth-child(2){background:#febc2e}
+.term-bar .tl i:nth-child(3){background:#28c840}
+.term-bar .spacer{flex:1}
+.term-bar .link-btn{color:#a3a6ff}
+.term pre{margin:0;padding:12px 14px;font-family:var(--mono);font-size:12px;line-height:1.75;color:#c9cee6;white-space:pre-wrap;word-break:break-word;max-height:300px;overflow:auto}
+.t-p{color:#a3a6ff}
+.t-dim{color:#8188ab}
+.t-ok{color:#5fe0a6}
+.t-warn{color:#f5c451}
+.cli-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:12px;margin-top:12px}
+.mini-card{border:1px solid var(--line);border-radius:12px;background:var(--inset);padding:12px 14px;min-width:0}
+.mini-card h4{margin:0 0 8px;font-size:12.5px;font-weight:700;color:var(--text-2);letter-spacing:.02em}
+.cmd-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:12px}
+.cmd-list li{font-family:var(--mono);font-size:12px;color:var(--text-2);line-height:1.55;word-break:break-word}
+.cmd-list li b{font-family:var(--sans);color:var(--text);font-weight:600;display:inline-block;min-width:70px}
+.mini-card .tbl td,.mini-card .tbl th{padding:5px 8px}
+.code-card{background:#0a0d18;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:12px 14px;overflow:auto}
+.code-card pre{margin:0;font-family:var(--mono);font-size:12px;line-height:1.7;color:#c9cee6;white-space:pre;overflow:auto}
+
+/* toast */
+.toast-wrap{position:fixed;right:18px;bottom:18px;z-index:99;display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none}
+.toast{max-width:min(520px,calc(100vw - 32px));background:var(--panel-2);border:1px solid var(--line-2);color:var(--text);border-radius:12px;padding:10px 14px;font-size:13px;box-shadow:0 16px 40px rgba(0,0,0,.4);display:flex;gap:8px;align-items:flex-start;line-height:1.5;animation:toastIn .2s ease}
+.toast i{width:8px;height:8px;border-radius:50%;background:var(--info);flex:none;margin-top:6px}
+.toast.ok i{background:var(--ok)}
+.toast.bad i{background:var(--bad)}
+.toast.warn i{background:var(--warn)}
+@keyframes toastIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* step 2：请求头 / 请求体 / 文件上传 */
+.seg.smseg button{height:26px;padding:0 9px;font-size:12px}
+.wz-subhead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0 6px;font-size:12.5px;font-weight:700;color:var(--text-2);letter-spacing:.02em;flex-wrap:wrap}
+.kv-rows{display:flex;flex-direction:column;gap:6px}
+.kv-row{display:flex;gap:6px;align-items:center;min-width:0}
+.kv-row input,.kv-row select{height:30px;font-size:12px;font-family:var(--mono);min-width:0}
+.kv-row .kv-k{flex:0 0 32%}
+.kv-row .kv-v{flex:1;min-width:0}
+.kv-row .kv-kind{flex:0 0 74px}
+.kv-del{width:26px;height:26px;border-radius:7px;border:1px solid var(--line);background:var(--panel-2);color:var(--text-3);cursor:pointer;flex:none;font-size:12px;line-height:1;padding:0}
+.kv-del:hover{color:var(--bad);border-color:var(--bad-line)}
+.file-pick{flex:1;display:flex;align-items:center;gap:8px;min-width:0}
+.file-pick-name{flex:1;min-width:0;font-size:12px;color:var(--text-2);background:var(--input);border:1px solid var(--line);border-radius:8px;height:30px;display:flex;align-items:center;padding:0 8px;overflow-wrap:anywhere;font-family:var(--mono)}
+.code-area{width:100%;min-height:92px;background:var(--input);border:1px solid var(--line-2);border-radius:9px;color:var(--text);font-family:var(--mono);font-size:12px;line-height:1.6;padding:8px 10px;resize:vertical;display:block}
+.code-area:focus{outline:none;border-color:var(--accent-line);box-shadow:0 0 0 3px var(--accent-soft)}
+.body-pane{margin-top:8px}
+.pk-del{width:24px;height:24px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--text-3);cursor:pointer;flex:none;font-size:12px;line-height:1;padding:0}
+.pk-del:hover{color:var(--bad);border-color:var(--bad-line)}
+
+/* step 3：流程编排（树） */
+.flow-wrap{border:1px solid var(--line);border-radius:12px;background:var(--inset);padding:12px 12px 10px}
+.flow-root-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px}
+.flow-list{list-style:none;margin:0;padding:0}
+.flow-node{margin-top:6px}
+.flow-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 9px;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:12.5px;min-width:0}
+.flow-badge{font-size:12px;font-weight:700;padding:1px 8px;border-radius:6px;line-height:1.6;white-space:nowrap;flex:none}
+.flow-badge.tx{color:var(--accent-ink);background:var(--accent-soft);border:1px solid var(--accent-line)}
+.flow-badge.loop{color:var(--info);background:var(--info-soft);border:1px solid rgba(87,182,245,.3)}
+.flow-badge.ifc{color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line)}
+.flow-badge.timer{color:var(--ok);background:var(--ok-soft);border:1px solid var(--ok-line)}
+.flow-badge.root{color:var(--text);background:var(--panel-2);border:1px solid var(--line-2)}
+.flow-badge.req{color:var(--text-2);background:var(--panel-2);border:1px solid var(--line)}
+.flow-badge.once{color:var(--ok);background:var(--ok-soft);border:1px solid var(--ok-line)}
+.flow-badge.switch{color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line)}
+.flow-badge.rand{color:var(--info);background:var(--info-soft);border:1px solid rgba(87,182,245,.3)}
+.flow-badge.thr{color:var(--accent-ink);background:var(--accent-soft);border:1px solid var(--accent-line)}
+.flow-badge.run{color:var(--info);background:var(--info-soft);border:1px solid rgba(87,182,245,.3)}
+.flow-badge.act{color:var(--bad);background:var(--bad-soft);border:1px solid var(--bad-line)}
+.flow-badge.setup{color:var(--ok);background:var(--ok-soft);border:1px solid var(--ok-line)}
+.flow-badge.td{color:var(--text-2);background:var(--panel-2);border:1px solid var(--line-2)}
+.flow-badge.retry{color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line)}
+.flow-badge.var{color:var(--info);background:var(--info-soft);border:1px solid rgba(87,182,245,.3)}
+.flow-sep{height:1px;background:var(--line);margin:12px 0}
+.flow-group{min-width:0}
+.flow-title{font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.flow-row .flow-name{height:28px;font-size:12.5px;font-weight:600;width:132px;flex:0 0 132px;font-family:var(--sans)}
+.flow-meta{font-size:12px;color:var(--text-3);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.flow-chips{font-size:12px;color:var(--text-3);white-space:nowrap}
+.flow-acts{margin-left:auto;display:flex;gap:4px;flex:none}
+.ic-act{width:26px;height:26px;border-radius:7px;border:1px solid var(--line);background:var(--panel-2);color:var(--text-2);cursor:pointer;font-size:12px;line-height:1;display:grid;place-items:center;padding:0}
+.ic-act:hover{color:var(--text);border-color:var(--accent-line)}
+.flow-cfg{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:5px;padding:6px 9px;border:1px dashed var(--line-2);border-radius:9px;background:var(--inset);font-size:12px;color:var(--text-2)}
+.fc-item{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-2);white-space:nowrap}
+.fc-item.grow{flex:1;min-width:180px}
+.fc-item input,.fc-item select{height:28px;font-size:12px;font-family:var(--mono);min-width:0}
+.fc-item input{width:84px}
+.fc-item.grow input{flex:1;width:auto;min-width:100px}
+.flow-note{font-size:12px;color:var(--text-3);margin-top:4px;line-height:1.55}
+.flow-kids{margin-top:2px}
+.flow-add{margin-top:6px}
+.flow-add-sel{height:28px;font-size:12px;width:auto;max-width:100%;min-width:200px;color:var(--text-2);background:var(--input);border:1px dashed var(--line-2);font-family:var(--sans)}
+.flow-empty{font-size:12px;color:var(--text-3);padding:6px 9px;border:1px dashed var(--line);border-radius:8px;margin-top:6px}
+.wz-legend{display:flex;flex-direction:column;gap:4px;margin-top:10px;font-size:12px;color:var(--text-3);line-height:1.6}
+.wz-legend b{color:var(--text-2);font-weight:700}
+
+/* responsive */
+@media (max-width:1240px){
+  .grid{grid-template-columns:minmax(0,1fr)}
+  .col-left{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  .col-left .card:first-child{grid-column:1 / -1}
+  .mgrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (max-width:980px){
+  .sidebar{display:none}
+  .page{padding:18px 16px 44px}
+}
+@media (max-width:760px){
+  .col-left{display:flex}
+  .wz-cols,.cfg-grid,.cli-grid,.wz-two{grid-template-columns:1fr}
+  .form-grid,.wz-basic,.csv-opts,.typecards{grid-template-columns:1fr}
+  .params-row{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .page{padding:14px 12px 40px}
+  .modal-mask{padding:10px}
+  .modal{max-height:calc(100vh - 20px)}
+  .rule-note{margin-left:0}
+}
+@media (max-width:640px){
+  .tbl{font-size:12px}
+  .tbl th,.tbl td{padding:7px 4px}
+  .tbl .num{font-size:12px}
+  .tbl.compact th,.tbl.compact td{padding:7px 4px}
+  .hide-narrow{display:none !important}
+}
+@media (max-width:520px){
+  .mgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .params-row{grid-template-columns:1fr}
+  .save-row{grid-template-columns:1fr}
+  .modal-head,.modal-body,.modal-foot{padding-left:14px;padding-right:14px}
+  .stepper{padding-left:14px;padding-right:14px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- ======================= 侧边栏（应用外壳） ======================= -->
+  <aside class="sidebar" aria-label="应用导航">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>
+      </div>
+      <div>
+        <div class="brand-name">测试中台</div>
+        <div class="brand-sub">本地测试工作站</div>
+      </div>
+    </div>
+    <div class="nav-group">工作台</div>
+    <a class="nav-item" href="javascript:void(0)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>首页</a>
+    <a class="nav-item" href="javascript:void(0)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>接口调试</a>
+    <a class="nav-item" href="javascript:void(0)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l4 2"/></svg>缺陷管理</a>
+    <a class="nav-item" href="javascript:void(0)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h5"/></svg>周报</a>
+    <div class="nav-group">工具</div>
+    <a class="nav-item" href="javascript:void(0)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>数据生成</a>
+    <a class="nav-item" href="javascript:void(0)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg>代码调试</a>
+    <a class="nav-item active" href="javascript:void(0)" aria-current="page"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>压力测试</a>
+    <a class="nav-item" href="javascript:void(0)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.3 2.3-2-2 2.3-2.3z"/></svg>工具箱</a>
+    <div class="sb-foot">交互原型 · 数据为演示<br>基于 1.51.1 现有能力规划</div>
+  </aside>
+
+  <!-- ======================= 主区域 ======================= -->
+  <main class="main">
+    <div class="page">
+      <header class="page-head">
+        <div class="ph-left">
+          <div class="ph-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>
+          </div>
+          <div>
+            <h1 class="ph-title">压力测试</h1>
+            <p class="ph-sub">JMeter 非 GUI · 本机直跑 · 每次运行自动留档、带序号、与上一次自动比对</p>
+          </div>
+        </div>
+        <div class="ph-actions">
+          <span class="proto-badge">交互原型 · 数据为演示</span>
+          <button type="button" class="btn ghost" id="btnTheme">浅色</button>
+          <button type="button" class="btn ghost" id="btnCli">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>
+            命令行用法
+          </button>
+          <button type="button" class="btn primary" id="btnNew">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14"/></svg>
+            新建压测脚本
+          </button>
+        </div>
+      </header>
+
+      <div class="grid">
+        <!-- ================= 左栏 ================= -->
+        <section class="col-left" aria-label="环境与运行配置">
+          <!-- 运行环境 -->
+          <div class="card" id="cardEnv">
+            <div class="card-head">
+              <h2>运行环境</h2>
+              <span class="pill ok"><span class="dot"></span>已就绪</span>
+            </div>
+            <div class="env-row">
+              <div class="env-ico" aria-hidden="true">JM</div>
+              <div class="env-main">
+                <div class="env-name">JMeter <span class="pill neutral">5.6.3</span></div>
+                <div class="env-path" title="D:\tools\apache-jmeter-5.6.3\bin\jmeter.bat">D:\tools\apache-jmeter-5.6.3\bin\jmeter.bat</div>
+              </div>
+              <div class="env-side">
+                <span class="src-chip auto">自动探测</span>
+                <button type="button" class="link-btn" data-toast="原型：真实应用中弹出文件选择框，选择 jmeter.bat 后写入设置">更换</button>
+              </div>
+            </div>
+            <div class="env-row">
+              <div class="env-ico teal" aria-hidden="true">JD</div>
+              <div class="env-main">
+                <div class="env-name">JDK <span class="pill neutral">17.0.12</span></div>
+                <div class="env-path" title="C:\Program Files\Eclipse Adoptium\jdk-17.0.12.7-hotspot">C:\Program Files\Eclipse Adoptium\jdk-17.0.12.7-hotspot</div>
+              </div>
+              <div class="env-side">
+                <span class="src-chip manual">手动指定</span>
+                <button type="button" class="link-btn" data-toast="原型：真实应用中弹出目录选择框，校验 java -version 通过后写入设置">更换</button>
+              </div>
+            </div>
+            <div class="env-foot">
+              <span class="oktext">✓ 兼容</span><span>JMeter 5.6.3 × Java 17 · 候选 2 个（设置优先，PATH 兜底）</span>
+              <button type="button" class="link-btn" data-toast="已重新探测：JMeter 5.6.3、JDK 17.0.12 可用（另一个失效的 javapath 已列入候选失败原因）">重新探测</button>
+            </div>
+          </div>
+
+          <!-- 运行配置 -->
+          <div class="card" id="cardRun">
+            <div class="card-head">
+              <h2>运行配置</h2>
+              <button type="button" class="link-btn" data-toast="原型：真实应用跳到脚本库详情（参数、最近运行、走势）">脚本库详情 ›</button>
+            </div>
+            <div class="rc-script">
+              <select id="selScript" aria-label="压测脚本">
+                <option value="0">登录-下单链路.jmx</option>
+                <option value="1">阶梯-下单压测.jmx</option>
+                <option value="2">查询订单.jmx</option>
+              </select>
+              <span class="tag">脚本库 / 接口压测</span>
+            </div>
+            <div class="params-row">
+              <label class="fld"><span>线程数</span><input id="inThreads" value="50" inputmode="numeric" autocomplete="off"></label>
+              <label class="fld"><span>Ramp-Up（秒）</span><input id="inRamp" value="5" inputmode="numeric" autocomplete="off"></label>
+              <label class="fld"><span>循环次数</span><input id="inLoops" value="10" inputmode="numeric" autocomplete="off"></label>
+            </div>
+            <div class="switch-row">
+              <div>
+                <div class="sw-title">集合点</div>
+                <div class="sw-sub">SyncTimer 屏障 · groupSize = 线程数</div>
+              </div>
+              <button type="button" class="switch" id="swSync" role="switch" aria-checked="false" aria-label="集合点"></button>
+            </div>
+            <div class="mode-row">
+              <div class="seg" id="segMode" role="group" aria-label="运行模式">
+                <button type="button" class="is-on" data-mode="report">报告模式</button>
+                <button type="button" data-mode="log">仅结果</button>
+              </div>
+              <span class="hint" id="modeHint">报告模式多生成 report/index.html</span>
+            </div>
+            <div class="save-row">
+              <label class="ck"><input type="checkbox" id="chkSaveResult" checked><i class="box"></i><span>保存结果<em>result.jtl + HTML 报告</em></span></label>
+              <label class="ck"><input type="checkbox" id="chkSaveLog" checked><i class="box"></i><span>保存日志<em>控制台 + JMeter 引擎日志</em></span></label>
+            </div>
+            <div class="out-row">
+              <span>输出目录</span>
+              <span class="out-path" title="D:\perf-runs">D:\perf-runs</span>
+              <button type="button" class="link-btn" data-toast="原型：真实应用弹出目录选择框">选择</button>
+            </div>
+            <div class="next-seq">本次将写入 <b id="nextSeqText">登录-下单链路 / 005</b><span class="muted">序号按脚本递增，删除不回收</span></div>
+            <div class="precheck" id="precheck" aria-label="运行前预检"></div>
+            <div class="run-actions">
+              <button type="button" class="btn primary big" id="btnRun">开始压测</button>
+              <button type="button" class="btn danger big" id="btnStop" hidden>停止</button>
+              <button type="button" class="btn ghost" id="btnSmoke" title="1 线程 1 循环，不保存制品，只验证脚本能否跑通">试跑 1×1</button>
+            </div>
+          </div>
+
+          <!-- 脚本库 -->
+          <div class="card" id="cardLib">
+            <div class="card-head">
+              <h2>脚本库</h2>
+              <button type="button" class="link-btn" id="btnNew2">＋ 新建</button>
+            </div>
+            <ul class="script-list" id="scriptList"></ul>
+          </div>
+        </section>
+
+        <!-- ================= 右栏 ================= -->
+        <section class="col-right" aria-label="运行结果与记录">
+          <div class="card card-main">
+            <div class="tabs-row">
+              <div class="tabs" role="tablist" aria-label="结果视图">
+                <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="result" id="tabResult">运行结果</button>
+                <button type="button" class="tab" role="tab" aria-selected="false" data-tab="history" id="tabHistory">运行记录 <span class="count" id="histCount">4</span></button>
+                <button type="button" class="tab" role="tab" aria-selected="false" data-tab="jtl" id="tabJtl">.jtl 指标</button>
+              </div>
+              <div class="tabs-side">
+                <span>脚本：<b class="mono">登录-下单链路.jmx</b></span>
+                <span>·</span>
+                <span>结果根目录：<span class="mono">D:\perf-runs\登录-下单链路\</span></span>
+              </div>
+            </div>
+
+            <!-- 运行结果 -->
+            <div class="pane is-active" id="pane-result" role="tabpanel" aria-labelledby="tabResult">
+              <div id="runView"></div>
+            </div>
+
+            <!-- 运行记录 -->
+            <div class="pane" id="pane-history" role="tabpanel" aria-labelledby="tabHistory">
+              <div class="hist-head">
+                <div class="hist-note">同一脚本按序号排列 · 点任一行查看该次的对比结果 · 数据来自 <code class="code-chip">run.json</code></div>
+                <span class="pill neutral">阈值：噪声带 ±5% · 样本下限 30</span>
+              </div>
+              <div class="tbl-wrap">
+                <table class="tbl" id="histTable">
+                  <thead>
+                    <tr>
+                      <th>序号</th><th class="hide-narrow">开始时间</th><th>负载（线程×循环）</th><th class="num hide-narrow">样本</th>
+                      <th class="num hide-narrow">错误率</th><th class="num hide-narrow">P95</th><th class="num">TPS</th><th>较上一跑</th><th>基线</th>
+                    </tr>
+                  </thead>
+                  <tbody id="histBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- .jtl 指标 -->
+            <div class="pane" id="pane-jtl" role="tabpanel" aria-labelledby="tabJtl">
+              <div class="jtl-row">
+                <span class="path" title="D:\perf-runs\登录-下单链路\004\result.jtl">D:\perf-runs\登录-下单链路\004\result.jtl</span>
+                <button type="button" class="btn ghost sm" data-toast="原型：真实应用弹出文件选择框（.jtl）">选择文件</button>
+                <button type="button" class="btn primary sm" data-toast="已分析 result.jtl：1500 样本 · 错误率 0.20% · P95 210ms（上限 256MB / 200 万行）">分析</button>
+              </div>
+              <p class="wz-hint" style="margin-top:10px">沿用现有 <b>「.jtl 指标」</b>页签：解析单个 .jtl 文件并给出指标与分接口明细；本次改造只把它接进同一套 run 目录与指标口径（最近秩法分位、byLabel 最多 100 个）。</p>
+              <div class="mgrid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+                <div class="mcard"><div class="mc-label">样本数</div><div class="mc-val">1,500</div></div>
+                <div class="mcard"><div class="mc-label">错误率</div><div class="mc-val">0.20<small>%</small></div></div>
+                <div class="mcard"><div class="mc-label">P95</div><div class="mc-val">210<small>ms</small></div></div>
+                <div class="mcard"><div class="mc-label">吞吐 TPS</div><div class="mc-val">35.7<small>/s</small></div></div>
+              </div>
+              <div class="sec-title">分接口（byLabel） <span class="muted">按错误数降序 → 样本数降序 → label 升序</span></div>
+              <div class="tbl-wrap">
+                <table class="tbl">
+                  <thead><tr><th>label</th><th class="num">样本</th><th class="num">错误</th><th class="num">错误率</th><th class="num">P90</th></tr></thead>
+                  <tbody>
+                    <tr><td class="lbl">POST /api/orders</td><td class="num">750</td><td class="num">3</td><td class="num">0.40%</td><td class="num">226 ms</td></tr>
+                    <tr><td class="lbl">POST /api/login</td><td class="num">150</td><td class="num">0</td><td class="num">0.00%</td><td class="num">188 ms</td></tr>
+                    <tr><td class="lbl">GET /api/orders</td><td class="num">600</td><td class="num">0</td><td class="num">0.00%</td><td class="num">140 ms</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- ======================= 新建压测脚本（向导） ======================= -->
+<div class="modal-mask" id="wizard" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="wzTitle">
+    <header class="modal-head">
+      <div>
+        <h2 id="wzTitle">新建压测脚本</h2>
+        <p>不写 JMX：接口目录导入或手填（请求头 / JSON / 表单 / 文件上传），用事务 / 循环 / If / 延迟编排流程，勾选预制断言 / 提取 / 加签，生成标准 .jmx 并可回 JMeter 打开继续改。</p>
+      </div>
+      <button type="button" class="icon-btn" data-close="wizard" aria-label="关闭">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <ol class="stepper" id="wzSteps">
+      <li data-step="1"><b>1</b><span>基本信息</span></li>
+      <li data-step="2"><b>2</b><span>请求内容</span></li>
+      <li data-step="3"><b>3</b><span>流程编排</span></li>
+      <li data-step="4"><b>4</b><span>数据与变量</span></li>
+      <li data-step="5"><b>5</b><span>断言 · 提取 · 加签</span></li>
+      <li data-step="6"><b>6</b><span>负载与校验</span></li>
+    </ol>
+    <div class="modal-body">
+
+      <!-- Step 1 -->
+      <section class="wz-step is-active" data-pane="1">
+        <div class="form-grid">
+          <label class="fld"><span>脚本名称</span><input id="wzName" value="登录-下单链路-v2" autocomplete="off"></label>
+          <label class="fld"><span>保存位置</span>
+            <select id="wzWhere">
+              <option>脚本库 / 接口压测</option>
+              <option>脚本库 / 根目录</option>
+              <option>仅保存到本地文件…（生成后自选）</option>
+            </select>
+          </label>
+        </div>
+        <div class="wz-label" style="margin-top:14px">线程组类型</div>
+        <div class="typecards" id="wzTypes">
+          <label class="typecard">
+            <input type="radio" name="wzType" value="fixed">
+            <span class="typecard-inner"><b class="tc-title">固定并发</b><span class="tc-desc">线程数恒定，跑满循环即止。最常用的基线压测。</span></span>
+          </label>
+          <label class="typecard">
+            <input type="radio" name="wzType" value="sync" checked>
+            <span class="typecard-inner"><b class="tc-title">集合点同步</b><span class="tc-desc">SyncTimer 屏障：攒够线程同一时刻齐发，测瞬时冲击。</span></span>
+          </label>
+          <label class="typecard">
+            <input type="radio" name="wzType" value="stepping">
+            <span class="typecard-inner"><b class="tc-title">阶梯压测</b><span class="tc-desc">分段加压（100 → 500 线程），用来找拐点。</span></span>
+          </label>
+        </div>
+        <div class="wz-basic">
+          <label class="fld"><span>线程数</span><input id="wzThreads" value="50" inputmode="numeric" autocomplete="off"></label>
+          <label class="fld"><span>循环次数</span><input id="wzLoops" value="10" inputmode="numeric" autocomplete="off"></label>
+          <label class="fld" id="wzRampField"><span>Ramp-Up（秒）</span><input id="wzRamp" value="0" inputmode="numeric" autocomplete="off"></label>
+        </div>
+        <p class="wz-hint" id="wzTypeHint">集合点同步：Ramp-Up 固定为 0（一次性起跑），SyncTimer.groupSize = 线程数。</p>
+      </section>
+
+      <!-- Step 2 -->
+      <section class="wz-step" data-pane="2">
+        <div class="wz-row-between">
+          <div class="seg" id="wzSrc" role="group" aria-label="请求来源">
+            <button type="button" class="is-on" data-src="catalog">接口目录导入</button>
+            <button type="button" data-src="manual">手工填写</button>
+          </div>
+          <span class="wz-hint-inline">两种来源逐条加入同一个「已选请求」；切到「手工填写」时不显示接口目录</span>
+        </div>
+        <div class="wz-cols">
+          <div>
+            <!-- 接口目录模式 -->
+            <div id="wzCatalog">
+              <div class="wz-label">接口目录 · 已勾选 <span id="wzPickCount">3</span> / 4</div>
+              <div class="api-list" id="wzApiList"></div>
+              <p class="wz-hint-inline" style="margin-top:8px">来自「接口调试 → 接口目录」（apiRequests）。导入时带入方法、URL、请求头与 Body；第 2 步也可继续微调。</p>
+            </div>
+
+            <!-- 手工填写模式（接口目录整个隐藏） -->
+            <div id="wzManual" hidden>
+              <div class="wz-label">手工填写请求</div>
+              <div class="form-grid">
+                <label class="fld"><span>请求名</span><input id="wzMName" placeholder="例如：上传头像" autocomplete="off"></label>
+                <label class="fld"><span>方法</span>
+                  <select id="wzMMethod"><option>GET</option><option selected>POST</option><option>PUT</option><option>DELETE</option><option>PATCH</option></select>
+                </label>
+              </div>
+              <label class="fld" style="margin-top:10px"><span>地址</span><input id="wzMUrl" placeholder="https://api.example.com/api/upload 或 /api/upload" autocomplete="off"></label>
+
+              <div class="wz-subhead"><span>局部请求头（Headers · 仅本请求）</span><button type="button" class="btn ghost sm" id="wzHdrAdd">＋ 添加一行</button></div>
+              <div class="kv-rows" id="wzHdrRows"></div>
+              <p class="wz-hint-inline" style="margin-top:5px">只作用于当前请求；值里可写 <code>${token}</code> 等变量。要作用到所有请求 → 用第 3 步顶部的「全局请求头（线程组级）」。</p>
+
+              <div class="wz-subhead"><span>请求体（Body）</span>
+                <div class="seg smseg" id="wzBodyType" role="group" aria-label="请求体类型">
+                  <button type="button" data-bt="none">无</button>
+                  <button type="button" data-bt="json" class="is-on">JSON</button>
+                  <button type="button" data-bt="form">x-www-form-urlencoded</button>
+                  <button type="button" data-bt="formdata">form-data（含文件）</button>
+                  <button type="button" data-bt="raw">原始文本</button>
+                </div>
+              </div>
+              <div class="body-pane" id="wzBodyNone" hidden><p class="wz-hint-inline">GET / HEAD 等不带请求体时选这个。</p></div>
+              <div class="body-pane" id="wzBodyJson">
+                <textarea id="wzJsonText" class="code-area" spellcheck="false" aria-label="JSON 请求体">{
+  "fileName": "avatar-${uid}.png",
+  "size": 20480
+}</textarea>
+                <div class="wz-inline-actions">
+                  <button type="button" class="btn ghost sm" data-toast="JSON 语法校验通过（原型为演示文本）">校验 JSON</button>
+                  <span class="wz-hint-inline">Content-Type 自动写入 <code>application/json</code>；可用 <code>${uid}</code> 这类变量</span>
+                </div>
+              </div>
+              <div class="body-pane" id="wzBodyForm" hidden>
+                <div class="kv-rows" id="wzFormRows"></div>
+                <div class="wz-inline-actions">
+                  <button type="button" class="btn ghost sm" id="wzFormAdd">＋ 添加字段</button>
+                  <span class="wz-hint-inline">Content-Type 自动写入 <code>application/x-www-form-urlencoded</code></span>
+                </div>
+              </div>
+              <div class="body-pane" id="wzBodyFormData" hidden>
+                <div class="kv-rows" id="wzFdRows"></div>
+                <div class="wz-inline-actions">
+                  <button type="button" class="btn ghost sm" id="wzFdAdd">＋ 添加字段</button>
+                  <span class="wz-hint-inline">长这样：上传图片 / 附件用 <b>文件</b> 行，普通字段用 <b>文本</b> 行</span>
+                </div>
+                <p class="wz-hint-inline" style="margin-top:6px">「选择文件」后会把文件复制到脚本同目录，JMX 里只写文件名（相对路径）；<code>Content-Type: multipart/form-data; boundary=…</code> 由 JMeter 自动生成，<b>不要手填</b>。CSV 也能按行驱动不同文件（<code>${uploadFile}</code>）。</p>
+              </div>
+              <div class="body-pane" id="wzBodyRaw" hidden>
+                <textarea id="wzRawText" class="code-area" spellcheck="false" aria-label="原始请求体" placeholder="原始请求体文本，可含 ${变量}">raw-body-demo</textarea>
+                <div class="wz-inline-actions"><span class="wz-hint-inline">Content-Type 需在「请求头」里自己填（如 <code>text/plain</code>、<code>application/xml</code>）</span></div>
+              </div>
+
+              <div class="wz-inline-actions">
+                <button type="button" class="btn primary sm" id="wzMAdd">＋ 加入已选请求</button>
+                <button type="button" class="btn ghost sm" id="wzMReset">清空表单</button>
+                <span class="wz-hint-inline">加入后出现在右侧列表；在第 3 步「流程编排」里包事务 / 循环 / If / 延迟</span>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="wz-label">已选请求（按执行顺序 · <span id="wzPickedCount">3</span> 条）</div>
+            <ol class="picked" id="wzPicked"></ol>
+            <p class="wz-hint-inline" style="margin-top:8px">变量用 <code>${变量}</code> 引用；断言 / 提取 / 加签在第 5 步。点右侧 ✕ 可从已选移除。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 3 流程编排 -->
+      <section class="wz-step" data-pane="3">
+        <div class="wz-row-between">
+          <div class="wz-label" style="margin:0">执行流程（对应 JMeter 的逻辑控制器）</div>
+          <button type="button" class="btn ghost sm" id="wzFlowDemo">套用示例：setUp + 事务 + If + 重试 + 延迟</button>
+        </div>
+        <p class="wz-hint" style="margin-top:0">三块独立根：<b>setUp 线程组</b>（全局准备，压测开始前一次）、<b>线程组</b>（主压测，可设失败策略）、<b>tearDown 线程组</b>（全局收尾，压测结束后一次）。每个步骤右侧可「上移 / 下移 / 移除」；根和容器底部的「＋ 添加…」可加 <b>请求 / 控制器 / 定时器 / 变量生成 / 流程动作</b>（可嵌套）。</p>
+        <div class="wz-subhead" style="margin-top:12px"><span>全局请求头（线程组级 · 所有请求继承）</span><button type="button" class="btn ghost sm" id="wzGlobalHdrAdd">＋ 添加一行</button></div>
+        <div class="kv-rows" id="wzGlobalHdrRows"></div>
+        <p class="wz-hint-inline" style="margin:5px 0 10px">全局 = 线程组级 <code>HeaderManager</code>；局部 = 每个请求自己的请求头（第 2 步）。两者同名时的合并 / 覆盖以 JMeter 实际行为为准（原型按「局部优先」提示，落地前先实测 5.6.3）。</p>
+        <div id="wzFlow"></div>
+        <div class="wz-legend">
+          <span><b>事务</b> Transaction Controller：把一组请求汇总成一条「事务」样本（吞吐 / 响应时间）；Generate parent sample 开</span>
+          <span><b>循环</b> 固定次数 → Loop Controller；条件 → While Controller；遍历变量 → ForEach Controller；<b>If</b> 条件为真才执行子步骤</span>
+          <span><b>更多</b> 仅一次（Once Only）· 分支（Switch）· 随机 / 随机顺序 · 配比（Throughput）· 限时（Runtime）· 重试模板（While + 计数器 + If）· 变量生成（前置函数）· 动作（Flow Control Action）</span>
+          <span><b>初始化 / 清理</b> setUp 线程组（压测前一次：登录预热 / 造数）· tearDown 线程组（压测后一次：清理）；<b>失败策略</b> on_sample_error 在工作线程组头</span>
+          <span><b>定时</b> 固定（Constant Timer）/ 随机（Uniform Random Timer）/ 目标吞吐（Constant Throughput Timer，样本/分钟）；作用域内请求<b>之前</b>生效</span>
+        </div>
+      </section>
+
+      <!-- Step 4 数据与变量 -->
+      <section class="wz-step" data-pane="4">
+        <div class="csv-head">
+          <span class="csv-file">users_1000.csv</span>
+          <span class="csv-meta">1000 行 · 4 列 · UTF-8 · 12 KB · 已复制到脚本同目录</span>
+          <button type="button" class="btn ghost sm" style="margin-left:auto" data-toast="原型：真实应用弹出 CSV 选择框，读取表头并预览前 20 行">更换 CSV</button>
+        </div>
+        <div class="wz-two" style="margin-top:12px">
+          <div>
+            <div class="wz-label">前 4 行预览（敏感列已打码）</div>
+            <div class="tbl-wrap">
+              <table class="tbl">
+                <thead><tr><th>手机号</th><th>密码</th><th>用户ID</th><th>地区</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">138****0001</td><td class="mono">••••••</td><td class="mono">U100001</td><td>华东</td></tr>
+                  <tr><td class="mono">138****0002</td><td class="mono">••••••</td><td class="mono">U100002</td><td>华北</td></tr>
+                  <tr><td class="mono">138****0003</td><td class="mono">••••••</td><td class="mono">U100003</td><td>华南</td></tr>
+                  <tr><td class="mono">138****0004</td><td class="mono">••••••</td><td class="mono">U100004</td><td>西南</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <div class="wz-label">列 → 变量名映射（JMeter 变量规则：字母/数字/下划线，不以数字开头）</div>
+            <div class="tbl-wrap">
+              <table class="tbl map-table">
+                <thead><tr><th>CSV 列</th><th>变量名</th></tr></thead>
+                <tbody>
+                  <tr><td>手机号</td><td><input value="phone" aria-label="手机号映射变量名"></td></tr>
+                  <tr><td>密码</td><td><input value="password" aria-label="密码映射变量名"></td></tr>
+                  <tr><td>用户ID</td><td><input value="uid" aria-label="用户ID映射变量名"></td></tr>
+                  <tr><td>地区</td><td><input value="region" aria-label="地区映射变量名"></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div class="wz-label" style="margin-top:14px">读取选项</div>
+        <div class="csv-opts">
+          <label class="fld"><span>文件编码</span><select><option>UTF-8（自动去 BOM）</option><option>GBK</option></select></label>
+          <label class="fld"><span>分隔符</span><select><option>逗号 ,</option><option>制表符 Tab</option><option>分号 ;</option></select></label>
+          <label class="fld"><span>线程共享</span><select><option>所有线程共享队列（shareMode.all）</option><option>每线程各自独立（shareMode.group）</option></select></label>
+        </div>
+        <div class="opts-row">
+          <label class="ck"><input type="checkbox" checked><i class="box"></i><span>首行是表头</span></label>
+          <label class="ck"><input type="checkbox" checked><i class="box"></i><span>读完循环使用（recycle）</span></label>
+          <label class="ck"><input type="checkbox"><i class="box"></i><span>读到末尾停止线程（stopThread）</span></label>
+        </div>
+        <div class="wz-label" style="margin-top:14px">已定义变量</div>
+        <div class="var-chips">
+          <span class="code-chip">${phone}</span><span class="code-chip">${password}</span><span class="code-chip">${uid}</span><span class="code-chip">${region}</span>
+          <span class="code-chip">${token}</span><span class="code-chip">${orderId}</span><span class="code-chip">${timestamp}</span><span class="code-chip">${nonce}</span>
+        </div>
+        <p class="wz-hint">50 线程 × 10 循环 = 500 次迭代（每次迭代 3 个请求 → 1500 样本）；CSV 有 1000 行 → 够用，不会触发循环读取。</p>
+      </section>
+
+      <!-- Step 5 断言 · 提取 · 加签 -->
+      <section class="wz-step" data-pane="5">
+        <div class="wz-row-between">
+          <div class="wz-req-tabs" id="wzReqTabs" role="tablist" aria-label="按请求配置"></div>
+          <label class="ck"><input type="checkbox" id="wzOnce"><i class="box"></i><span>仅一次登录（全局共享属性 <code class="code-chip">${__P(token,)}</code>）</span></label>
+        </div>
+        <p class="wz-hint" style="margin-top:0">默认<b>线程内作用域</b>：同一线程里提取的变量可直接被后续请求引用；只有「所有线程用同一身份」才勾全局共享（setUp 线程组 + __setProperty）。线程内只登录一次用第 3 步的「仅一次（Once Only）」容器；这里的勾是「所有线程合计只做一次」。</p>
+        <div id="wzCfg"></div>
+      </section>
+
+      <!-- Step 6 负载与校验 -->
+      <section class="wz-step" data-pane="6">
+        <div id="wzLoad"></div>
+        <div class="wz-label" style="margin-top:16px">保存前校验</div>
+        <ul class="checklist" id="wzChecks"></ul>
+        <div class="gen-summary" id="wzSummary"></div>
+      </section>
+    </div>
+    <footer class="modal-foot">
+      <div class="foot-info" id="wzFootInfo">第 1 / 6 步 · 基本信息</div>
+      <div class="foot-actions">
+        <button type="button" class="btn ghost" id="wzPrev">上一步</button>
+        <button type="button" class="btn primary" id="wzNext">下一步</button>
+        <button type="button" class="btn primary" id="wzGen" hidden>生成 .jmx 并加入脚本库</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<!-- ======================= 命令行用法 ======================= -->
+<div class="modal-mask" id="cliModal" hidden>
+  <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="cliTitle">
+    <header class="modal-head">
+      <div>
+        <h2 id="cliTitle">命令行运行（cmd）</h2>
+        <p>GUI 与 cmd 共用同一个纯 Node 内核：探测、运行、序号分配、run.json、比对规则都是同一套。</p>
+      </div>
+      <button type="button" class="icon-btn" data-close="cliModal" aria-label="关闭">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="modal-body">
+      <div class="term">
+        <div class="term-bar">
+          <span class="tl"><i></i><i></i><i></i></span>
+          <span>cmd — 压力测试</span><span class="spacer"></span>
+          <button type="button" class="link-btn" data-toast="已复制命令">复制</button>
+        </div>
+        <pre><span class="t-p">D:\perf-runs&gt;</span> perf run --script 登录-下单链路.jmx --threads 50 --loops 10 --save
+<span class="t-dim">[perf] 环境：JMeter 5.6.3 · Java 17.0.12（设置优先，自动探测）</span>
+<span class="t-dim">[perf] 预检通过 · 分配序号 第 005 次 → D:\perf-runs\登录-下单链路\005</span>
+<span class="t-dim">[cmd]  jmeter.bat -n -t 登录-下单链路.jmx -l result.jtl -j jmeter-engine.log -Jthreads=50 -Jloops=10 -e -o report</span>
+Created the tree successfully using 登录-下单链路.jmx
+summary =   1500 in 00:00:42 =   35.7/s Avg:   120 Min:    38 Max:   880 Err: 3 (0.20%)
+<span class="t-dim">[perf] 结果解析：1500 样本 · 错误率 0.20% · P95 210ms · TPS 35.7</span>
+<span class="t-ok">[perf] 较 第 004 次：提升（TPS +10.2% · P95 +1.0% · 错误率持平 0.20%）</span>
+<span class="t-dim">[perf] 已保存：result.jtl · jmeter.log · jmeter-engine.log · report/index.html · run.json</span>
+<span class="t-ok">[perf] 完成 · 退出码 0</span></pre>
+      </div>
+      <div class="cli-grid">
+        <div class="mini-card">
+          <h4>常用命令</h4>
+          <ul class="cmd-list">
+            <li><b>探测环境</b>perf detect [--json]</li>
+            <li><b>运行</b>perf run --script &lt;a.jmx&gt; [--threads N] [--loops N] [--save] [--json]</li>
+            <li><b>历史</b>perf runs list --script &lt;a.jmx&gt;</li>
+            <li><b>对比</b>perf compare &lt;runIdA&gt; &lt;runIdB&gt; [--json]</li>
+            <li><b>导出</b>perf export &lt;runId&gt; [--format md|json]</li>
+          </ul>
+        </div>
+        <div class="mini-card">
+          <h4>退出码（脚本可判）</h4>
+          <table class="tbl">
+            <tbody>
+              <tr><td class="mono">0</td><td>成功且解析成功</td></tr>
+              <tr><td class="mono">2</td><td>用法 / 参数错误</td></tr>
+              <tr><td class="mono">3</td><td>环境不可用（JDK / JMeter）</td></tr>
+              <tr><td class="mono">4</td><td>脚本 / 数据校验失败</td></tr>
+              <tr><td class="mono">5</td><td>JMeter 运行失败</td></tr>
+              <tr><td class="mono">6</td><td>结果解析失败</td></tr>
+              <tr><td class="mono">7</td><td>被中断 / 停止</td></tr>
+              <tr><td class="mono">8</td><td>序号或产物写入失败</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <footer class="modal-foot">
+      <div class="foot-info">打包形态：<span class="mono">ELECTRON_RUN_AS_NODE=1</span> 由主程序 exe 执行 <span class="mono">scripts/perf-cli.js</span>（M0 先验证 Windows cmd 下 stdout 可见性）</div>
+      <div class="foot-actions"><button type="button" class="btn ghost" data-close="cliModal">关闭</button></div>
+    </footer>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toasts" aria-live="polite"></div>
+
+<script>
+(function(){
+  'use strict';
+  var $ = function(s, r){ return (r || document).querySelector(s); };
+  var $$ = function(s, r){ return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var esc = function(v){ return String(v == null ? '' : v).replace(/[&<>"]/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]; }); };
+  var pad3 = function(n){ return String(n).padStart(3, '0'); };
+  var fmtInt = function(n){ return Math.round(n).toLocaleString('en-US'); };
+
+  /* ========================= 数据 ========================= */
+  var SCRIPT = { name: '登录-下单链路.jmx', hash: 'a91f3c2e' };
+  var runs = [
+    { seq:1, startedAt:'2026-12-29 14:10:02', durationMs:51000, status:'success', exitCode:0, saved:true, saveResult:true, saveLog:true, scriptHash:SCRIPT.hash,
+      params:{threads:50, loops:10, rampUpSec:5, syncTimer:false, jmeterVersion:'5.6.3', javaMajor:17},
+      metrics:{samples:1500, errors:12, errorPct:0.8, avg:131, min:42, max:1050, p50:122, p90:185, p95:220, p99:410, tps:29.4, spanMs:51020},
+      byLabel:[{label:'POST /api/login', samples:150, errors:3, p90:205},{label:'GET /api/orders', samples:600, errors:0, p90:152},{label:'POST /api/orders', samples:750, errors:9, p90:252}] },
+    { seq:2, startedAt:'2026-12-29 14:35:40', durationMs:66100, status:'success', exitCode:0, saved:true, saveResult:true, saveLog:true, scriptHash:SCRIPT.hash,
+      params:{threads:100, loops:10, rampUpSec:5, syncTimer:false, jmeterVersion:'5.6.3', javaMajor:17},
+      metrics:{samples:3000, errors:24, errorPct:0.8, avg:230, min:60, max:1480, p50:210, p90:320, p95:380, p99:560, tps:45.5, spanMs:65934},
+      byLabel:[{label:'POST /api/login', samples:300, errors:4, p90:300},{label:'GET /api/orders', samples:1200, errors:0, p90:190},{label:'POST /api/orders', samples:1500, errors:20, p90:360}] },
+    { seq:3, startedAt:'2026-12-29 15:20:11', durationMs:46300, status:'success', exitCode:0, saved:true, saveResult:true, saveLog:true, scriptHash:SCRIPT.hash,
+      params:{threads:50, loops:10, rampUpSec:5, syncTimer:false, jmeterVersion:'5.6.3', javaMajor:17},
+      metrics:{samples:1500, errors:3, errorPct:0.2, avg:118, min:40, max:900, p50:108, p90:176, p95:208, p99:390, tps:32.4, spanMs:46296},
+      byLabel:[{label:'POST /api/login', samples:150, errors:1, p90:196},{label:'GET /api/orders', samples:600, errors:0, p90:146},{label:'POST /api/orders', samples:750, errors:2, p90:244}] },
+    { seq:4, startedAt:'2026-12-29 16:02:10', durationMs:42000, status:'success', exitCode:0, saved:true, saveResult:true, saveLog:true, scriptHash:SCRIPT.hash,
+      params:{threads:50, loops:10, rampUpSec:5, syncTimer:false, jmeterVersion:'5.6.3', javaMajor:17},
+      metrics:{samples:1500, errors:3, errorPct:0.2, avg:120, min:38, max:880, p50:110, p90:180, p95:210, p99:400, tps:35.7, spanMs:42017},
+      byLabel:[{label:'POST /api/login', samples:150, errors:0, p90:188},{label:'GET /api/orders', samples:600, errors:0, p90:140},{label:'POST /api/orders', samples:750, errors:3, p90:226}] }
+  ];
+
+  var METRIC_DEFS = [
+    { key:'tps', label:'吞吐 TPS', unit:'/s', better:'high' },
+    { key:'avg', label:'平均响应', unit:'ms', better:'low' },
+    { key:'p50', label:'P50', unit:'ms', better:'low' },
+    { key:'p90', label:'P90', unit:'ms', better:'low' },
+    { key:'p95', label:'P95', unit:'ms', better:'low' },
+    { key:'p99', label:'P99', unit:'ms', better:'low' },
+    { key:'max', label:'最大响应', unit:'ms', better:'low' },
+    { key:'errorPct', label:'错误率', unit:'%', better:'low' },
+    { key:'errors', label:'错误数', unit:'', better:'low' },
+    { key:'samples', label:'样本数', unit:'', better:'neutral' }
+  ];
+  var CARD_KEYS = ['tps','avg','p95','p99','errorPct','samples'];
+  var TONES = {
+    up:{label:'提升', sym:'↑', cls:'up'},
+    down:{label:'下降', sym:'↓', cls:'down'},
+    flat:{label:'基本持平', sym:'→', cls:'flat'},
+    mixed:{label:'有升有降', sym:'↕', cls:'mixed'},
+    un:{label:'不可比', sym:'!', cls:'un'},
+    first:{label:'首次运行', sym:'•', cls:'first'}
+  };
+  var MV = { better:['提升','up'], worse:['下降','down'], flat:['持平','flat'], neutral:['—','neutral'] };
+
+  var BAND = 5;          /* 噪声带 % */
+  var MIN_SAMPLES = 30;  /* 样本下限 */
+  var lockedBaselineSeq = null;
+  var activeSeq = 4;
+  var activeTab = 'result';
+  var running = false;
+  var runningState = null;
+  var runTimer = null;
+  var scenarioIdx = 0;
+  var scenarios = ['down','flat','up'];
+
+  /* ========================= 格式 / 判定 ========================= */
+  function defOf(key){ return METRIC_DEFS.filter(function(d){ return d.key === key; })[0]; }
+  function fmtVal(d, v){
+    if (d.key === 'errorPct') return Number(v).toFixed(2);
+    if (d.key === 'tps') return Number(v).toFixed(1);
+    if (d.unit === 'ms') return String(Math.round(v));
+    return Math.round(v).toLocaleString('en-US');
+  }
+  function fmtWithUnit(d, v){
+    var s = fmtVal(d, v);
+    if (d.key === 'errorPct') return s + '%';
+    if (d.unit) return s + ' ' + d.unit;
+    return s;
+  }
+  function pctChange(cur, base){
+    if (base === 0) return cur === 0 ? 0 : (cur > 0 ? Infinity : -Infinity);
+    return (cur - base) / base * 100;
+  }
+  function errRel(cur, base){
+    if (base === 0) return cur === 0 ? 0 : Infinity;
+    return (cur - base) / base * 100;
+  }
+  function errVerdictByRel(rel){
+    if (rel > BAND) return 'worse';
+    if (rel < -BAND) return 'better';
+    return 'flat';
+  }
+  function judge(def, cur, base){
+    if (def.better === 'neutral') return { verdict:'neutral', text:'—' };
+    if (def.key === 'errorPct'){
+      var pp = cur - base;
+      var rel = errRel(cur, base);
+      var v = errVerdictByRel(rel);
+      var sign = pp > 0 ? '+' : (pp < 0 ? '−' : '±');
+      return { verdict:v, rel:rel, pp:pp, text: sign + Math.abs(pp).toFixed(2) + ' pp' };
+    }
+    var r = pctChange(cur, base);
+    var vv = 'flat';
+    if (r > BAND) vv = def.better === 'high' ? 'better' : 'worse';
+    else if (r < -BAND) vv = def.better === 'high' ? 'worse' : 'better';
+    var sg = r > 0 ? '+' : (r < 0 ? '−' : '±');
+    var txt = isFinite(r) ? sg + Math.abs(r).toFixed(1) + '%' : (r > 0 ? '+∞' : '−∞');
+    return { verdict:vv, rel:r, text:txt };
+  }
+
+  function checkComparable(cur, base){
+    var reasons = [];
+    if (cur.scriptHash !== base.scriptHash) reasons.push({ code:'script-changed', text:'脚本内容已变更' });
+    var names = { threads:'线程数', loops:'循环次数', rampUpSec:'Ramp-Up', syncTimer:'集合点' };
+    var diffs = [];
+    ['threads','loops','rampUpSec','syncTimer'].forEach(function(k){
+      if (cur.params[k] !== base.params[k]){
+        var f = function(v){ return typeof v === 'boolean' ? (v ? '开' : '关') : v; };
+        diffs.push(names[k] + ' ' + f(base.params[k]) + ' → ' + f(cur.params[k]));
+      }
+    });
+    if (diffs.length) reasons.push({ code:'params-changed', text:'参数已变：' + diffs.join('、') });
+    if (cur.status !== 'success') reasons.push({ code:'invalid-run', text:'本次运行未成功完成' });
+    else if (!(cur.metrics.samples >= MIN_SAMPLES)) reasons.push({ code:'invalid-run', text:'样本不足 ' + MIN_SAMPLES + '，暂不判定' });
+    return { ok: reasons.length === 0, reasons: reasons };
+  }
+
+  function analyzeAgainst(cur, base, skipped, locked){
+    var per = {};
+    METRIC_DEFS.forEach(function(d){ per[d.key] = judge(d, cur.metrics[d.key], base.metrics[d.key]); });
+    var err = per.errorPct.verdict, tps = per.tps.verdict, p95 = per.p95.verdict;
+    var hardError = cur.metrics.errorPct > 1;
+    var verdict;
+    if (err === 'worse' || hardError) verdict = 'down';
+    else if (tps === 'better' && p95 !== 'worse') verdict = 'up';
+    else if (tps === 'worse' || p95 === 'worse') verdict = 'down';
+    else if (tps === 'flat' && p95 === 'flat' && err === 'flat') verdict = 'flat';
+    else verdict = 'mixed';
+
+    var errText = err === 'flat'
+      ? '错误率持平 ' + cur.metrics.errorPct.toFixed(2) + '%'
+      : '错误率 ' + base.metrics.errorPct.toFixed(2) + '% → ' + cur.metrics.errorPct.toFixed(2) + '%';
+    var reason;
+    if (verdict === 'down' && (err === 'worse' || hardError)) reason = errText + ' · TPS ' + per.tps.text + ' · P95 ' + per.p95.text;
+    else reason = 'TPS ' + per.tps.text + ' · P95 ' + per.p95.text + ' · ' + errText;
+
+    var warnings = [];
+    if (cur.params.jmeterVersion !== base.params.jmeterVersion) warnings.push('JMeter 版本已变，仅供参考');
+    if (cur.params.javaMajor !== base.params.javaMajor) warnings.push('JDK 主版本已变，仅供参考');
+    var sd = Math.abs(cur.metrics.samples - base.metrics.samples) / base.metrics.samples * 100;
+    if (sd > 20) warnings.push('样本量相差 ' + sd.toFixed(0) + '%');
+
+    return { first:false, comparable:true, locked:!!locked, baseline:base, skipped:skipped || [], reasons:[], verdict:verdict, per:per, reason:reason, warnings:warnings };
+  }
+
+  function evaluate(run){
+    var idx = runs.indexOf(run);
+    var emptyEv = { first:true, comparable:false, locked:false, baseline:null, skipped:[], reasons:[], verdict:'first', warnings:[] };
+    if (idx < 0) return emptyEv;
+
+    if (lockedBaselineSeq != null){
+      var lb = runs.filter(function(r){ return r.seq === lockedBaselineSeq; })[0];
+      if (lb && lb.seq !== run.seq){
+        var c = checkComparable(run, lb);
+        if (c.ok) return analyzeAgainst(run, lb, [], true);
+        return { first:false, comparable:false, locked:true, baseline:lb, skipped:[], reasons:c.reasons, verdict:'un', warnings:[] };
+      }
+    }
+    if (idx === 0) return emptyEv;
+
+    var skipped = [];
+    for (var j = idx - 1; j >= 0; j--){
+      var cand = runs[j];
+      var cc = checkComparable(run, cand);
+      if (cc.ok) return analyzeAgainst(run, cand, skipped, false);
+      skipped.push({ seq:cand.seq, reasons:cc.reasons });
+    }
+    var prev = runs[idx - 1];
+    var cp = checkComparable(run, prev);
+    return { first:false, comparable:false, locked:false, baseline:prev, skipped:[], reasons:cp.reasons, verdict:'un', warnings:[] };
+  }
+
+  /* ========================= toast / modal ========================= */
+  function showToast(msg, tone, ms){
+    var wrap = $('#toasts');
+    var el = document.createElement('div');
+    el.className = 'toast ' + (tone || 'info');
+    el.innerHTML = '<i></i><span>' + esc(msg) + '</span>';
+    wrap.appendChild(el);
+    setTimeout(function(){ if (el.parentNode) el.parentNode.removeChild(el); }, ms || 2800);
+  }
+
+  function openModal(id){
+    var m = $('#' + id); if (!m) return;
+    m.hidden = false;
+    document.body.classList.add('no-scroll');
+  }
+  function closeModal(id){
+    var m = $('#' + id); if (!m) return;
+    m.hidden = true;
+    if ($$('.modal-mask').every(function(x){ return x.hidden; })) document.body.classList.remove('no-scroll');
+  }
+
+  /* ========================= 环境 & 配置卡片 ========================= */
+  function nextSeq(){ return runs[runs.length - 1].seq + 1; }
+
+  function renderPrecheck(){
+    var sync = $('#swSync').getAttribute('aria-checked') === 'true';
+    var items = [
+      ['ok', '脚本存在 · 含 <code>${__P(threads)}</code> / <code>${__P(loops)}</code>，线程与循环覆盖将生效'],
+      ['ok', '引用数据 users_1000.csv 在脚本目录（1000 行 · 4 列）'],
+      ['ok', '输出目录可写 · 本次将写入第 ' + pad3(nextSeq()) + ' 次']
+    ];
+    if (sync) items.push(['warn', '已开集合点：Ramp-Up 按 0 秒执行；若用 -Jthreads 改并发，将生成临时副本同步 groupSize（避免无限等待）']);
+    else items.push(['ok', 'JMeter 5.6.3 × Java 17 兼容 · 环境预检通过']);
+    $('#precheck').innerHTML = items.map(function(it){
+      return '<div class="pc-item ' + it[0] + '"><b>' + (it[0] === 'ok' ? '✓' : '!') + '</b><span>' + it[1] + '</span></div>';
+    }).join('');
+    $('#nextSeqText').textContent = '登录-下单链路 / ' + pad3(nextSeq());
+    $('#histCount').textContent = String(runs.length);
+  }
+
+  /* ========================= 运行结果渲染 ========================= */
+  function toneOfVerdict(v){
+    if (v === 'better') return 'up';
+    if (v === 'worse') return 'down';
+    if (v === 'flat') return 'flat';
+    return 'neutral';
+  }
+
+  function renderMetricCards(run, ev, isRunning){
+    return CARD_KEYS.map(function(k){
+      var d = defOf(k);
+      var val = fmtVal(d, run.metrics[k]);
+      var deltaHtml = '';
+      if (isRunning){
+        deltaHtml = '<div class="mc-delta tone-neutral">施压中…</div>';
+      } else if (ev && ev.comparable && ev.per){
+        var j = ev.per[k];
+        if (j.verdict === 'neutral'){
+          deltaHtml = '<div class="mc-delta tone-neutral">' + j.text + '</div>';
+        } else {
+          var tone = toneOfVerdict(j.verdict);
+          deltaHtml = '<div class="mc-delta tone-' + tone + '">' + j.text + '<span class="mc-verdict">' + MV[j.verdict][0] + '</span></div>';
+        }
+      } else {
+        deltaHtml = '<div class="mc-delta tone-neutral">—</div>';
+      }
+      var unit = d.unit ? '<small>' + d.unit + '</small>' : '';
+      return '<div class="mcard"><div class="mc-label">' + d.label + '</div><div class="mc-val">' + val + unit + '</div>' + deltaHtml + '</div>';
+    }).join('');
+  }
+
+  function renderCompareTable(run, ev){
+    var rows = METRIC_DEFS.map(function(d){
+      var cur = run.metrics[d.key], base = ev.baseline.metrics[d.key];
+      var j = ev.per[d.key];
+      var tone = toneOfVerdict(j.verdict);
+      var judgeCell;
+      if (j.verdict === 'neutral') judgeCell = '<span class="vtag flat">—</span>';
+      else judgeCell = '<span class="vtag ' + MV[j.verdict][1] + '">' + MV[j.verdict][0] + '</span>';
+      var deltaCls = j.verdict === 'better' ? 'tone-up' : j.verdict === 'worse' ? 'tone-down' : j.verdict === 'flat' ? 'tone-flat' : 'tone-neutral';
+      return '<tr><td class="lbl">' + d.label + '</td>' +
+        '<td class="num">' + fmtWithUnit(d, base) + '</td>' +
+        '<td class="num">' + fmtWithUnit(d, cur) + '</td>' +
+        '<td class="num ' + deltaCls + '">' + j.text + '</td>' +
+        '<td>' + judgeCell + '</td></tr>';
+    }).join('');
+    return '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+      '<th>指标</th><th class="num">基线<span class="hide-narrow"> #' + pad3(ev.baseline.seq) + '</span></th><th class="num">本次<span class="hide-narrow"> #' + pad3(run.seq) + '</span></th><th class="num">变化</th><th>判定</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+
+  function renderLabelTable(run, ev){
+    var baseLabels = ev.baseline.byLabel || [];
+    var rows = run.byLabel.map(function(l){
+      var b = baseLabels.filter(function(x){ return x.label === l.label; })[0];
+      var curErr = l.errors / l.samples * 100;
+      if (!b){
+        return '<tr><td class="lbl">' + esc(l.label) + '</td><td class="num hide-narrow">' + fmtInt(l.samples) + '</td><td class="num hide-narrow">—</td><td class="num">' + fmtInt(l.p90) + ' ms</td><td class="num">—</td><td class="num">' + curErr.toFixed(2) + '%</td><td><span class="vtag flat">新</span></td></tr>';
+      }
+      var dp = pctChange(l.p90, b.p90);
+      var p90v = dp > BAND ? 'worse' : (dp < -BAND ? 'better' : 'flat');
+      var baseErr = b.errors / b.samples * 100;
+      var ev2 = errVerdictByRel(errRel(curErr, baseErr));
+      var v = 'flat';
+      if (ev2 === 'worse') v = 'down';
+      else if (p90v === 'worse') v = 'down';
+      else if (p90v === 'better') v = 'up';
+      var map = { up:'提升', down:'下降', flat:'持平' };
+      var sg = dp > 0 ? '+' : (dp < 0 ? '−' : '±');
+      var tone = p90v === 'worse' ? 'tone-down' : p90v === 'better' ? 'tone-up' : 'tone-flat';
+      return '<tr><td class="lbl">' + esc(l.label) + '</td><td class="num hide-narrow">' + fmtInt(l.samples) + '</td><td class="num hide-narrow">' + fmtInt(b.p90) + ' ms</td><td class="num">' + fmtInt(l.p90) + ' ms</td><td class="num ' + tone + '">' + sg + Math.abs(dp).toFixed(1) + '%</td><td class="num">' + curErr.toFixed(2) + '%</td><td><span class="vtag ' + v + '">' + map[v] + '</span></td></tr>';
+    }).join('');
+    return '<div class="tbl-wrap"><table class="tbl compact"><thead><tr>' +
+      '<th>接口</th><th class="num hide-narrow">样本</th><th class="num hide-narrow">P90 基线</th><th class="num">P90 本次</th><th class="num">Δ</th><th class="num">错误率</th><th>判定</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+
+  function consoleHtml(lines, titleRight){
+    return '<div class="console" aria-label="控制台日志">' +
+      '<div class="console-head"><span class="tl"><i></i><i></i><i></i></span><span>实时控制台</span><span class="spacer"></span><span>' + (titleRight || '最近 4000 行 · 已落盘 jmeter.log') + '</span></div>' +
+      '<pre>' + lines.map(function(l){ return esc(l); }).join('\n') + '</pre></div>';
+  }
+
+  function consoleLinesFor(run){
+    if (run.console && run.console.length) return run.console;
+    var m = run.metrics;
+    var mmss = Math.floor(run.durationMs / 1000);
+    var dur = '00:' + String(Math.floor(mmss / 60)).padStart(2, '0') + ':' + String(mmss % 60).padStart(2, '0');
+    var savedTxt = run.saved
+      ? '[perf] 已保存：result.jtl · jmeter.log · jmeter-engine.log' + (run.saveResult ? ' · report/index.html' : '') + ' · run.json'
+      : '[perf] 未保存制品（结果与日志运行结束后已清理）· 仅写入 run.json 摘要';
+    return [
+      '[perf] 环境：JMeter ' + run.params.jmeterVersion + ' · Java ' + run.params.javaMajor + '（自动探测）',
+      '[perf] 预检通过：脚本 / CSV / 输出目录 / 覆盖参数',
+      '[perf] 第 ' + pad3(run.seq) + ' 次运行 → D:\\perf-runs\\登录-下单链路\\' + pad3(run.seq),
+      '[cmd] jmeter.bat -n -t 登录-下单链路.jmx -l result.jtl -j jmeter-engine.log -Jthreads=' + run.params.threads + ' -Jloops=' + run.params.loops + ' -e -o report',
+      'Created the tree successfully using 登录-下单链路.jmx',
+      'Starting standalone test @ ' + run.startedAt + ' CST',
+      'Waiting for possible Shutdown/StopTestNow/HeapDump/ThreadDump message on port 4445',
+      'summary =    ' + fmtInt(Math.round(m.samples * 0.13)) + ' in 00:00:06 =   39.2/s Avg:   113 Min:    40 Max:   412 Err: 0 (0.00%)',
+      'summary =   ' + fmtInt(m.samples) + ' in ' + dur + ' =   ' + m.tps.toFixed(1) + '/s Avg:   ' + m.avg + ' Min:    ' + m.min + ' Max:    ' + m.max + ' Err: ' + m.errors + ' (' + m.errorPct.toFixed(2) + '%)',
+      '[perf] 结果解析：' + fmtInt(m.samples) + ' 样本 · 错误率 ' + m.errorPct.toFixed(2) + '% · P95 ' + m.p95 + 'ms · TPS ' + m.tps.toFixed(1),
+      savedTxt,
+      '[perf] run.json 已写入 · 比对完成'
+    ];
+  }
+
+  function renderRunView(){
+    var view = $('#runView');
+    if (running && runningState){ view.innerHTML = renderRunningHtml(); return; }
+    var run = runs.filter(function(r){ return r.seq === activeSeq; })[0] || runs[runs.length - 1];
+    activeSeq = run.seq;
+    var ev = evaluate(run);
+    var t = TONES[ev.verdict] || TONES.first;
+    var html = '';
+
+    html += '<div class="result-head"><div class="rh-left">' +
+      '<span class="seq-badge">#' + pad3(run.seq) + '</span>' +
+      '<div><div class="rh-title">第 ' + run.seq + ' 次运行 <span class="pill ok"><span class="dot"></span>' + (run.status === 'success' ? '成功' : '未成功') + '</span></div>' +
+      '<div class="rh-sub">' + esc(run.startedAt) + ' · 耗时 ' + (run.durationMs / 1000).toFixed(1) + 's · 退出码 ' + run.exitCode + ' · 指标来自 result.jtl · 负载 ' + run.params.threads + ' 线程 × ' + run.params.loops + ' 循环</div></div></div>' +
+      '<div class="rh-actions">' +
+      '<button type="button" class="btn ghost sm" data-toast="已导出 compare.md 到本次运行目录：' + 'D:\\perf-runs\\登录-下单链路\\' + pad3(run.seq) + '\\compare.md">导出 compare.md</button>' +
+      '<button type="button" class="btn ghost sm" data-toast="已在文件管理器中打开该运行目录">打开目录</button>' +
+      '</div></div>';
+
+    /* 结论横幅 */
+    if (ev.verdict === 'un'){
+      html += '<div class="verdict un"><div class="v-left">' +
+        '<div class="v-badge"><span class="v-sym">!</span>不可比</div>' +
+        '<div class="v-reason">' + ev.reasons.map(function(r){ return esc(r.text); }).join(' · ') + '</div>' +
+        '</div><div class="v-right"><span class="v-base">对照：第 <b>' + pad3(ev.baseline.seq) + '</b> 次' + (ev.locked ? '（已锁定）' : '') + '</span></div></div>';
+      html += '<div class="cmp-notes"><span class="cmp-chip warn">✗ 前提不成立，数值仅并列展示，不判升降</span>' +
+        (ev.locked ? '<button type="button" class="link-btn" data-unlock="1">取消锁定</button>' : '') +
+        '<span class="rule-note">判定规则：同脚本 + 同参数 + 有效且样本 ≥ ' + MIN_SAMPLES + '，才判提升 / 下降（噪声带 ±' + BAND + '%）</span></div>';
+    } else if (ev.first){
+      html += '<div class="verdict first"><div class="v-left">' +
+        '<div class="v-badge"><span class="v-sym">•</span>首次运行</div>' +
+        '<div class="v-reason">该脚本还没有可对比的历史运行，本次作为起点；下一次运行会自动与本条比较</div>' +
+        '</div></div>';
+    } else {
+      html += '<div class="verdict ' + t.cls + '"><div class="v-left">' +
+        '<div class="v-badge"><span class="v-sym">' + t.sym + '</span>' + t.label + '</div>' +
+        '<div class="v-reason">' + esc(ev.reason) + '</div></div>' +
+        '<div class="v-right"><span class="v-base">基线：第 <b>' + pad3(ev.baseline.seq) + '</b> 次' + (ev.locked ? '（已锁定）' : '') + '</span>' +
+        (ev.locked
+          ? '<button type="button" class="link-btn" data-unlock="1">取消锁定</button>'
+          : '<button type="button" class="link-btn" data-lock="' + ev.baseline.seq + '">设为基线</button>') +
+        '</div></div>';
+      html += '<div class="cmp-notes">' +
+        '<span class="cmp-chip ok">✓ 同脚本</span>' +
+        '<span class="cmp-chip ok">✓ 同参数 ' + run.params.threads + ' 线程 × ' + run.params.loops + ' 循环 · Ramp-Up ' + run.params.rampUpSec + 's</span>' +
+        '<span class="cmp-chip ok">✓ 样本 ' + fmtInt(run.metrics.samples) + ' ≥ ' + MIN_SAMPLES + '</span>' +
+        ev.skipped.map(function(s){
+          return '<span class="cmp-chip warn">↩ 第 ' + pad3(s.seq) + ' 次不可比（' + esc(s.reasons.map(function(r){ return r.text; }).join('；')) + '），已回退</span>';
+        }).join('') +
+        ev.warnings.map(function(w){ return '<span class="cmp-chip warn">⚠ ' + esc(w) + '</span>'; }).join('') +
+        '<span class="rule-note">噪声带 ±' + BAND + '% · 错误率优先 · 变化率超出带才判升降</span></div>';
+    }
+
+    html += '<div class="mgrid">' + renderMetricCards(run, ev, false) + '</div>';
+
+    if (ev.comparable && ev.per){
+      html += '<div class="sec-title">逐指标对比 <span class="muted">基线 #' + pad3(ev.baseline.seq) + ' → 本次 #' + pad3(run.seq) + '</span></div>';
+      html += renderCompareTable(run, ev);
+      var shown = 0, verified = 0;
+      METRIC_DEFS.forEach(function(d){
+        if (ev.per[d.key].verdict !== 'neutral'){ shown++; if (ev.per[d.key].verdict !== 'flat') verified++; }
+      });
+      html += '<div class="sec-title">分接口对比 <span class="muted">P90 / 错误率按 label 对齐</span></div>';
+      html += renderLabelTable(run, ev);
+    } else if (!ev.first){
+      html += '<div class="sec-title">并列数值 <span class="muted">不判定升降</span></div>';
+      html += '<div class="note-box warn"><b>为什么没有「提升 / 下降」：</b><span>' + ev.reasons.map(function(r){ return esc(r.text); }).join('；') + '。拿不同并发或不同脚本的两组数比大小没有意义；把负载改回与基线一致的参数后再跑一次，就会恢复判定。</span></div>';
+    } else {
+      html += '<div class="note-box"><b>下一步：</b><span>再跑一次（保持线程数 / 循环 / Ramp-Up 不变）就会自动出现对比；想固定与本次比较，可在运行记录里把它设为基线。</span></div>';
+    }
+
+    /* 产物 */
+    html += '<div class="sec-title">产物 <span class="muted">D:\\perf-runs\\登录-下单链路\\' + pad3(run.seq) + '\\</span></div>';
+    if (run.saved){
+      var chips = '<span class="file-chip"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h9l4 4v14H6z"/></svg>run.json <em>1.2 KB</em></span>';
+      if (run.saveResult){
+        chips += '<span class="file-chip"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h9l4 4v14H6z"/></svg>result.jtl <em>2.4 MB</em></span>';
+        chips += '<span class="file-chip"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v14H4zM4 9h16"/></svg>report/index.html <em>JMeter 报告</em></span>';
+      }
+      if (run.saveLog){
+        chips += '<span class="file-chip"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 6h14M5 12h14M5 18h9"/></svg>jmeter.log <em>18 KB</em></span>';
+        chips += '<span class="file-chip"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 6h14M5 12h14M5 18h9"/></svg>jmeter-engine.log <em>6 KB</em></span>';
+      }
+      html += '<div class="artifacts"><span class="art-label">已保存</span>' + chips + '</div>';
+    } else {
+      html += '<div class="note-box"><b>本次未保存制品：</b><span>结果与日志在运行结束后已清理，只保留 run.json 摘要与对比结论（关掉「保存结果 / 保存日志」时就是这样）。</span></div>';
+    }
+
+    html += consoleHtml(consoleLinesFor(run), '最近 4000 行 · 已落盘 jmeter.log');
+    view.innerHTML = html;
+  }
+
+  /* ---------- 运行中视图 ---------- */
+  function renderRunningHtml(){
+    var st = runningState;
+    var phases = ['准备', '启动 JMeter', '施压中', '解析与比对'];
+    var pi = st.progress < 10 ? 0 : st.progress < 25 ? 1 : st.progress < 90 ? 2 : 3;
+    var nr = st.newRun;
+    var phasesHtml = phases.map(function(p, i){
+      var cls = i < pi ? 'is-done' : (i === pi ? 'is-on' : '');
+      return '<span class="phase ' + cls + '">' + (i < pi ? '✓ ' : '') + p + '</span>';
+    }).join('');
+    var donePct = Math.max(0, Math.min(100, (st.progress - 25) / 65 * 100));
+    var samplesSoFar = Math.round(nr.metrics.samples * donePct / 100);
+    var h = '';
+    h += '<div class="result-head"><div class="rh-left"><span class="seq-badge">#' + pad3(st.seq) + '</span>' +
+      '<div><div class="rh-title">第 ' + st.seq + ' 次运行 <span class="pill info"><span class="pulse"></span>运行中</span></div>' +
+      '<div class="rh-sub">' + st.startedAt + ' · 负载 ' + nr.params.threads + ' 线程 × ' + nr.params.loops + ' 循环 · 写入 D:\\perf-runs\\登录-下单链路\\' + pad3(st.seq) + '\\</div></div></div>' +
+      '<div class="rh-actions"><span class="pill neutral">' + (nr.saved ? '保存结果 + 日志' : '不保存制品') + '</span></div></div>';
+    h += '<div class="verdict flat" style="display:block"><div class="phase-row" style="margin-top:0">' + phasesHtml + '</div>' +
+      '<div class="progress"><i style="width:' + st.progress.toFixed(1) + '%"></i></div>' +
+      '<div class="cmp-notes"><span class="cmp-chip">已发样本 ' + fmtInt(samplesSoFar) + ' / ' + fmtInt(nr.metrics.samples) + '</span>' +
+      '<span class="cmp-chip">错误 ' + (donePct > 60 ? nr.metrics.errors : 0) + '</span>' +
+      '<span class="cmp-chip">瞬时 TPS ≈ ' + (donePct > 15 ? nr.metrics.tps.toFixed(1) : '—') + '</span>' +
+      '<span class="cmp-chip">退出码 —</span>' +
+      '<span class="rule-note">阶段只从日志行保守解析；完整日志落盘 jmeter.log</span></div></div>';
+    h += consoleHtml(st.lines, '流式输出中…');
+    return h;
+  }
+
+  function tick(){
+    if (!running || !runningState) return;
+    var st = runningState;
+    st.progress = Math.min(100, st.progress + 3.6);
+    while (st.li < st.script.length && st.script[st.li].at <= st.progress){
+      st.lines.push(st.script[st.li].text); st.li++;
+    }
+    if (st.progress >= 100){ finishRun(); return; }
+    renderRunView();
+    var pre = $('#runView pre'); if (pre) pre.scrollTop = pre.scrollHeight;
+  }
+
+  function nowStr(){
+    var d = new Date();
+    var p = function(n){ return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+
+  function makeNext(kind, m){
+    var f = kind === 'down'
+      ? { tps:0.94, avg:1.06, p50:1.06, p90:1.07, p95:1.105, p99:1.08, max:1.12, err:3 }
+      : kind === 'flat'
+        ? { tps:1.006, avg:1.004, p50:1.003, p90:1.004, p95:1.005, p99:1.003, max:1.01, err:0 }
+        : { tps:1.075, avg:0.985, p50:0.985, p90:1.005, p95:1.008, p99:0.99, max:0.98, err:-2 };
+    var out = {};
+    Object.keys(m).forEach(function(k){ out[k] = m[k]; });
+    out.tps = +(m.tps * f.tps).toFixed(1);
+    out.avg = Math.round(m.avg * f.avg);
+    out.p50 = Math.round(m.p50 * f.p50);
+    out.p90 = Math.round(m.p90 * f.p90);
+    out.p95 = Math.round(m.p95 * f.p95);
+    out.p99 = Math.round(m.p99 * f.p99);
+    out.max = Math.round(m.max * f.max);
+    out.min = Math.round(m.min * (kind === 'down' ? 0.97 : 1));
+    out.errors = Math.max(0, m.errors + f.err);
+    out.samples = m.samples;
+    out.spanMs = Math.round(out.samples / out.tps * 1000);
+    out.tps = +(out.samples / (out.spanMs / 1000)).toFixed(1);
+    out.errorPct = +(out.errors / out.samples * 100).toFixed(2);
+    return out;
+  }
+
+  function scaleLabels(prev, kind){
+    var f = kind === 'down' ? 1.09 : kind === 'flat' ? 1.005 : 1.01;
+    var ls = prev.map(function(l){ return { label:l.label, samples:l.samples, errors:l.errors, p90: Math.round(l.p90 * f) }; });
+    if (kind === 'down'){ ls[0].errors += 1; ls[ls.length - 1].errors += 2; }
+    if (kind === 'up'){
+      var need = 2;
+      for (var i = ls.length - 1; i >= 0 && need > 0; i--){
+        var take = Math.min(need, ls[i].errors); ls[i].errors -= take; need -= take;
+      }
+    }
+    return ls;
+  }
+
+  function startRun(){
+    if (running) return;
+    var prev = runs[runs.length - 1];
+    var threads = Math.max(1, Math.min(100000, parseInt($('#inThreads').value, 10) || 50));
+    var loops = Math.max(1, Math.min(100000, parseInt($('#inLoops').value, 10) || 10));
+    var sync = $('#swSync').getAttribute('aria-checked') === 'true';
+    var ramp = Math.max(0, Math.min(3600, parseInt($('#inRamp').value, 10) || 0));
+    if (sync) ramp = 0;
+    var kind = scenarios[scenarioIdx % scenarios.length];
+    var metrics = makeNext(kind, prev.metrics);
+    var labels = scaleLabels(prev.byLabel, kind);
+    var saveResult = $('#chkSaveResult').checked;
+    var saveLog = $('#chkSaveLog').checked;
+    var seq = prev.seq + 1;
+    var nr = {
+      seq: seq, startedAt: nowStr(), durationMs: metrics.spanMs + 300, status:'success', exitCode:0,
+      saved: !!(saveResult || saveLog), saveResult: saveResult, saveLog: saveLog, scriptHash: SCRIPT.hash,
+      params: { threads: threads, loops: loops, rampUpSec: ramp, syncTimer: sync, jmeterVersion:'5.6.3', javaMajor:17 },
+      metrics: metrics, byLabel: labels, console: []
+    };
+    var lastLine = 'summary =   ' + fmtInt(metrics.samples) + ' in 00:00:' + String(Math.round(metrics.spanMs / 1000)).padStart(2, '0') + ' =   ' + metrics.tps.toFixed(1) + '/s Avg:   ' + metrics.avg + ' Min:    ' + metrics.min + ' Max:    ' + metrics.max + ' Err: ' + metrics.errors + ' (' + metrics.errorPct.toFixed(2) + '%)';
+    var script = [
+      { at:3, text:'[perf] 预检通过 · 环境就绪（JMeter 5.6.3 · Java 17.0.12）' },
+      { at:8, text:'[perf] 分配序号 第 ' + pad3(seq) + ' 次 → D:\\perf-runs\\登录-下单链路\\' + pad3(seq) },
+      { at:15, text:'[cmd] jmeter.bat -n -t 登录-下单链路.jmx -l result.jtl -j jmeter-engine.log -Jthreads=' + threads + ' -Jloops=' + loops + ' -e -o report' },
+      { at:23, text:'Created the tree successfully using 登录-下单链路.jmx' },
+      { at:30, text:'Starting standalone test @ ' + nr.startedAt + ' CST' },
+      { at:37, text:'Waiting for possible Shutdown/StopTestNow/HeapDump/ThreadDump message on port 4445' },
+      { at:52, text:'summary =    200 in 00:00:06 =   33.3/s Avg:   118 Min:    40 Max:   420 Err: 0 (0.00%)' },
+      { at:68, text:'summary +    700 in 00:00:20 =   35.0/s Avg:   121 Min:    38 Max:   880 Err: 1 (0.14%)' },
+      { at:84, text:lastLine },
+      { at:92, text:'[perf] 结果解析：' + fmtInt(metrics.samples) + ' 样本 · 错误率 ' + metrics.errorPct.toFixed(2) + '% · P95 ' + metrics.p95 + 'ms · TPS ' + metrics.tps.toFixed(1) },
+      { at:97, text:'[perf] run.json 已写入 · 比对完成' }
+    ];
+    runningState = { seq:seq, progress:0, li:0, script:script, lines:[], newRun:nr, startedAt:nr.startedAt };
+    running = true;
+    $('#btnRun').disabled = true; $('#btnRun').textContent = '运行中…';
+    $('#btnStop').hidden = false; $('#btnSmoke').disabled = true;
+    renderRunView();
+    runTimer = setInterval(tick, 115);
+  }
+
+  function finishRun(){
+    if (runTimer){ clearInterval(runTimer); runTimer = null; }
+    var st = runningState;
+    running = false;
+    var nr = st.newRun;
+    while (st.li < st.script.length){ st.lines.push(st.script[st.li].text); st.li++; }
+    nr.console = st.lines.slice();
+    runs.push(nr);
+    activeSeq = nr.seq;
+    scenarioIdx++;
+    runningState = null;
+    $('#btnRun').disabled = false; $('#btnRun').textContent = '开始压测';
+    $('#btnStop').hidden = true; $('#btnSmoke').disabled = false;
+    renderAll();
+    var ev = evaluate(nr);
+    var t = TONES[ev.verdict] || TONES.first;
+    var tone = ev.verdict === 'up' ? 'ok' : ev.verdict === 'down' ? 'bad' : 'info';
+    showToast('第 ' + pad3(nr.seq) + ' 次运行完成：' + t.label + (ev.reason ? '（' + ev.reason + '）' : ''), tone, 4200);
+  }
+
+  function stopRun(){
+    if (!running) return;
+    if (runTimer){ clearInterval(runTimer); runTimer = null; }
+    running = false; runningState = null;
+    $('#btnRun').disabled = false; $('#btnRun').textContent = '开始压测';
+    $('#btnStop').hidden = true; $('#btnSmoke').disabled = false;
+    renderAll();
+    showToast('已停止：走 taskkill /PID <pid> /T /F 杀进程树（否则 java.exe 会残留）。被中断的运行记为 interrupted，不进入自动基线。', 'warn', 4200);
+  }
+
+  /* ========================= 运行记录 ========================= */
+  function renderHistory(){
+    var body = $('#histBody');
+    if (!body) return;
+    var rows = runs.slice().reverse().map(function(r){
+      var ev = evaluate(r);
+      var cls, label;
+      if (ev.first){ cls = 'flat'; label = '首次'; }
+      else if (!ev.comparable){ cls = 'un'; label = '不可比'; }
+      else { cls = TONES[ev.verdict].cls; label = TONES[ev.verdict].label; }
+      var tip = ev.comparable ? (ev.reason || '') : ev.reasons.map(function(x){ return x.text; }).join('；');
+      return '<tr class="hrow' + (r.seq === activeSeq ? ' is-active' : '') + '" data-seq="' + r.seq + '">' +
+        '<td><span class="seq-badge sm">#' + pad3(r.seq) + '</span></td>' +
+        '<td class="mono hide-narrow">' + esc(r.startedAt.slice(5)) + '</td>' +
+        '<td class="mono">' + r.params.threads + ' × ' + r.params.loops + '</td>' +
+        '<td class="num hide-narrow">' + fmtInt(r.metrics.samples) + '</td>' +
+        '<td class="num hide-narrow">' + r.metrics.errorPct.toFixed(2) + '%</td>' +
+        '<td class="num hide-narrow">' + fmtInt(r.metrics.p95) + ' ms</td>' +
+        '<td class="num">' + r.metrics.tps.toFixed(1) + '</td>' +
+        '<td><span class="vtag ' + cls + '" title="' + esc(tip) + '">' + label + '</span></td>' +
+        '<td><button type="button" class="link-btn" data-lock="' + r.seq + '">设为基线</button></td>' +
+        '</tr>';
+    }).join('');
+    body.innerHTML = rows;
+    $('#histCount').textContent = String(runs.length);
+  }
+
+  function lockBaseline(seq){
+    var cur = runs.filter(function(r){ return r.seq === activeSeq; })[0];
+    var cand = runs.filter(function(r){ return r.seq === seq; })[0];
+    if (!cur || !cand) return;
+    if (cand.seq === cur.seq){ showToast('不能拿本次运行当作自己的基线', 'warn'); return; }
+    var c = checkComparable(cur, cand);
+    if (!c.ok){ showToast('不能设为基线：' + c.reasons.map(function(x){ return x.text; }).join('；'), 'warn', 3600); return; }
+    lockedBaselineSeq = seq;
+    renderAll();
+    showToast('已把 第 ' + pad3(seq) + ' 次 设为锁定基线，后续比对都以它为准', 'ok');
+  }
+
+  /* ========================= 脚本库 ========================= */
+  var scripts = [
+    { name:'登录-下单链路.jmx', meta:'接口压测 · 最近 #004', current:true },
+    { name:'阶梯-下单压测.jmx', meta:'阶梯 · 4 阶段 · 未运行', current:false },
+    { name:'查询订单.jmx', meta:'接口压测 · 未运行', current:false }
+  ];
+  function renderScriptList(){
+    var ul = $('#scriptList');
+    ul.innerHTML = scripts.map(function(s){
+      return '<li' + (s.current ? ' class="is-current"' : '') + '>' +
+        '<span class="sdot"></span>' +
+        '<div class="sl-main"><div class="sl-name">' + esc(s.name) + '</div><div class="sl-meta">' + esc(s.meta) + '</div></div>' +
+        (s.isNew ? '<span class="sl-tag new">新建</span>' : (s.current ? '<span class="sl-tag">当前</span>' : '')) +
+        '</li>';
+    }).join('');
+  }
+
+  /* ========================= 标签页 ========================= */
+  function switchTab(id){
+    activeTab = id;
+    $$('.tab').forEach(function(b){
+      var on = b.getAttribute('data-tab') === id;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    $$('.pane').forEach(function(p){ p.classList.toggle('is-active', p.id === 'pane-' + id); });
+  }
+
+  /* ========================= 新建脚本向导 ========================= */
+  var wzStep = 1;
+  var wzType = 'sync';
+  var wzReqSel = null;
+  var wzApis = [
+    { id:'login', name:'用户登录', method:'POST', url:'/api/login', on:true,
+      cfg:{
+        asserts:[ {label:'响应码 = 200', on:true}, {label:'JSON 字段 $.code = 0', on:true}, {label:'响应体包含 "success"', on:false}, {label:'响应时间 ≤ 800 ms', on:false} ],
+        extracts:[ {type:'JSON 字段', expr:'$.data.token', varName:'token', on:true}, {type:'响应头', expr:'Set-Cookie', varName:'cookie', on:false} ],
+        crypto:[ {title:'HMAC-SHA256 签名', target:'写入 Header X-Sign', detail:'待签串 <code class="code-chip">${timestamp}${nonce}${body}</code> → 变量 <code class="code-chip">${sign}</code>', key:'密钥走 <code class="code-chip">${__P(secret,)}</code>，不写明文', on:true} ],
+        values:['Authorization: Bearer ${token}']
+      } },
+    { id:'query', name:'查询订单', method:'GET', url:'/api/orders?page=1&size=20', on:true,
+      cfg:{
+        asserts:[ {label:'响应码 = 200', on:true}, {label:'JSON 字段 $.code = 0', on:true}, {label:'响应时间 ≤ 500 ms', on:false} ],
+        extracts:[],
+        crypto:[],
+        values:['Authorization: Bearer ${token}']
+      } },
+    { id:'create', name:'创建订单', method:'POST', url:'/api/orders', on:true,
+      cfg:{
+        asserts:[ {label:'响应码 = 200', on:true}, {label:'JSON 字段 $.code = 0', on:true}, {label:'响应时间 ≤ 800 ms', on:false} ],
+        extracts:[ {type:'JSON 字段', expr:'$.data.orderId', varName:'orderId', on:true} ],
+        crypto:[ {title:'AES/CBC/PKCS5Padding 加密 Body', target:'Body 明文 → 变量 ${cipherBody}', detail:'key <code class="code-chip">${__P(aesKey,)}</code> · iv <code class="code-chip">${__P(aesIv,)}</code>', key:'密钥引用，不落明文', on:true} ],
+        values:['Authorization: Bearer ${token}']
+      } },
+    { id:'cancel', name:'取消订单', method:'DELETE', url:'/api/orders/{id}', on:false,
+      cfg:{
+        asserts:[ {label:'响应码 = 200', on:true}, {label:'JSON 字段 $.code = 0', on:false} ],
+        extracts:[],
+        crypto:[],
+        values:['路径参数 ${orderId}']
+      } }
+  ];
+  var wzManualSeq = 0;
+  var wzSource = 'catalog';
+  var wzManual = {
+    headers:[ { k:'Authorization', v:'Bearer ${token}' }, { k:'X-Client', v:'perf-test' } ],
+    formRows:[ { k:'username', v:'${phone}' }, { k:'password', v:'${password}' } ],
+    fdRows:[ { k:'file', kind:'file', v:'avatar.png' }, { k:'uid', kind:'text', v:'${uid}' } ],
+    bodyType:'json'
+  };
+  var wzGlobalHeaders = [ { k:'User-Agent', v:'perf-test/1.0' }, { k:'X-Client', v:'perf-test' } ];
+  var wzSetupFlow = [];
+  var wzFlow = [];
+  var wzTearDownFlow = [];
+  var wzOnError = 'continue';
+  var flowSeq = 0;
+  var flowCounters = { tx:0, loop:0, ifc:0, once:0, sw:0, rand:0, thr:0, run:0, retry:0, var:0 };
+  var ON_ERROR_LABELS = { continue:'继续（continue）', startnextloop:'跳到下一循环（startnextloop）', stopthread:'停止当前线程（stopthread）', stoptest:'停止测试（stoptest）', stoptestnow:'立即停止测试（stoptestnow）' };
+
+  function methodClass(m){
+    if (m === 'GET') return 'm-get';
+    if (m === 'DELETE') return 'm-del';
+    return 'm-post';
+  }
+  function apiById(id){ return wzApis.filter(function(a){ return a.id === id; })[0]; }
+
+  /* ---- 已选请求（两种来源共用） ---- */
+  function renderWzApis(){
+    var list = $('#wzApiList');
+    if (list){
+      var catalogAll = wzApis.filter(function(a){ return !a.manual; });
+      list.innerHTML = catalogAll.map(function(a){
+        return '<div class="api-row">' +
+          '<label class="ck only"><input type="checkbox" data-api="' + a.id + '"' + (a.on ? ' checked' : '') + ' aria-label="选择 ' + esc(a.name) + '"><i class="box"></i></label>' +
+          '<span class="m-badge ' + methodClass(a.method) + '">' + esc(a.method) + '</span>' +
+          '<span class="api-main"><span class="api-name">' + esc(a.name) + '</span><span class="api-url">' + esc(a.url) + '</span></span>' +
+          '</div>';
+      }).join('');
+      var catLabel = $('#wzCatalog .wz-label');
+      if (catLabel) catLabel.innerHTML = '接口目录 · 已勾选 <span id="wzPickCount">' + catalogAll.filter(function(a){ return a.on; }).length + '</span> / ' + catalogAll.length;
+    }
+    var picked = wzApis.filter(function(a){ return a.on; });
+    var cnt = $('#wzPickedCount'); if (cnt) cnt.textContent = String(picked.length);
+    var ol = $('#wzPicked');
+    if (!picked.length){
+      ol.innerHTML = '<li class="pk-empty">还没有请求：在接口目录里勾选，或切到「手工填写」加一条</li>';
+    } else {
+      ol.innerHTML = picked.map(function(a, i){
+        return '<li><span class="pk-i">' + (i + 1) + '</span><span class="m-badge ' + methodClass(a.method) + '">' + esc(a.method) + '</span>' +
+          '<span class="pk-name">' + esc(a.name) + '</span>' +
+          (a.manual ? '<span class="mini-count">手工' + (a.bodyTag ? ' · ' + esc(a.bodyTag) : '') + '</span>' : '') +
+          '<span class="pk-url">' + esc(a.url) + '</span>' +
+          '<button type="button" class="pk-del" data-remove="' + a.id + '" title="从已选移除" aria-label="移除 ' + esc(a.name) + '">✕</button></li>';
+      }).join('');
+    }
+    /* 第 5 步请求 tabs（接口 + 手工） */
+    var tabs = $('#wzReqTabs');
+    if (!picked.some(function(a){ return a.id === wzReqSel; })) wzReqSel = picked.length ? picked[0].id : null;
+    tabs.innerHTML = picked.map(function(a){
+      return '<button type="button" class="rq-tab' + (a.id === wzReqSel ? ' is-active' : '') + '" role="tab" aria-selected="' + (a.id === wzReqSel ? 'true' : 'false') + '" data-req="' + a.id + '">' + esc(a.name) + '</button>';
+    }).join('');
+  }
+
+  /* ---- 第 2 步：来源切换（手工模式时接口目录整块隐藏） ---- */
+  function setWzSource(src){
+    wzSource = src === 'manual' ? 'manual' : 'catalog';
+    $$('#wzSrc button').forEach(function(x){ x.classList.toggle('is-on', x.getAttribute('data-src') === wzSource); });
+    $('#wzCatalog').hidden = wzSource !== 'catalog';
+    $('#wzManual').hidden = wzSource !== 'manual';
+  }
+
+  /* ---- 第 2 步：手工填写（请求头 / 表单 / form-data / JSON / 原始文本） ---- */
+  function kvRowHtml(it, group, i){
+    if (group === 'fd'){
+      var valHtml = it.kind === 'file'
+        ? '<span class="file-pick"><span class="file-pick-name">' + esc(it.v || '未选择文件') + '</span><button type="button" class="btn ghost sm" data-kvfile="' + i + '">选择文件</button></span>'
+        : '<input class="kv-v" data-kv="' + group + '" data-i="' + i + '" data-f="v" placeholder="值（支持 ${变量}）" value="' + esc(it.v) + '" aria-label="字段值">';
+      return '<div class="kv-row">' +
+        '<input class="kv-k" data-kv="' + group + '" data-i="' + i + '" data-f="k" placeholder="字段名" value="' + esc(it.k) + '" aria-label="字段名">' +
+        valHtml +
+        '<select class="kv-kind" data-kv="' + group + '" data-i="' + i + '" data-f="kind" aria-label="字段类型"><option value="text"' + (it.kind === 'text' ? ' selected' : '') + '>文本</option><option value="file"' + (it.kind === 'file' ? ' selected' : '') + '>文件</option></select>' +
+        '<button type="button" class="kv-del" data-kvdel="' + group + ':' + i + '" aria-label="删除行">✕</button>' +
+        '</div>';
+    }
+    return '<div class="kv-row">' +
+      '<input class="kv-k" data-kv="' + group + '" data-i="' + i + '" data-f="k" placeholder="名称" value="' + esc(it.k) + '" aria-label="名称">' +
+      '<input class="kv-v" data-kv="' + group + '" data-i="' + i + '" data-f="v" placeholder="值（支持 ${变量}）" value="' + esc(it.v) + '" aria-label="值">' +
+      '<button type="button" class="kv-del" data-kvdel="' + group + ':' + i + '" aria-label="删除行">✕</button>' +
+      '</div>';
+  }
+  function renderManualKv(){
+    var h = $('#wzHdrRows');
+    if (h) h.innerHTML = wzManual.headers.map(function(it, i){ return kvRowHtml(it, 'headers', i); }).join('');
+    var f = $('#wzFormRows');
+    if (f) f.innerHTML = wzManual.formRows.map(function(it, i){ return kvRowHtml(it, 'formRows', i); }).join('');
+    var d = $('#wzFdRows');
+    if (d) d.innerHTML = wzManual.fdRows.map(function(it, i){ return kvRowHtml(it, 'fd', i); }).join('');
+    var g = $('#wzGlobalHdrRows');
+    if (g) g.innerHTML = wzGlobalHeaders.map(function(it, i){ return kvRowHtml(it, 'gh', i); }).join('');
+  }
+  function setBodyType(bt){
+    wzManual.bodyType = bt;
+    $$('#wzBodyType button').forEach(function(b){ b.classList.toggle('is-on', b.getAttribute('data-bt') === bt); });
+    var map = { none:'#wzBodyNone', json:'#wzBodyJson', form:'#wzBodyForm', formdata:'#wzBodyFormData', raw:'#wzBodyRaw' };
+    Object.keys(map).forEach(function(k){ var el = $(map[k]); if (el) el.hidden = k !== bt; });
+  }
+  function manualKvGroup(group){ return group === 'headers' ? wzManual.headers : group === 'formRows' ? wzManual.formRows : group === 'gh' ? wzGlobalHeaders : wzManual.fdRows; }
+  function bodyTypeLabel(bt){
+    return bt === 'json' ? 'JSON' : bt === 'form' ? 'form-urlencoded' : bt === 'formdata' ? 'form-data' : bt === 'raw' ? '原始文本' : '无 Body';
+  }
+  function resetManualForm(){
+    $('#wzMName').value = ''; $('#wzMUrl').value = '';
+    wzManual.headers = [ { k:'Authorization', v:'Bearer ${token}' } ];
+    wzManual.formRows = [ { k:'', v:'' } ];
+    wzManual.fdRows = [ { k:'file', kind:'file', v:'avatar.png' }, { k:'uid', kind:'text', v:'${uid}' } ];
+    renderManualKv(); setBodyType('json');
+  }
+  function removePickedApi(id){
+    var a = apiById(id); if (!a) return;
+    a.on = false;
+    pruneFlowReq(id);
+    renderWzApis(); renderWzCfg(); if (wzStep === 3) renderWzFlow();
+  }
+
+  /* ---- 第 3 步：流程编排（事务 / 循环 / If / 定时 的树） ---- */
+  function locateInFlow(nodes, id){
+    for (var i = 0; i < nodes.length; i++){
+      if (nodes[i].id === id) return { arr: nodes, idx: i };
+      if (nodes[i].children && nodes[i].children.length){
+        var r = locateInFlow(nodes[i].children, id);
+        if (r) return r;
+      }
+    }
+    return null;
+  }
+  function locateFlow(id, list){
+    var roots = list ? [list] : [wzSetupFlow, wzFlow, wzTearDownFlow];
+    for (var r = 0; r < roots.length; r++){
+      var hit = locateInFlow(roots[r], id);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  function flowRootList(parentId){
+    if (parentId === 'setup:root') return wzSetupFlow;
+    if (parentId === 'teardown:root') return wzTearDownFlow;
+    if (parentId === 'root') return wzFlow;
+    return null;
+  }
+  function pruneFlowReq(reqId){
+    function walk(list){
+      for (var i = list.length - 1; i >= 0; i--){
+        var n = list[i];
+        if (n.type === 'request' && n.reqId === reqId) list.splice(i, 1);
+        else if (n.children) walk(n.children);
+      }
+    }
+    [wzSetupFlow, wzFlow, wzTearDownFlow].forEach(walk);
+  }
+  function makeFlowNode(val){
+    if (!val) return null;
+    var id = 'fn' + (++flowSeq);
+    if (val.indexOf('req:') === 0) return { id:id, type:'request', reqId: val.slice(4) };
+    if (val === 'transaction') return { id:id, type:'transaction', name:'事务 ' + (++flowCounters.tx), children:[] };
+    if (val === 'loop') return { id:id, type:'loop', name:'循环 ' + (++flowCounters.loop), loopMode:'fixed', count:2, cond:'${flag}', prefix:'user', outVar:'curUser', children:[] };
+    if (val === 'if') return { id:id, type:'if', name:'条件 ' + (++flowCounters.if), condKind:'last_ok', cond:'${JMeterThread.last_sample_ok}', children:[] };
+    if (val === 'timer-fixed') return { id:id, type:'timer', timerKind:'fixed', delay:300 };
+    if (val === 'timer-rand') return { id:id, type:'timer', timerKind:'random', min:100, max:500 };
+    if (val === 'timer-tp') return { id:id, type:'timer', timerKind:'tp', target:600 };
+    if (val === 'action') return { id:id, type:'action', actKind:'pause', pauseMs:500 };
+    if (val === 'once') return { id:id, type:'once', name:'仅一次', children:[] };
+    if (val === 'switch') return { id:id, type:'switch', name:'分支 ' + (++flowCounters.sw), switchVal:'${userType}', children:[] };
+    if (val === 'random') return { id:id, type:'random', name:'随机 ' + (++flowCounters.rand), children:[] };
+    if (val === 'randomorder') return { id:id, type:'randomorder', name:'随机顺序 ' + (++flowCounters.rand), children:[] };
+    if (val === 'throughput') return { id:id, type:'throughput', name:'配比 ' + (++flowCounters.thr), basedOn:'percent', throughput:30, children:[] };
+    if (val === 'runtime') return { id:id, type:'runtime', name:'限时 ' + (++flowCounters.run), seconds:60, children:[] };
+    if (val === 'retry') return { id:id, type:'retry', name:'重试模板 ' + (++flowCounters.retry), max:3, waitMs:200, children:[] };
+    if (val === 'var') return { id:id, type:'var', varKind:'timestamp', varName:'ts_' + (++flowCounters.var), min:1, max:100, expr:'${__time(,)}' };
+    return null;
+  }
+  function flowOptsHtml(firstLabel){
+    var h = '<option value="">' + esc(firstLabel || '＋ 添加到此作用域…') + '</option><optgroup label="请求（来自已选列表）">';
+    wzApis.filter(function(a){ return a.on; }).forEach(function(a){
+      h += '<option value="req:' + a.id + '">请求 · ' + esc(a.name) + '（' + esc(a.method) + '）</option>';
+    });
+    h += '</optgroup><optgroup label="逻辑控制器">';
+    h += '<option value="transaction">事务控制器（Transaction Controller）</option>' +
+      '<option value="loop">循环：固定次数 / While / ForEach</option>' +
+      '<option value="if">If 控制器（条件判断）</option>' +
+      '<option value="once">仅一次（Once Only Controller）</option>' +
+      '<option value="switch">分支（Switch Controller）</option>' +
+      '<option value="random">随机选一个（Random Controller）</option>' +
+      '<option value="randomorder">随机顺序（Random Order Controller）</option>' +
+      '<option value="throughput">配比 / 次数（Throughput Controller）</option>' +
+      '<option value="runtime">限时循环（Runtime Controller）</option>' +
+      '<option value="retry">重试模板（While + 计数器 + If · 预设组合）</option>';
+    h += '</optgroup><optgroup label="变量与前置处理">';
+    h += '<option value="var">变量生成（时间戳 / 随机整数 / UUID / 随机手机号 / 自定义）</option>';
+    h += '</optgroup><optgroup label="定时器与流程动作">';
+    h += '<option value="timer-fixed">固定延迟（Constant Timer）</option>' +
+      '<option value="timer-rand">随机延迟（Uniform Random Timer）</option>' +
+      '<option value="timer-tp">目标吞吐（Constant Throughput Timer）</option>' +
+      '<option value="action">流程动作（Flow Control Action）</option>';
+    h += '</optgroup>';
+    return h;
+  }
+  function addFlowNode(parentId, val){
+    var n = makeFlowNode(val); if (!n) return;
+    var root = flowRootList(parentId);
+    if (root){ root.push(n); }
+    else {
+      var loc = locateFlow(parentId); if (!loc) return;
+      var p = loc.arr[loc.idx]; if (!p.children) p.children = []; p.children.push(n);
+    }
+    renderWzFlow();
+  }
+  function moveBtns(id){
+    return '<span class="flow-acts">' +
+      '<button type="button" class="ic-act" data-flow="up" data-id="' + id + '" title="上移" aria-label="上移">↑</button>' +
+      '<button type="button" class="ic-act" data-flow="down" data-id="' + id + '" title="下移" aria-label="下移">↓</button>' +
+      '<button type="button" class="ic-act" data-flow="del" data-id="' + id + '" title="移除" aria-label="移除">✕</button>' +
+      '</span>';
+  }
+  function presetCond(kind){
+    if (kind === 'last_ok') return '${JMeterThread.last_sample_ok}';
+    if (kind === 'last_fail') return '"${JMeterThread.last_sample_ok}" == "false"';
+    if (kind === 'var_eq') return '"${code}" == "0"';
+    return '${JMeterThread.last_sample_ok}';
+  }
+  var FLOW_LABELS = { transaction:'事务', loop:'循环', if:'If', once:'仅一次', 'switch':'分支', random:'随机', randomorder:'随机序', throughput:'配比', runtime:'限时', retry:'重试', var:'变量', timer:'定时', action:'动作' };
+  var FLOW_BADGE = { transaction:'tx', loop:'loop', if:'ifc', once:'once', 'switch':'switch', random:'rand', randomorder:'rand', throughput:'thr', runtime:'run', retry:'retry', var:'var', timer:'timer', action:'act' };
+  function isFlowContainer(t){
+    return t === 'transaction' || t === 'loop' || t === 'if' || t === 'once' || t === 'switch' || t === 'random' || t === 'randomorder' || t === 'throughput' || t === 'runtime' || t === 'retry';
+  }
+  function flowSummaryText(f, sep){
+    var parts = [f.req + ' 个请求步骤'];
+    Object.keys(FLOW_LABELS).forEach(function(k){ if (f[k]) parts.push(FLOW_LABELS[k] + ' ' + f[k]); });
+    return parts.join(sep || ' · ');
+  }
+  function renderFlowNodes(nodes, depth){
+    var pad = 'padding-left:' + (depth * 20 + 9) + 'px';
+    return nodes.map(function(n){
+      if (n.type === 'request'){
+        var a = apiById(n.reqId);
+        return '<li class="flow-node"><div class="flow-row" style="' + pad + '">' +
+          '<span class="flow-badge req">请求</span>' +
+          (a ? '<span class="m-badge ' + methodClass(a.method) + '">' + esc(a.method) + '</span>' : '') +
+          '<span class="flow-title">' + (a ? esc(a.name) : '（请求已移除）') + '</span>' +
+          (a && a.manual ? '<span class="flow-chips">手工</span>' : '') +
+          (a ? '<span class="flow-meta">' + esc(a.url) + '</span>' : '') +
+          '<span class="flow-acts">' +
+            '<button type="button" class="ic-act" data-flow="up" data-id="' + n.id + '" title="上移" aria-label="上移">↑</button>' +
+            '<button type="button" class="ic-act" data-flow="down" data-id="' + n.id + '" title="下移" aria-label="下移">↓</button>' +
+            '<button type="button" class="ic-act" data-flow="del" data-id="' + n.id + '" title="移除" aria-label="移除">✕</button>' +
+          '</span>' +
+          '</div></li>';
+      }
+      var cls = FLOW_BADGE[n.type] || 'timer';
+      var txt = FLOW_LABELS[n.type] || '';
+      var h = '<li class="flow-node"><div class="flow-row" style="' + pad + '">' +
+        '<span class="flow-badge ' + cls + '">' + txt + '</span>';
+      if (n.type === 'timer') h += '<span class="flow-title">' + (n.timerKind === 'fixed' ? '固定延迟' : n.timerKind === 'random' ? '随机延迟' : '目标吞吐') + '</span>';
+      else if (n.type === 'action') h += '<span class="flow-title">流程动作</span>';
+      else if (n.type === 'var') h += '<span class="flow-title">变量生成</span>';
+      else h += '<input class="flow-name" data-cfg="name" data-id="' + n.id + '" value="' + esc(n.name) + '" aria-label="' + txt + '名称">';
+      if (n.type === 'transaction') h += '<span class="flow-chips">Generate parent sample · 开</span>';
+      h += '<span class="flow-acts">' +
+        '<button type="button" class="ic-act" data-flow="up" data-id="' + n.id + '" title="上移" aria-label="上移">↑</button>' +
+        '<button type="button" class="ic-act" data-flow="down" data-id="' + n.id + '" title="下移" aria-label="下移">↓</button>' +
+        '<button type="button" class="ic-act" data-flow="del" data-id="' + n.id + '" title="移除" aria-label="移除">✕</button>' +
+        '</span></div>';
+      var off = 'margin-left:' + (depth * 20 + 9) + 'px';
+      if (n.type === 'loop'){
+        h += '<div class="flow-cfg" style="' + off + '">' +
+          '<label class="fc-item"><span>方式</span><select data-cfg="loopMode" data-id="' + n.id + '">' +
+          '<option value="fixed"' + (n.loopMode === 'fixed' ? ' selected' : '') + '>固定次数（Loop Controller）</option>' +
+          '<option value="while"' + (n.loopMode === 'while' ? ' selected' : '') + '>While 条件（While Controller）</option>' +
+          '<option value="foreach"' + (n.loopMode === 'foreach' ? ' selected' : '') + '>遍历变量（ForEach Controller）</option></select></label>';
+        if (n.loopMode === 'fixed') h += '<label class="fc-item"><span>次数</span><input data-cfg="count" data-id="' + n.id + '" value="' + esc(n.count) + '" aria-label="循环次数"></label>';
+        if (n.loopMode === 'while') h += '<label class="fc-item grow"><span>条件</span><input data-cfg="cond" data-id="' + n.id + '" value="' + esc(n.cond || '${flag}') + '" aria-label="While 条件"></label>';
+        if (n.loopMode === 'foreach') h += '<label class="fc-item"><span>变量前缀</span><input data-cfg="prefix" data-id="' + n.id + '" value="' + esc(n.prefix || 'user') + '" aria-label="变量前缀"></label><label class="fc-item"><span>输出变量</span><input data-cfg="outVar" data-id="' + n.id + '" value="' + esc(n.outVar || 'curUser') + '" aria-label="输出变量"></label>';
+        h += '</div>';
+        if (n.loopMode === 'fixed') h += '<div class="flow-note" style="' + off + '">Loop Controller：次数可写数字，也可写 ${__P(retry,3)} 这类表达式（运行页可用 -J 覆盖）。</div>';
+        if (n.loopMode === 'while') h += '<div class="flow-note" style="' + off + '">While Controller：条件为 false 时退出循环（不勾选「Interpret Condition as Variable Expression」，按表达式 / Groovy 求值）。</div>';
+        if (n.loopMode === 'foreach') h += '<div class="flow-note" style="' + off + '">ForEach Controller：遍历「变量前缀 + 数字」的变量（如 user_1、user_2…），每次把当前值放进输出变量。</div>';
+      }
+      if (n.type === 'if'){
+        h += '<div class="flow-cfg" style="' + off + '">' +
+          '<label class="fc-item"><span>预设</span><select data-cfg="condKind" data-id="' + n.id + '">' +
+          '<option value="last_ok"' + (n.condKind === 'last_ok' ? ' selected' : '') + '>上一步成功</option>' +
+          '<option value="last_fail"' + (n.condKind === 'last_fail' ? ' selected' : '') + '>上一步失败</option>' +
+          '<option value="var_eq"' + (n.condKind === 'var_eq' ? ' selected' : '') + '>变量等于某值</option>' +
+          '<option value="custom"' + (n.condKind === 'custom' ? ' selected' : '') + '>自定义表达式</option></select></label>' +
+          '<label class="fc-item grow"><span>条件</span><input data-cfg="cond" data-id="' + n.id + '" value="' + esc(n.cond) + '" aria-label="If 条件"></label>' +
+          '</div>' +
+          '<div class="flow-note" style="' + off + '">' + (n.condKind === 'last_ok'
+            ? '「Interpret Condition as Variable Expression」= 勾选；条件直接写 ${JMeterThread.last_sample_ok}。'
+            : '「Interpret Condition as Variable Expression」= 不勾选，按表达式求值（字符串比较 / 自定义 Groovy）。') + '</div>';
+      }
+      if (n.type === 'retry'){
+        h += '<div class="flow-cfg" style="' + off + '">' +
+          '<label class="fc-item"><span>最多</span><input data-cfg="max" data-id="' + n.id + '" value="' + esc(n.max) + '" inputmode="numeric" aria-label="最多重试次数"><span>次</span></label>' +
+          '<label class="fc-item"><span>重试间隔</span><input data-cfg="waitMs" data-id="' + n.id + '" value="' + esc(n.waitMs) + '" inputmode="numeric" aria-label="重试间隔毫秒"><span>ms</span></label></div>' +
+          '<div class="flow-note" style="' + off + '">重试模板（预设组合）：生成 计数器 → While Controller（计数 ≤ ' + esc(n.max) + ' 且上次未成功）→ If → 等待 ' + esc(n.waitMs) + ' ms → 子步骤（被重试的请求）。</div>';
+      }
+      if (n.type === 'var'){
+        h += '<div class="flow-cfg" style="' + off + '">' +
+          '<label class="fc-item"><span>生成</span><select data-cfg="varKind" data-id="' + n.id + '">' +
+          '<option value="timestamp"' + (n.varKind === 'timestamp' ? ' selected' : '') + '>时间戳（${__time(,)}）</option>' +
+          '<option value="random"' + (n.varKind === 'random' ? ' selected' : '') + '>随机整数（${__Random(min,max)}）</option>' +
+          '<option value="uuid"' + (n.varKind === 'uuid' ? ' selected' : '') + '>UUID（${__UUID()}）</option>' +
+          '<option value="phone"' + (n.varKind === 'phone' ? ' selected' : '') + '>随机手机号（1 开头 11 位）</option>' +
+          '<option value="custom"' + (n.varKind === 'custom' ? ' selected' : '') + '>自定义表达式</option></select></label>' +
+          '<label class="fc-item"><span>输出变量</span><input data-cfg="varName" data-id="' + n.id + '" value="' + esc(n.varName) + '" aria-label="变量名"></label>';
+        if (n.varKind === 'random') h += '<label class="fc-item"><span>最小</span><input data-cfg="min" data-id="' + n.id + '" value="' + esc(n.min) + '" inputmode="numeric" aria-label="随机最小值"></label><label class="fc-item"><span>最大</span><input data-cfg="max" data-id="' + n.id + '" value="' + esc(n.max) + '" inputmode="numeric" aria-label="随机最大值"></label>';
+        if (n.varKind === 'custom') h += '<label class="fc-item grow"><span>表达式</span><input data-cfg="expr" data-id="' + n.id + '" value="' + esc(n.expr) + '" aria-label="自定义函数表达式"></label>';
+        h += '</div><div class="flow-note" style="' + off + '">前置变量：生成后写入 ${' + esc(n.varName) + '}（本次作用域内有效）；时间戳 / 随机整数 / UUID 用 JMeter 内置函数，随机手机号用 JSR223 Groovy 模板（1 开头 11 位）。同名变量会被本次值覆盖。</div>';
+      }
+      if (n.type === 'once'){
+        h += '<div class="flow-note" style="' + off + '">Once Only Controller：每个线程内只执行一次（常用作登录 / 初始化）。「所有线程合计只做一次」用第 5 步的全局共享，或加到 setUp 线程组。</div>';
+      }
+      if (n.type === 'switch'){
+        h += '<div class="flow-cfg" style="' + off + '"><label class="fc-item grow"><span>取值变量</span><input data-cfg="switchVal" data-id="' + n.id + '" value="' + esc(n.switchVal) + '" aria-label="Switch 取值表达式"></label></div>' +
+          '<div class="flow-note" style="' + off + '">Switch Controller：表达式取到的值匹配哪个子步骤的名称就执行哪个（数字按第 N 个子控制器），其它跳过；适合按用户类型 / 渠道分流。</div>';
+      }
+      if (n.type === 'random'){
+        h += '<div class="flow-note" style="' + off + '">Random Controller：每次迭代随机选一个子步骤执行（其它跳过），模拟用户的随机行为。</div>';
+      }
+      if (n.type === 'randomorder'){
+        h += '<div class="flow-note" style="' + off + '">Random Order Controller：每次迭代把子步骤按随机顺序全部执行一遍。</div>';
+      }
+      if (n.type === 'throughput'){
+        h += '<div class="flow-cfg" style="' + off + '">' +
+          '<label class="fc-item"><span>方式</span><select data-cfg="basedOn" data-id="' + n.id + '">' +
+          '<option value="percent"' + (n.basedOn === 'percent' ? ' selected' : '') + '>百分比（Percent Executions）</option>' +
+          '<option value="total"' + (n.basedOn === 'total' ? ' selected' : '') + '>总次数（Total Executions）</option>' +
+          '<option value="peruser"' + (n.basedOn === 'peruser' ? ' selected' : '') + '>每用户（Per User）</option></select></label>' +
+          '<label class="fc-item"><span>' + (n.basedOn === 'percent' ? '比例 %' : '次数') + '</span><input data-cfg="throughput" data-id="' + n.id + '" value="' + esc(n.throughput) + '" inputmode="numeric" aria-label="Throughput 数值"></label></div>' +
+          '<div class="flow-note" style="' + off + '">Throughput Controller：混合业务配比（如 30% 下单、70% 查询）或限定执行次数；百分比模式按迭代占比执行。</div>';
+      }
+      if (n.type === 'runtime'){
+        h += '<div class="flow-cfg" style="' + off + '"><label class="fc-item"><span>运行</span><input data-cfg="seconds" data-id="' + n.id + '" value="' + esc(n.seconds) + '" inputmode="numeric" aria-label="Runtime 秒数"><span>秒</span></label></div>' +
+          '<div class="flow-note" style="' + off + '">Runtime Controller：子步骤在 N 秒内循环执行，到时间退出。</div>';
+      }
+      if (n.type === 'timer'){
+        h += '<div class="flow-cfg" style="' + off + '">';
+        if (n.timerKind === 'fixed') h += '<label class="fc-item"><span>延迟</span><input data-cfg="delay" data-id="' + n.id + '" value="' + esc(n.delay) + '" inputmode="numeric" aria-label="固定延迟毫秒"><span>ms</span></label>';
+        else if (n.timerKind === 'random') h += '<label class="fc-item"><span>最小</span><input data-cfg="min" data-id="' + n.id + '" value="' + esc(n.min) + '" inputmode="numeric" aria-label="随机延迟最小毫秒"><span>ms</span></label><label class="fc-item"><span>最大</span><input data-cfg="max" data-id="' + n.id + '" value="' + esc(n.max) + '" inputmode="numeric" aria-label="随机延迟最大毫秒"><span>ms</span></label>';
+        else h += '<label class="fc-item"><span>目标</span><input data-cfg="target" data-id="' + n.id + '" value="' + esc(n.target) + '" inputmode="numeric" aria-label="目标吞吐每分钟样本数"><span>样本 / 分钟</span></label>';
+        h += '</div><div class="flow-note" style="' + off + '">' + (n.timerKind === 'tp'
+          ? 'Constant Throughput Timer：让作用域内的平均吞吐贴近目标（样本 / 分钟，估算值，不是硬实时）；只作用于当前线程组。'
+          : '定时器在所在作用域内每个请求之前等待（容器里的定时器作用于容器内全部请求）。') + '</div>';
+      }
+      if (n.type === 'action'){
+        h += '<div class="flow-cfg" style="' + off + '">' +
+          '<label class="fc-item"><span>动作</span><select data-cfg="actKind" data-id="' + n.id + '">' +
+          '<option value="pause"' + (n.actKind === 'pause' ? ' selected' : '') + '>暂停（Pause）</option>' +
+          '<option value="nextLoop"' + (n.actKind === 'nextLoop' ? ' selected' : '') + '>跳到下一循环（Start Next Loop）</option>' +
+          '<option value="stopThread"' + (n.actKind === 'stopThread' ? ' selected' : '') + '>停止当前线程（Stop Thread）</option>' +
+          '<option value="stopTest"' + (n.actKind === 'stopTest' ? ' selected' : '') + '>停止测试（Stop Test）</option>' +
+          '<option value="stopTestNow"' + (n.actKind === 'stopTestNow' ? ' selected' : '') + '>立即停止测试（Stop Test Now）</option></select></label>';
+        if (n.actKind === 'pause') h += '<label class="fc-item"><span>暂停</span><input data-cfg="pauseMs" data-id="' + n.id + '" value="' + esc(n.pauseMs) + '" inputmode="numeric" aria-label="暂停毫秒"><span>ms</span></label>';
+        h += '</div><div class="flow-note" style="' + off + '">Flow Control Action：和 If 搭配用——如「上一步失败 → 停止当前线程」。</div>';
+      }
+      if (isFlowContainer(n.type)){
+        h += '<div class="flow-kids">';
+        if (n.children && n.children.length) h += '<ul class="flow-list">' + renderFlowNodes(n.children, depth + 1) + '</ul>';
+        else h += '<div class="flow-empty" style="' + off + '">空容器：在下面的「＋ 添加到此处」里加子步骤（可嵌套任意控制器）</div>';
+        h += '<div class="flow-add" style="' + off + '"><select class="flow-add-sel" data-parent="' + n.id + '" aria-label="向' + txt + '添加子步骤">' + flowOptsHtml('＋ 添加到「' + n.name + '」…') + '</select></div>';
+        h += '</div>';
+      }
+      h += '</li>';
+      return h;
+    }).join('');
+  }
+  function onErrorHtml(){
+    var opts = Object.keys(ON_ERROR_LABELS).map(function(k){
+      return '<option value="' + k + '"' + (wzOnError === k ? ' selected' : '') + '>' + ON_ERROR_LABELS[k] + '</option>';
+    }).join('');
+    return '<div class="flow-cfg" style="margin-left:9px"><label class="fc-item"><span>失败策略 on_sample_error</span><select data-onerror="1" aria-label="线程组失败策略">' + opts + '</select></label><span class="wz-hint-inline">线程组级；只对某个请求的失败处理 → 用 If（上一步失败）+ 流程动作</span></div>';
+  }
+  function flowRootHtml(key, list, title, emptyText, badgeCls, badgeTxt, extra){
+    var parentId = key === 'main' ? 'root' : key + ':root';
+    return '<div class="flow-group">' +
+      '<div class="flow-root-head"><span class="flow-badge ' + badgeCls + '">' + badgeTxt + '</span><span class="flow-title">' + title + '</span>' +
+      '<span class="flow-meta" style="flex:none">' + esc(flowSummaryText(flowStatsOf(list))) + '</span></div>' +
+      (extra || '') +
+      '<ul class="flow-list" style="margin-top:6px">' + (list.length ? renderFlowNodes(list, 0) : '') + '</ul>' +
+      (list.length ? '' : '<div class="flow-empty">' + emptyText + '</div>') +
+      '<div class="flow-add"><select class="flow-add-sel" data-parent="' + parentId + '" aria-label="向' + title + '添加步骤">' + flowOptsHtml('＋ 添加到「' + title + '」…') + '</select></div>' +
+      '</div>';
+  }
+  function renderWzFlow(){
+    var box = $('#wzFlow'); if (!box) return;
+    var h = '<div class="flow-wrap">' +
+      flowRootHtml('setup', wzSetupFlow, 'setUp 线程组', '全局准备（压测开始前执行一次）：放登录 / 预热 / 造数；用下面的菜单添加步骤', 'setup', 'setUp') +
+      '<div class="flow-sep"></div>' +
+      flowRootHtml('main', wzFlow, '线程组', '还没有步骤：用下面的菜单往线程组里加请求、控制器、定时器或流程动作', 'root', '线程组', onErrorHtml()) +
+      '<div class="flow-sep"></div>' +
+      flowRootHtml('teardown', wzTearDownFlow, 'tearDown 线程组', '全局收尾（压测结束后执行一次）：放登出 / 清理测试数据；用下面的菜单添加步骤', 'td', 'tearDown') +
+      '</div>';
+    box.innerHTML = h;
+  }
+  function flowStatsOf(list){
+    var s = { req:0, transaction:0, loop:0, if:0, once:0, 'switch':0, random:0, randomorder:0, throughput:0, runtime:0, retry:0, var:0, timer:0, action:0 };
+    (function walk(nodes){
+      (nodes || []).forEach(function(n){
+        if (n.type === 'request'){ s.req++; return; }
+        if (s[n.type] !== undefined) s[n.type]++;
+        if (n.children) walk(n.children);
+      });
+    })(list);
+    return s;
+  }
+  function flowStats(){
+    var parts = [flowStatsOf(wzSetupFlow), flowStatsOf(wzFlow), flowStatsOf(wzTearDownFlow)];
+    var out = {};
+    Object.keys(parts[0]).forEach(function(k){ out[k] = parts[0][k] + parts[1][k] + parts[2][k]; });
+    return out;
+  }
+  function applyFlowDemo(silent){
+    var on = wzApis.filter(function(a){ return a.on; });
+    if (!on.length){ if (!silent) showToast('先在「已选请求」里至少保留 1 条请求', 'warn'); return; }
+    wzSetupFlow = [];
+    wzTearDownFlow = [];
+    if (on.length >= 3){
+      /* setUp：登录一次（全局准备） */
+      wzSetupFlow = [ makeFlowNode('req:' + on[0].id) ];
+      var txKids = [
+        makeFlowNode('req:' + on[1].id),
+        { id:'fn' + (++flowSeq), type:'if', name:'下单成功才继续', condKind:'last_ok', cond:'${JMeterThread.last_sample_ok}', children:[
+          { id:'fn' + (++flowSeq), type:'retry', name:'重试创建订单', max:3, waitMs:200, children:[ makeFlowNode('req:' + on[2].id) ] }
+        ] },
+        { id:'fn' + (++flowSeq), type:'timer', timerKind:'fixed', delay:500 }
+      ];
+      wzFlow = [ { id:'fn' + (++flowSeq), type:'transaction', name:'下单主流程', children:txKids } ];
+      for (var i = 3; i < on.length; i++) wzFlow.push(makeFlowNode('req:' + on[i].id));
+    } else {
+      wzFlow = on.map(function(a){ return makeFlowNode('req:' + a.id); });
+    }
+    if (wzStep === 3) renderWzFlow();
+    if (!silent) showToast('已套用示例：setUp 放登录（全局准备），事务「下单主流程」含 查询订单 → If(成功) → 重试模板(创建订单) + 500ms 延迟；主线组失败策略默认「继续」', 'ok', 4200);
+  }
+
+  function renderWzCfg(){
+    var box = $('#wzCfg');
+    var a = wzApis.filter(function(x){ return x.id === wzReqSel; })[0];
+    if (!a){
+      box.innerHTML = '<div class="note-box" style="margin-top:12px"><b>还没有选请求。</b><span>回到第 2 步勾选接口目录里的请求，或手工添加一条。</span></div>';
+      return;
+    }
+    var cfg = a.cfg;
+    var assertHtml = cfg.asserts.map(function(it, i){
+      return '<label class="ck cfg-item"><input type="checkbox" data-kind="assert" data-idx="' + i + '"' + (it.on ? ' checked' : '') + '><i class="box"></i><span>' + esc(it.label) + '</span></label>';
+    }).join('');
+    var exHtml = cfg.extracts.length ? cfg.extracts.map(function(it, i){
+      return '<div class="ex-row">' +
+        '<label class="ck only"><input type="checkbox" data-kind="extract" data-idx="' + i + '"' + (it.on ? ' checked' : '') + ' aria-label="启用提取 ' + esc(it.varName) + '"><i class="box"></i></label>' +
+        '<span class="ex-type">' + esc(it.type) + '</span>' +
+        '<code class="code-chip">' + esc(it.expr) + '</code>' +
+        '<span class="ex-arrow">→</span>' +
+        '<code class="code-chip">${' + esc(it.varName) + '}</code>' +
+        '</div>';
+    }).join('') : '<p class="wz-hint-inline">这个请求没有配置提取。</p>';
+    var cryptoHtml = cfg.crypto.length ? cfg.crypto.map(function(it, i){
+      return '<div class="crypto-row">' +
+        '<label class="ck cr-title"><input type="checkbox" data-kind="crypto" data-idx="' + i + '"' + (it.on ? ' checked' : '') + '><i class="box"></i><span>' + esc(it.title) + '</span></label>' +
+        '<div class="cr-detail">' + it.target.replace(/\$\{([^}]+)\}/g, '<code class="code-chip">${$1}</code>') + '<br>' + it.detail + '<br>' + it.key + '</div>' +
+        '</div>';
+    }).join('') : '<p class="wz-hint-inline">这个请求没有配置加签 / 加密。</p>';
+    var valuesHtml = cfg.values.map(function(v){
+      return '<span class="code-chip">' + esc(v) + '</span>';
+    }).join(' ');
+
+    box.innerHTML = '<div class="cfg-grid">' +
+      '<div class="cfg-card"><h4>预制断言 <span class="mini-count">' + cfg.asserts.length + ' 项可选</span></h4>' + assertHtml + '</div>' +
+      '<div>' +
+        '<div class="cfg-card"><h4>后置提取 → 变量 <span class="mini-count">提取值供后续请求引用</span></h4>' + exHtml + '</div>' +
+        '<div class="cfg-card"><h4>加签 / 加密 <span class="mini-count">JSR223 Groovy 参数化模板</span></h4>' + cryptoHtml + '</div>' +
+      '</div>' +
+      '</div>' +
+      '<div class="value-strip"><span>传值</span>' + valuesHtml + '<span class="wz-hint-inline">— 在 Header / Body / 路径里直接写 ${变量}，保存前会校验变量是否已定义</span></div>';
+  }
+
+  function renderWzLoad(){
+    var h = '';
+    if (wzType === 'fixed'){
+      h = '<div class="load-card"><div class="load-title">固定并发 <span class="pill neutral">线程数恒定</span></div>' +
+        '<div class="load-chips"><span class="load-chip">线程数 ' + esc($('#wzThreads').value || '50') + '</span><span class="load-chip">循环 ' + esc($('#wzLoops').value || '10') + '</span><span class="load-chip">Ramp-Up ' + esc($('#wzRamp').value || '5') + 's</span><span class="load-chip">集合点 关</span></div>' +
+        '<p class="wz-hint-inline">线程与循环以 <code>${__P(threads,50)}</code> / <code>${__P(loops,10)}</code> 暴露，运行页可临时改；改完不生效会给出警告。</p></div>';
+    } else if (wzType === 'sync'){
+      h = '<div class="load-card"><div class="load-title">集合点同步 <span class="pill info">SyncTimer 屏障</span></div>' +
+        '<div class="load-chips"><span class="load-chip">线程数 ' + esc($('#wzThreads').value || '50') + '</span><span class="load-chip">循环 ' + esc($('#wzLoops').value || '10') + '</span><span class="load-chip">Ramp-Up 0s（自动）</span><span class="load-chip">SyncTimer groupSize = 线程数</span></div>' +
+        '<div class="note-box warn"><b>联动提醒：</b><span>SyncTimer.groupSize 是 intProp，不展开属性；运行时用 -Jthreads 改并发时，运行前预检会生成临时副本同步 groupSize（原脚本不改），避免集合点等不齐而无限阻塞。</span></div></div>';
+    } else {
+      var rows = [
+        { n:100, ramp:10, hold:60 }, { n:200, ramp:20, hold:60 }, { n:300, ramp:30, hold:60 }, { n:500, ramp:40, hold:60 }
+      ];
+      var maxN = 500, total = 60;
+      var hRows = rows.map(function(r, i){ return '<tr><td>' + (i + 1) + '</td><td class="num">' + r.n + '</td><td class="num">' + r.ramp + '</td><td class="num">' + r.hold + '</td><td class="num">' + r.n + '</td></tr>'; }).join('');
+      var tl = rows.map(function(r, i){
+        var pct = Math.round(r.hold / total * 100);
+        var hh = Math.max(4, Math.round(r.n / maxN * 20));
+        return '<div class="tl-row"><span class="tl-lab">阶段 ' + (i + 1) + '</span><div class="tl-track"><i style="width:' + pct + '%;height:' + hh + 'px;opacity:' + (0.38 + i * 0.15).toFixed(2) + '"></i></div><span class="tl-val">' + r.n + ' 线程 · ' + r.hold + 's</span></div>';
+      }).join('');
+      h = '<div class="load-card"><div class="load-title">阶梯压测 <span class="pill info">4 个阶段 · 最大并发 500</span></div>' +
+        '<div class="tbl-wrap"><table class="tbl step-tbl"><thead><tr><th>阶段</th><th class="num">线程数</th><th class="num">启动耗时 (s)</th><th class="num">持续 (s)</th><th class="num">到达并发</th></tr></thead><tbody>' + hRows + '</tbody></table></div>' +
+        '<div class="wz-inline-actions"><button type="button" class="btn ghost sm" data-toast="原型演示：阶段行已写死，真实应用可增删行">＋ 添加阶段</button><span class="wz-hint-inline">每段到达并发 = 线程数；总时长 = 启动耗时 + 持续，4 段并行错峰</span></div>' +
+        '<div class="timeline" aria-label="时间轴预览">' + tl + '</div>' +
+        '<div class="plugin-note"><b>插件探测：</b>未发现 <code class="code-chip">jp@gc - Ultimate Thread Group</code>（jmeter-plugins）→ 将生成 <b>原生分段线程组</b>（4 个 ThreadGroup，scheduler=true + delay / duration 并行）。<br><span class="wz-hint-inline">行为差异：各段是独立线程组，线程上下文不连续；已装插件的机器改用插件版语义更接近 Stepping Thread Group。</span></div></div>';
+    }
+    $('#wzLoad').innerHTML = h;
+
+    var ss = scriptStats();
+    var f = ss.flow;
+    var methods = {};
+    wzApis.filter(function(a){ return a.on; }).forEach(function(a){ methods[a.method] = true; });
+    var methodStr = Object.keys(methods).join(' / ') || '—';
+    var hasFiles = wzManual.fdRows.some(function(r){ return r.kind === 'file'; }) && wzApis.some(function(a){ return a.manual && a.on && a.bodyType === 'formdata'; });
+    var ghCount = wzGlobalHeaders.filter(function(h){ return (h.k || '').trim() || (h.v || '').trim(); }).length;
+    var checks = [
+      ['ok', '已选 ' + ss.requests + ' 条请求，方法均为白名单值（' + methodStr + '）'],
+      ['ok', hasFiles ? '手工请求含文件上传：文件已复制到脚本目录，运行时只引用文件名' : '请求头与请求体已按类型写好（JSON / 表单 / 原始文本对应各自的 Content-Type）'],
+      ['ok', '请求头：全局（线程组级）' + ghCount + ' 项；局部请求头按请求各自保留。同名时原型按「局部优先」提示，落地前用 JMeter 5.6.3 实测确认'],
+      ['ok', '流程：' + flowSummaryText(f) + '（含 setUp / tearDown 线程组；对应 Transaction / Loop / While / ForEach / If / OnceOnly / Switch / Random / Throughput / Runtime / Retry 组合 / Timer / FlowControlAction / 变量生成）'],
+      ['ok', '线程组失败策略 on_sample_error = ' + wzOnError + '（' + ON_ERROR_LABELS[wzOnError] + '）'],
+      ['ok', '变量均已定义：token、orderId、phone、password、uid、region、timestamp、nonce、sign'],
+      ['ok', 'CSV users_1000.csv 的 4 列均已映射，文件名只写文件名（不写绝对路径）'],
+      ['ok', '脚本名可用：脚本库中不存在同名文件'],
+      ['warn', wzType === 'stepping' ? '目标 JMeter 未装插件：自动改用原生分段线程组（行为差异见上）' : (wzType === 'sync' ? '已开集合点：Ramp-Up 固定为 0，运行时改线程数会同步 groupSize' : '线程/循环以 __P 暴露，运行页可临时改')],
+      ['warn', '密钥以变量 / __P 引用，不写明文；生成物与日志不含密钥值']
+    ];
+    $('#wzChecks').innerHTML = checks.map(function(c){
+      return '<li class="' + c[0] + '"><b>' + (c[0] === 'ok' ? '✓' : '!') + '</b><span>' + esc(c[1]) + '</span></li>';
+    }).join('');
+    var flowChips = '';
+    Object.keys(FLOW_LABELS).forEach(function(k){ if (f[k]) flowChips += '<span class="load-chip">' + FLOW_LABELS[k] + ' ' + f[k] + '</span>'; });
+    $('#wzSummary').innerHTML = '<b>将生成：</b>' +
+      '<span class="code-chip">' + esc(($('#wzName').value || '未命名').trim()) + '.jmx</span>' +
+      '<span class="load-chip">' + f.req + ' 个采样器</span><span class="load-chip">' + ss.asserts + ' 条断言</span><span class="load-chip">' + ss.extracts + ' 条提取</span><span class="load-chip">' + ss.crypto + ' 项加签 / 加密</span><span class="load-chip">全局头 ' + ghCount + '</span>' + flowChips + '<span class="load-chip">CSV 1 份</span>' +
+      '<span class="wz-hint-inline">生成后先「试跑 1×1」（不保存制品）验证脚本能跑通，再进压测</span>';
+  }
+
+  function scriptStats(){
+    var on = wzApis.filter(function(a){ return a.on; });
+    var asserts = 0, extracts = 0, crypto = 0;
+    on.forEach(function(a){
+      var c = a.cfg || { asserts:[], extracts:[], crypto:[] };
+      (c.asserts || []).forEach(function(x){ if (x.on) asserts++; });
+      (c.extracts || []).forEach(function(x){ if (x.on) extracts++; });
+      (c.crypto || []).forEach(function(x){ if (x.on) crypto++; });
+    });
+    return { requests: on.length, asserts: asserts, extracts: extracts, crypto: crypto, flow: flowStats() };
+  }
+
+  function renderWz(){
+    $$('#wizard .wz-step').forEach(function(p){ p.classList.toggle('is-active', p.getAttribute('data-pane') === String(wzStep)); });
+    $$('#wzSteps li').forEach(function(li){
+      var i = Number(li.getAttribute('data-step'));
+      li.classList.toggle('is-current', i === wzStep);
+      li.classList.toggle('is-done', i < wzStep);
+    });
+    $('#wzPrev').disabled = wzStep === 1;
+    $('#wzNext').hidden = wzStep === 6;
+    $('#wzGen').hidden = wzStep !== 6;
+    var names = ['基本信息', '请求内容', '流程编排', '数据与变量', '断言 · 提取 · 加签', '负载形态与校验'];
+    $('#wzFootInfo').textContent = '第 ' + wzStep + ' / 6 步 · ' + names[wzStep - 1];
+    if (wzStep === 3) renderWzFlow();
+    if (wzStep === 6) renderWzLoad();
+  }
+
+  function applyWzType(type){
+    wzType = type;
+    if (type === 'stepping'){
+      $('#wzRampField').classList.add('is-disabled');
+      $('#wzRamp').disabled = true;
+      $('#wzTypeHint').textContent = '阶梯压测：线程数 / 启动耗时 / 持续时长在最后一步按阶段填写（会替换这里的线程数）。';
+    } else {
+      $('#wzRamp').disabled = false;
+      $('#wzRampField').classList.remove('is-disabled');
+      if (type === 'sync'){ $('#wzRamp').value = '0'; $('#wzTypeHint').textContent = '集合点同步：Ramp-Up 固定为 0（一次性起跑），SyncTimer.groupSize = 线程数。'; }
+      else { if ($('#wzRamp').value === '0') $('#wzRamp').value = '5'; $('#wzTypeHint').textContent = '固定并发：线程数恒定，Ramp-Up 秒内铺满线程，跑满循环即止。'; }
+    }
+  }
+
+  function openWizard(){
+    openModal('wizard');
+    renderWzApis();
+    renderManualKv();
+    setBodyType(wzManual.bodyType);
+    renderWzCfg();
+    renderWz();
+  }
+
+  function generateScript(){
+    var name = ($('#wzName').value || '未命名压测脚本').trim();
+    var file = name.replace(/[\\/:*?"<>|\s]+/g, '-') + '.jmx';
+    if (scripts.some(function(s){ return s.name === file; })){
+      showToast('脚本库里已有同名文件：' + file + '，请改名或换保存位置', 'warn');
+      return;
+    }
+    var ss = scriptStats();
+    scripts.forEach(function(s){ s.current = false; });
+    scripts.unshift({ name:file, meta:'接口压测 · 新建（未运行）', current:true, isNew:true });
+    renderScriptList();
+    closeModal('wizard');
+    showToast('已生成 ' + file + '（' + ss.flow.req + ' 个采样器 · ' + ss.asserts + ' 条断言 · ' + ss.extracts + ' 条提取 · ' + ss.crypto + ' 项加签/加密 · ' + flowSummaryText(ss.flow) + '）并加入脚本库', 'ok', 4600);
+  }
+
+  /* ========================= 事件绑定 ========================= */
+  function renderAll(){
+    renderRunView();
+    renderHistory();
+    renderPrecheck();
+  }
+
+  function bind(){
+    /* 主题 */
+    $('#btnTheme').addEventListener('click', function(){
+      var cur = document.documentElement.getAttribute('data-theme');
+      var next = cur === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      $('#btnTheme').textContent = next === 'dark' ? '浅色' : '深色';
+    });
+
+    /* 打开 / 关闭模态 */
+    $('#btnNew').addEventListener('click', openWizard);
+    $('#btnNew2').addEventListener('click', openWizard);
+    $('#btnCli').addEventListener('click', function(){ openModal('cliModal'); });
+
+    $$('[data-close]').forEach(function(b){
+      b.addEventListener('click', function(){ closeModal(b.getAttribute('data-close')); });
+    });
+    $$('.modal-mask').forEach(function(m){
+      m.addEventListener('mousedown', function(e){ if (e.target === m) closeModal(m.id); });
+    });
+    document.addEventListener('keydown', function(e){
+      if (e.key === 'Escape'){ $$('.modal-mask').forEach(function(m){ if (!m.hidden) closeModal(m.id); }); }
+    });
+
+    /* 全局 data-toast */
+    document.addEventListener('click', function(e){
+      var t = e.target.closest('[data-toast]');
+      if (t){ showToast(t.getAttribute('data-toast'), 'info'); return; }
+      var lock = e.target.closest('[data-lock]');
+      if (lock){ e.stopPropagation(); lockBaseline(Number(lock.getAttribute('data-lock'))); return; }
+      var unlock = e.target.closest('[data-unlock]');
+      if (unlock){ lockedBaselineSeq = null; renderAll(); showToast('已取消锁定，恢复为「跟上一跑比，不可比则回退到最近一次可比运行」', 'info'); return; }
+      var row = e.target.closest('tr.hrow');
+      if (row){
+        activeSeq = Number(row.getAttribute('data-seq'));
+        switchTab('result');
+        renderAll();
+      }
+    });
+
+    /* 标签页 */
+    $$('.tab').forEach(function(b){ b.addEventListener('click', function(){ switchTab(b.getAttribute('data-tab')); }); });
+
+    /* 运行卡片 */
+    $('#swSync').addEventListener('click', function(){
+      var on = this.getAttribute('aria-checked') === 'true';
+      this.setAttribute('aria-checked', on ? 'false' : 'true');
+      if (!on){ $('#inRamp').value = '0'; } else if ($('#inRamp').value === '0'){ $('#inRamp').value = '5'; }
+      renderPrecheck();
+    });
+    $$('#segMode button').forEach(function(b){
+      b.addEventListener('click', function(){
+        $$('#segMode button').forEach(function(x){ x.classList.remove('is-on'); });
+        b.classList.add('is-on');
+        $('#modeHint').textContent = b.getAttribute('data-mode') === 'report' ? '报告模式多生成 report/index.html' : '仅结果：只写 result.jtl + 日志';
+      });
+    });
+    $('#selScript').addEventListener('change', function(){
+      if (this.value !== '0'){
+        showToast('原型只演示「登录-下单链路.jmx」的数据；已切回该脚本', 'info');
+        this.value = '0';
+      }
+    });
+    $('#btnRun').addEventListener('click', startRun);
+    $('#btnStop').addEventListener('click', stopRun);
+    $('#btnSmoke').addEventListener('click', function(){
+      showToast('试跑通过：3 个样本（1 线程 × 1 循环 × 3 个请求）全部断言通过 · 不保存制品 · 不占序号', 'ok', 3600);
+    });
+    ['#chkSaveResult', '#chkSaveLog'].forEach(function(sel){
+      $(sel).addEventListener('change', function(){
+        if (running) return;
+        var none = !$('#chkSaveResult').checked && !$('#chkSaveLog').checked;
+        if (none) showToast('两个保存开关都关了：本次只保留 run.json 摘要与对比结论，结果和日志在结束后清理', 'warn', 3200);
+      });
+    });
+
+    /* 向导：步骤 */
+    $('#wzPrev').addEventListener('click', function(){ wzStep = Math.max(1, wzStep - 1); renderWz(); });
+    $('#wzNext').addEventListener('click', function(){ wzStep = Math.min(6, wzStep + 1); renderWz(); });
+    $('#wzGen').addEventListener('click', generateScript);
+
+    /* 向导：类型单选 */
+    $$('#wzTypes input[name="wzType"]').forEach(function(r){
+      r.addEventListener('change', function(){ if (r.checked) applyWzType(r.value); });
+    });
+
+    /* 向导：第 2 步 来源切换（手工模式下接口目录整块隐藏） */
+    $$('#wzSrc button').forEach(function(b){
+      b.addEventListener('click', function(){
+        setWzSource(b.getAttribute('data-src'));
+        if (wzSource === 'manual') $('#wzMName').focus();
+      });
+    });
+
+    /* 向导：第 2 步 手工填写 —— 请求头 / 表单 / form-data 行编辑 */
+    $('#wzHdrAdd').addEventListener('click', function(){ wzManual.headers.push({ k:'', v:'' }); renderManualKv(); });
+    $('#wzFormAdd').addEventListener('click', function(){ wzManual.formRows.push({ k:'', v:'' }); renderManualKv(); });
+    $('#wzFdAdd').addEventListener('click', function(){ wzManual.fdRows.push({ k:'', kind:'text', v:'' }); renderManualKv(); });
+    $('#wzGlobalHdrAdd').addEventListener('click', function(){ wzGlobalHeaders.push({ k:'', v:'' }); renderManualKv(); });
+    $('#wizard').addEventListener('input', function(e){
+      var el = e.target.closest('[data-kv]'); if (!el) return;
+      var group = el.getAttribute('data-kv'), i = Number(el.getAttribute('data-i')), f = el.getAttribute('data-f');
+      var arr = manualKvGroup(group); if (!arr[i]) return;
+      arr[i][f] = el.value;
+    });
+    $('#wizard').addEventListener('change', function(e){
+      var el = e.target.closest('[data-kv]'); if (!el) return;
+      var group = el.getAttribute('data-kv'), i = Number(el.getAttribute('data-i')), f = el.getAttribute('data-f');
+      var arr = manualKvGroup(group); if (!arr[i]) return;
+      arr[i][f] = el.value;
+      if (group === 'fd' && f === 'kind'){
+        if (arr[i].kind === 'file' && !arr[i].v) arr[i].v = 'avatar.png';
+        renderManualKv();
+      }
+    });
+    $('#wizard').addEventListener('click', function(e){
+      var del = e.target.closest('[data-kvdel]');
+      if (del){
+        var parts = del.getAttribute('data-kvdel').split(':');
+        var arr = manualKvGroup(parts[0]); if (arr){ arr.splice(Number(parts[1]), 1); renderManualKv(); }
+        return;
+      }
+      var fileBtn = e.target.closest('[data-kvfile]');
+      if (fileBtn){
+        var i = Number(fileBtn.getAttribute('data-kvfile'));
+        if (wzManual.fdRows[i]){ wzManual.fdRows[i].v = 'avatar.png'; renderManualKv(); }
+        showToast('已选择 avatar.png（原型示例文件；真实应用会复制到脚本目录，运行时按相对文件名引用）', 'ok', 3200);
+      }
+    });
+    $('#wzBodyType').addEventListener('click', function(e){
+      var b = e.target.closest('button[data-bt]'); if (!b) return;
+      setBodyType(b.getAttribute('data-bt'));
+    });
+    $('#wzMAdd').addEventListener('click', function(){
+      var name = ($('#wzMName').value || '').trim();
+      var url = ($('#wzMUrl').value || '').trim();
+      if (!name || !url){ showToast('请把请求名和地址都填上', 'warn'); return; }
+      var method = $('#wzMMethod').value;
+      var bt = wzManual.bodyType;
+      var id = 'manual' + (++wzManualSeq);
+      var headers = wzManual.headers.filter(function(h){ return (h.k || '').trim() || (h.v || '').trim(); }).length;
+      var files = bt === 'formdata' ? wzManual.fdRows.filter(function(r){ return r.kind === 'file'; }).length : 0;
+      wzApis.push({ id:id, name:name, method:method, url:url, on:true, manual:true, bodyType:bt, bodyTag: bodyTypeLabel(bt) + (files ? ' · 文件 ' + files : ''),
+        cfg:{ asserts:[ {label:'响应码 = 200', on:true}, {label:'JSON 字段 $.code = 0', on: bt === 'json' } ], extracts:[], crypto:[], values:[] } });
+      $('#wzMName').value = ''; $('#wzMUrl').value = '';
+      renderWzApis(); renderWzCfg();
+      showToast('已加入已选请求：' + name + '（' + method + ' · ' + bodyTypeLabel(bt) + ' · 请求头 ' + headers + ' 项' + (files ? ' · 文件 ' + files + ' 个' : '') + '）第 3 步编排、第 5 步配断言/提取/加签', 'ok', 3800);
+    });
+    $('#wzMReset').addEventListener('click', function(){ resetManualForm(); showToast('已清空手工表单', 'info'); });
+
+    /* 向导：接口目录勾选 & 已选移除 */
+    $('#wzApiList').addEventListener('change', function(e){
+      var cb = e.target.closest('input[data-api]');
+      if (!cb) return;
+      var a = apiById(cb.getAttribute('data-api'));
+      if (a) a.on = cb.checked;
+      if (a && !cb.checked) pruneFlowReq(a.id);
+      renderWzApis(); renderWzCfg();
+    });
+    $('#wzPicked').addEventListener('click', function(e){
+      var b = e.target.closest('[data-remove]');
+      if (!b) return;
+      removePickedApi(b.getAttribute('data-remove'));
+    });
+
+    /* 向导：第 3 步 流程编排 */
+    $('#wzFlowDemo').addEventListener('click', function(){ applyFlowDemo(); });
+    var flowBox = $('#wzFlow');
+    flowBox.addEventListener('change', function(e){
+      var oe = e.target.closest('[data-onerror]');
+      if (oe){ wzOnError = oe.value; return; }
+      var sel = e.target.closest('.flow-add-sel');
+      if (sel){ var v = sel.value; if (!v) return; addFlowNode(sel.getAttribute('data-parent'), v); return; }
+      var el = e.target.closest('[data-cfg]'); if (!el) return;
+      var loc = locateFlow(el.getAttribute('data-id')); if (!loc) return;
+      var n = loc.arr[loc.idx], f = el.getAttribute('data-cfg'), val = el.value;
+      if (f === 'condKind'){ n.condKind = val; n.cond = presetCond(val); renderWzFlow(); return; }
+      if (f === 'loopMode'){ n.loopMode = val; renderWzFlow(); return; }
+      if (f === 'basedOn'){ n.basedOn = val; renderWzFlow(); return; }
+      if (f === 'actKind'){ n.actKind = val; renderWzFlow(); return; }
+      if (f === 'varKind'){ n.varKind = val; renderWzFlow(); return; }
+      if (f === 'delay' || f === 'min' || f === 'max' || f === 'seconds' || f === 'throughput' || f === 'pauseMs' || f === 'target' || f === 'waitMs'){ n[f] = Math.max(0, Number(val) || 0); }
+      else n[f] = val;
+    });
+    flowBox.addEventListener('click', function(e){
+      var b = e.target.closest('[data-flow]'); if (!b) return;
+      var act = b.getAttribute('data-flow');
+      var loc = locateFlow(b.getAttribute('data-id')); if (!loc) return;
+      if (act === 'del'){ loc.arr.splice(loc.idx, 1); }
+      else if (act === 'up' && loc.idx > 0){ var t = loc.arr[loc.idx - 1]; loc.arr[loc.idx - 1] = loc.arr[loc.idx]; loc.arr[loc.idx] = t; }
+      else if (act === 'down' && loc.idx < loc.arr.length - 1){ var t2 = loc.arr[loc.idx + 1]; loc.arr[loc.idx + 1] = loc.arr[loc.idx]; loc.arr[loc.idx] = t2; }
+      renderWzFlow();
+    });
+
+    /* 向导：第 5 步请求切换 & 配置勾选 */
+    $('#wzReqTabs').addEventListener('click', function(e){
+      var b = e.target.closest('[data-req]');
+      if (!b) return;
+      wzReqSel = b.getAttribute('data-req');
+      renderWzApis(); renderWzCfg();
+    });
+    $('#wzCfg').addEventListener('change', function(e){
+      var cb = e.target.closest('input[data-kind]');
+      if (!cb) return;
+      var a = apiById(wzReqSel); if (!a) return;
+      var kind = cb.getAttribute('data-kind'), idx = Number(cb.getAttribute('data-idx'));
+      if (kind === 'assert' && a.cfg.asserts[idx]) a.cfg.asserts[idx].on = cb.checked;
+      if (kind === 'extract' && a.cfg.extracts[idx]) a.cfg.extracts[idx].on = cb.checked;
+      if (kind === 'crypto' && a.cfg.crypto[idx]) a.cfg.crypto[idx].on = cb.checked;
+    });
+
+    /* 向导：名称 / 线程 / 循环变化时第 6 步摘要同步 */
+    $('#wzName').addEventListener('input', function(){ if (wzStep === 6) renderWzLoad(); });
+    ['#wzThreads', '#wzLoops', '#wzRamp'].forEach(function(sel){
+      $(sel).addEventListener('input', function(){ if (wzStep === 6) renderWzLoad(); });
+    });
+  }
+
+  /* ========================= 初始化 ========================= */
+  function init(){
+    renderScriptList();
+    bind();
+    applyWzType('sync');
+    renderWzApis();
+    renderManualKv();
+    setBodyType(wzManual.bodyType);
+    setWzSource('catalog');
+    renderWzCfg();
+    applyFlowDemo(true);
+    renderWz();
+    renderAll();
+
+    /* 深链：便于直接打开某个状态查看（#history / #cli / #wizard2m / #wizard3 / #wizard5 / #wizard6s / #light） */
+    applyHash();
+    window.addEventListener('hashchange', applyHash);
+    setTimeout(applyHash, 0);
+  }
+
+  function applyHash(){
+    var h = location.hash || '';
+    if (h === '#history') switchTab('history');
+    if (h === '#cli') openModal('cliModal');
+    if (h === '#light'){ document.documentElement.setAttribute('data-theme', 'light'); $('#btnTheme').textContent = '深色'; }
+    var m = /^#wizard(\d?)([sm]?)$/.exec(h);
+    if (m){
+      openWizard();
+      if (m[2] === 's'){ var r = document.querySelector('#wzTypes input[value="stepping"]'); if (r){ r.checked = true; applyWzType('stepping'); } }
+      if (m[2] === 'm'){ setWzSource('manual'); }
+      wzStep = Math.min(6, Math.max(1, Number(m[1] || '1')));
+      renderWz();
+    }
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+</body>
+</html>

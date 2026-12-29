@@ -1,10 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Page, PageHead, Panel, Field, Icons, Pill } from '../components/ui';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Page, PageHead, Field, Icons, Pill } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { useToast } from '../hooks/useToast';
-import type { JmeterDone, JmeterLogLine, JmeterHistoryRecord, JmxLibMeta } from '../types';
+import type { JmeterDone, JmeterLogLine, JmxLibMeta, RunRecord, JmeterDetectInfo, PerfPreflightResult } from '../types';
 import { JmxLibrary } from '../components/JmxLibrary';
 import { JtlTab } from '../components/perftest/JtlTab';
+import { ResultPanel } from '../components/perftest/ResultPanel';
+import { TrialPanel } from '../components/perftest/TrialPanel';
+import { RecordsTab } from '../components/perftest/RecordsTab';
+import type { LockedBaseline } from '../components/perftest/RecordsTab';
+import { formatInt, formatBytes } from '../components/perftest/resultFormat';
+import { MAX_LOG_LINES } from '../utils/perf/logRing';
 import {
   extractJmxScene, sceneChanges, applySceneEditsToXml, validateSceneValue,
   nextBackupSlot, backupPathFor, EMPTY_SCENE, BACKUP_KEEP,
@@ -19,7 +25,8 @@ import type { RunPhaseState } from '../utils/perf/runPhase';
  * 布局（1.28.0）：左边是可折叠的「环境 / 脚本库 / 运行配置」，右边是「实时控制台 / 历史记录」+ 结果 + 运行历史。
  * 早期是整页纵向平铺，选脚本要来回滚：脚本库在上面、控制台在下面，跑起来就看不见配置了。
  *
- * 1.36.0（B1）：结果中心下线，`.jtl` 指标页签搬进右栏（第 2 个页签）。三条写死的约束：
+ * 1.36.0（B1）：结果中心下线，`.jtl` 指标页签搬进右栏。M2-F（运行中心 v2）右栏变三枚页签：
+ * 运行结果（默认）/ 运行记录 / .jtl 指标。三条写死的约束不变：
  *
  * 1. **不嵌套 `.tabs`**：本页只有右栏这一条页签条，`JtlTab` 内部只由 `<Panel>` 组成。
  * 2. **默认「运行结果」**：r10（`scripts/ui-round10-test.js`）断言 `.perf-console-head .pnl-title`
@@ -27,14 +34,21 @@ import type { RunPhaseState } from '../utils/perf/runPhase';
  * 3. **非激活页签条件渲染（不挂载）**：不要 `hidden` 并存 —— 上面那条裁切断言按整页所有 `.pnl`
  *    统计，并存会引入一批隐藏面板的噪声；条件渲染让非激活页签的 Panel 根本不在 DOM 里。
  *    同时这也保证「切到 .jtl 页签」不会自动发起解析或弹文件框（解析只由页签里的按钮触发）。
+ *    「运行记录」也只在激活时挂载并请求 `perf:runs`。
  *
  * 另：类名只能用既有 `.tabs` / `.tab2`，**不要用 `.perf-tab`** ——
  * `scripts/ui-jmxlib-test.js:191` 断言该类的数量恒为 0（历史上压测页有过页签后被移除）。
+ *
+ * M2-F：本次结果面板拆到 `components/perftest/ResultPanel.tsx`（对比条 / 逐指标表 / 分接口 / 产物 / 导出），
+ * 运行记录拆到 `components/perftest/RecordsTab.tsx`（按脚本归组、设为基线 / 导出 / 报告 / 目录）。
+ * 运行完成的 `jmeter:done` 只带摘要；完整 RunRecord（产物 / 比对快照）在 onDone 后调一次 `perf:runs` 取回，
+ * 取不到时用 done + stats 降级渲染（G-UI-02）。
  */
 
-/** 右栏页签（顺序固定：运行结果在前＝默认） */
+/** 右栏页签（顺序固定：运行结果在前＝默认；运行记录居中；.jtl 指标最后） */
 const PERF_TABS = [
   { id: 'run', label: '运行结果' },
+  { id: 'records', label: '运行记录' },
   { id: 'jtl', label: '.jtl 指标' },
 ] as const;
 
@@ -50,6 +64,10 @@ export function PerfTest() {
   }>({ ok: false, home: '', exe: '' });
   const [candidates, setCandidates] = useState<string[]>([]);
   const [detecting, setDetecting] = useState(false);
+  /** M4-E：jmeter:detect 的来源 / 版本 / 警告 / javaMajor（环境区单行展示用） */
+  const [detectMeta, setDetectMeta] = useState<{ from: string; version: string; warning: string; javaMajor: number }>({
+    from: '', version: '', warning: '', javaMajor: 0,
+  });
 
   const [jmxPath, setJmxPath] = useState('');
   const [mode, setMode] = useState<'log' | 'report'>('report');
@@ -65,17 +83,51 @@ export function PerfTest() {
    * 会把 `${value}` 当空串跑完全程 —— 报表有数字、结果全废，比直接失败更难发现。
    */
   const [datasetWarn, setDatasetWarn] = useState('');
-  // 运行历史（最近在前）：压测要看多轮趋势，跑完就丢太可惜
-  const [history, setHistory] = useState<JmeterHistoryRecord[]>([]);
+  /** M4-E：保存开关（默认读 jmeter:defaults 的 saveResult/saveLog；切换时 jmeter:remember 持久化，失败回滚） */
+  const [saveResult, setSaveResult] = useState(true);
+  const [saveLog, setSaveLog] = useState(true);
+  /** M4-E：开始前预检结果（perf:preflight；error 项禁用开始并列出全部修复提示，warn 可继续） */
+  const [preflight, setPreflight] = useState<PerfPreflightResult | null>(null);
+  /** M4-E：试跑（trial:true）结果；不写运行记录 / 不占序号 / 不设基线 */
+  const [trialResult, setTrialResult] = useState<JmeterDone | null>(null);
+  // 本次运行对应的完整 RunRecord（perf:runs 取回；取不到时结果面板降级用 done）
+  const [resultRec, setResultRec] = useState<RunRecord | null>(null);
+  const [resultRecState, setResultRecState] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
+  // 运行记录页签：每次运行完成 / 设为基线 / 导出成功后 +1 → 激活时重新请求 perf:runs
+  const [recordsTick, setRecordsTick] = useState(0);
+  // 当前锁定基线（perf:runs 的 lockedBaseline*，G-UI-01）
+  const [locked, setLocked] = useState<LockedBaseline>({ runId: null, seq: null });
 
   const [running, setRunning] = useState(false);
   const [lines, setLines] = useState<JmeterLogLine[]>([]);
+  /** M3-D：界面已省略的行数 = 信封 omitted 累计 + 环形缓冲挤出的旧行（「已省略 N 行」） */
+  const [omittedTotal, setOmittedTotal] = useState(0);
+  /** M3-D：jtl 流式解析进度（jmeter:progress phase=parse；runId 与当前运行不一致时丢弃） */
+  const [parseProgress, setParseProgress] = useState<{ runId: string; lines: number; bytes: number; percent?: number } | null>(null);
+  /** 渲染层环形缓冲（≤4000 行，保留 stream 以便 .perf-line.is-err/.is-cmd 渲染）；与 lines 状态同步快照 */
+  const ringRef = useRef<JmeterLogLine[]>([]);
+  const omittedTotalRef = useRef(0);
+  /** 最近一批输出信封的 runId：新 runId 到达时清空旧缓冲（换脚本/重跑不串日志） */
+  const batchRunRef = useRef('');
+  /** 当前运行 runId（来自 jmeterRun 响应或首个输出信封）；用于 progress 防串台 */
+  const activeRunIdRef = useRef('');
+  const progressRef = useRef<{ runId: string; lines: number; bytes: number; percent?: number } | null>(null);
+  const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 脚本库：当前载入的脚本（运行完成后回写「最近运行」）
   const libRelRef = useRef('');
   const threadsRef = useRef('');
   const loopsRef = useRef('');
+  // 事件监听只注册一次：用 ref 拿「当前页面选中的脚本 / 输出目录」与本次运行的实际目标
+  const jmxPathRef = useRef('');
+  const outDirRef = useRef('');
+  const runTargetRef = useRef<{ jmxPath: string; outDir: string } | null>(null);
+  const resultLoadSeqRef = useRef(0);
   useEffect(() => { threadsRef.current = threads; }, [threads]);
   useEffect(() => { loopsRef.current = loops; }, [loops]);
+  useEffect(() => { jmxPathRef.current = jmxPath; }, [jmxPath]);
+  useEffect(() => { outDirRef.current = outDir; }, [outDir]);
+  // M4-E：配置变化即清空上一次预检结果（error 禁用开始后，用户修正任一项就恢复可点）
+  useEffect(() => { setPreflight(null); }, [jmxPath, outDir, mode, threads, loops, extraArgs, jmeterPath, saveResult, saveLog]);
   const [libTick, setLibTick] = useState(0);
   // 脚本里 ${__P(...)} 声明出来的参数（运行前可临时改）
   const [scriptParams, setScriptParams] = useState<{ name: string; value: string; def: string }[]>([]);
@@ -88,8 +140,6 @@ export function PerfTest() {
   const [openEnv, setOpenEnv] = useState(true);
   const [openLib, setOpenLib] = useState(true);
   const [openRun, setOpenRun] = useState(true);
-  // 运行历史：默认只显示最近 5 次，可展开全部
-  const [showAllHistory, setShowAllHistory] = useState(false);
   /** 右栏页签：默认「运行结果」（见文件头第 2 条约束） */
   const [rightTab, setRightTab] = useState<PerfTabId>('run');
 
@@ -121,10 +171,23 @@ export function PerfTest() {
     const r = await window.electronAPI.jmeterDetect();
     setDetecting(false);
     if (!r.success || !r.data) { addToast(r.error || '探测失败', 'error'); return; }
-    setJmeterPath(r.data.jmeterPath || '');
-    setJavaInfo((r.data.java as typeof javaInfo) || { ok: false, home: '', exe: '' });
-    setCandidates(r.data.candidates || []);
-    if (r.data.jmeterPath) addToast('已找到 JMeter', 'success');
+    // M4-E：运行期返回的 extra 字段（t8 适配器加了 data.jmeter / data.warning / data.java.javaMajor；src/types 不在本任务 inScope，这里按扩展形状读）
+    type DetectExtra = JmeterDetectInfo & {
+      warning?: string;
+      jmeter?: { ok?: boolean; path?: string; version?: string; source?: string; error?: string };
+      java?: JmeterDetectInfo['java'] & { javaMajor?: number };
+    };
+    const data = r.data as unknown as DetectExtra;
+    setJmeterPath(data.jmeterPath || '');
+    setJavaInfo((data.java as typeof javaInfo) || { ok: false, home: '', exe: '' });
+    setCandidates(data.candidates || []);
+    setDetectMeta({
+      from: String(data.from || ''),
+      version: String((data.jmeter && data.jmeter.version) || ''),
+      warning: String(data.warning || ''),
+      javaMajor: Number(data.java && data.java.javaMajor) || 0,
+    });
+    if (data.jmeterPath) addToast('已找到 JMeter', 'success');
   };
 
   useEffect(() => {
@@ -135,14 +198,46 @@ export function PerfTest() {
         // 晚到的默认值不能把用户刚选好的路径或目录顶掉（1.28.1 修）
         if (d.data.outDir) setOutDir(prev => prev || d.data!.outDir);
         if (d.data.jmxPath) setJmxPath(prev => prev || d.data!.jmxPath);
+        // M4-E：保存开关默认值（缺省 true）；只在首次挂载读取，不覆盖用户随后切换的值
+        if (typeof d.data.saveResult === 'boolean') setSaveResult(d.data.saveResult);
+        if (typeof d.data.saveLog === 'boolean') setSaveLog(d.data.saveLog);
       }
       await detect();
-      const hist = await window.electronAPI.jmeterHistory();
-      if (hist.success && hist.data) setHistory(hist.data);
       const st = await window.electronAPI.jmeterStatus();
       if (st.success && st.data) setRunning(true);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * 运行完成后取完整 RunRecord（perf:runs：只读 run.json，毫秒级）。
+   * 目标优先级：显式传入 → 本次 start() 记下的实际目标 → 当前页面选中的 jmxPath/outDir。
+   * 三者都没有（例如记录来自别处、页面没选脚本）时保持 idle → 结果面板降级用 done 渲染。
+   */
+  const loadResultRecord = useCallback(async (
+    runId: string,
+    target?: { jmxPath: string; outDir: string } | null,
+  ) => {
+    const my = ++resultLoadSeqRef.current;
+    const t = target
+      || runTargetRef.current
+      || (jmxPathRef.current && outDirRef.current ? { jmxPath: jmxPathRef.current, outDir: outDirRef.current } : null);
+    if (!runId || !t || !t.jmxPath || !t.outDir) { setResultRecState('idle'); return; }
+    setResultRecState('loading');
+    try {
+      const r = await window.electronAPI.perfRuns({ jmxPath: t.jmxPath, outDir: t.outDir });
+      if (my !== resultLoadSeqRef.current) return; // 晚到的旧请求不覆盖本次结果
+      if (!r.success || !r.data) { setResultRecState('error'); return; }
+      const list = Array.isArray(r.data.runs) ? r.data.runs : [];
+      const found = list.find(x => x && x.runId === runId) || null;
+      setResultRec(found);
+      setResultRecState(found ? 'ok' : 'error');
+      if (r.data.lockedBaselineRunId !== undefined) {
+        setLocked({ runId: r.data.lockedBaselineRunId ?? null, seq: r.data.lockedBaselineSeq ?? null });
+      }
+    } catch {
+      if (my === resultLoadSeqRef.current) setResultRecState('error');
+    }
   }, []);
 
   /** 订阅流式输出：cmd 里看到什么，这里就显示什么 */
@@ -150,17 +245,77 @@ export function PerfTest() {
     const offOut = window.electronAPI.onJmeterOutput((payload) => {
       // 收到输出就说明有任务在跑：页面重新挂载、或任务由别处启动时，也要能反映「运行中」
       setRunning(true);
-      // 阶段 + 采样数：主进程只推日志行，这里从行里保守解析（认不出就沿用上一阶段）
-      const nextPhase = parseRunPhase(payload.line, phaseRef.current);
-      if (nextPhase !== phaseRef.current) { phaseRef.current = nextPhase; setRunPhase(nextPhase); }
-      setLines(prev => {
-        const next = prev.concat(payload);
-        return next.length > 4000 ? next.slice(next.length - 4000) : next;
-      });
+      // M3-D：jmeter:output 是批次信封 { runId, seq, lines:[{stream,line}], omitted }（150ms / ≤200 行/批）
+      const incoming = Array.isArray(payload && payload.lines) ? payload.lines : [];
+      if (payload && payload.runId) {
+        // 新一次运行（runId 变了）→ 环形缓冲与省略计数归零，避免把上一跑的旧行算进来
+        if (payload.runId !== batchRunRef.current) {
+          batchRunRef.current = payload.runId;
+          ringRef.current = [];
+          omittedTotalRef.current = 0;
+        }
+        if (!activeRunIdRef.current) activeRunIdRef.current = payload.runId;
+      }
+      for (const item of incoming) {
+        // 阶段 + 采样数：主进程只推日志行，这里从行里保守解析（认不出就沿用上一阶段）
+        const nextPhase = parseRunPhase(item.line, phaseRef.current);
+        if (nextPhase !== phaseRef.current) { phaseRef.current = nextPhase; setRunPhase(nextPhase); }
+      }
+      // 环形上限 4000 行（与 utils/perf/logRing.ts 同口径 MAX_LOG_LINES）；挤出的旧行计入省略数
+      const buf = ringRef.current;
+      for (const item of incoming) buf.push({ stream: item.stream, line: item.line });
+      let evicted = 0;
+      if (buf.length > MAX_LOG_LINES) { evicted = buf.length - MAX_LOG_LINES; buf.splice(0, evicted); }
+      const batchOmitted = Number(payload && payload.omitted);
+      omittedTotalRef.current += (Number.isFinite(batchOmitted) && batchOmitted > 0 ? Math.floor(batchOmitted) : 0) + evicted;
+      setLines(buf.slice());
+      setOmittedTotal(omittedTotalRef.current);
+    });
+    // M3-D：jtl 流式解析进度（phase=parse）；runId 与当前运行不一致时丢弃；渲染层再节流一次（80ms）
+    const offProgress = window.electronAPI.onJmeterProgress((payload) => {
+      if (!payload || payload.phase !== 'parse') return;
+      if (activeRunIdRef.current && payload.runId && payload.runId !== activeRunIdRef.current) return;
+      if (payload.runId && !activeRunIdRef.current) activeRunIdRef.current = payload.runId;
+      progressRef.current = {
+        runId: String(payload.runId || ''),
+        lines: Number(payload.lines) || 0,
+        bytes: Number(payload.bytes) || 0,
+        percent: typeof payload.percent === 'number' && Number.isFinite(payload.percent) ? payload.percent : undefined,
+      };
+      if (progressTimerRef.current != null) return; // 已有待刷新：只保留最新值（节流）
+      progressTimerRef.current = setTimeout(() => {
+        progressTimerRef.current = null;
+        setParseProgress(progressRef.current);
+      }, 80);
     });
     const offDone = window.electronAPI.onJmeterDone((payload) => {
       setRunning(false);
+      // 解析结束（成功/失败/中断都走这里）→ 卸载进度条、解除本次 runId 绑定
+      if (progressTimerRef.current != null) { clearTimeout(progressTimerRef.current); progressTimerRef.current = null; }
+      progressRef.current = null;
+      setParseProgress(null);
+      activeRunIdRef.current = '';
+      // M4-E：试跑（trial）只展示试跑结果横幅（通过 / N 个样本失败 + firstFailure）；不写运行记录、不占序号、不刷新记录页签
+      if (payload.trial === true) {
+        setTrialResult(payload);
+        setResult(null);
+        setResultRec(null);
+        setResultRecState('idle');
+        const donePhaseT: RunPhaseState = {
+          phase: payload.ok ? 'done' : 'failed',
+          message: payload.ok ? '试跑完成' : `试跑结束（退出码 ${payload.code}）`,
+          progress: payload.ok ? 100 : phaseRef.current.progress,
+          samples: payload.stats?.samples ?? phaseRef.current.samples,
+        };
+        phaseRef.current = donePhaseT;
+        setRunPhase(donePhaseT);
+        addToast(payload.ok ? '试跑完成' : `试跑结束（退出码 ${payload.code}）`, payload.ok ? 'success' : 'error');
+        return;
+      }
+      setTrialResult(null);
       setResult(payload);
+      setResultRec(null);
+      setResultRecState('loading');
       const donePhase: RunPhaseState = {
         phase: payload.ok ? 'done' : 'failed',
         message: payload.ok ? '压测完成' : `压测结束（退出码 ${payload.code}）`,
@@ -186,18 +341,36 @@ export function PerfTest() {
           stats: payload.stats || undefined,
         }).then(() => setLibTick(t => t + 1));
       }
-      void window.electronAPI.jmeterHistory().then(h => { if (h.success && h.data) setHistory(h.data); });
+      // 完整记录（产物 / 比对快照 / 指标来源）+ 运行记录页签刷新
+      void loadResultRecord(payload.runId);
+      setRecordsTick(t => t + 1);
       addToast(payload.ok ? '压测完成' : `压测结束（退出码 ${payload.code}）`, payload.ok ? 'success' : 'error');
     });
-    return () => { offOut(); offDone(); };
+    return () => {
+      offOut(); offProgress(); offDone();
+      if (progressTimerRef.current != null) { clearTimeout(progressTimerRef.current); progressTimerRef.current = null; }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadResultRecord]);
 
   // 日志自动滚到底（用户手动往上翻时不打扰）
   useEffect(() => {
     const el = logRef.current;
     if (el && keepBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [lines]);
+
+  /** 清空界面日志缓冲 / 省略计数 / 解析进度（开始新运行、点「清空」时调用） */
+  const resetLogView = () => {
+    ringRef.current = [];
+    omittedTotalRef.current = 0;
+    batchRunRef.current = '';
+    activeRunIdRef.current = '';
+    if (progressTimerRef.current != null) { clearTimeout(progressTimerRef.current); progressTimerRef.current = null; }
+    progressRef.current = null;
+    setLines([]);
+    setOmittedTotal(0);
+    setParseProgress(null);
+  };
 
   const pickExe = async () => {
     const r = await window.electronAPI.jmeterPickExe();
@@ -283,16 +456,39 @@ export function PerfTest() {
       if (d.success && d.data) { dir = d.data.outDir; setOutDir(dir); }
     }
     if (!dir) { addToast('请先选择输出目录', 'error'); return; }
-    setLines([]);
-    setResult(null);
-    phaseRef.current = INITIAL_PHASE;
-    setRunPhase(INITIAL_PHASE);
-    setJtlRows(null);
-    keepBottomRef.current = true;
     // 参数面板的值以 -J 传给 JMeter（-Jthreads/-Jloops 由主进程单独拼）
     const jArgs = scriptParams.filter(p => p.value !== '').map(p => `-J${p.name}=${p.value}`);
     const manual = extraArgs.trim() ? extraArgs.trim().split(/\s+/) : [];
     const args = [...manual, ...jArgs];
+    // M4-E：开始前预检（只读、幂等）。error 项一次列全并禁用开始；warn 可继续。
+    const pf = await window.electronAPI.perfPreflight({
+      jmeterPath,
+      jmxPath,
+      mode,
+      outDir: dir,
+      javaHome: javaInfo.ok && javaInfo.home ? javaInfo.home : undefined,
+      threads: threads ? Number(threads) : undefined,
+      loops: loops ? Number(loops) : undefined,
+      extraArgs: args.length ? args : undefined,
+      libRel: libRelRef.current || undefined,
+      saveResult,
+      saveLog,
+    });
+    if (!pf.success || !pf.data) { addToast(pf.error || '预检失败', 'error'); return; }
+    setPreflight(pf.data);
+    if (!pf.data.ok) {
+      addToast('预检未通过：请先修复下方列出的问题', 'error');
+      return;
+    }
+    resetLogView();
+    setTrialResult(null);
+    setResult(null);
+    setResultRec(null);
+    setResultRecState('idle');
+    phaseRef.current = INITIAL_PHASE;
+    setRunPhase(INITIAL_PHASE);
+    setJtlRows(null);
+    keepBottomRef.current = true;
     runStartRef.current = Date.now();
     // 记下这次填的参数，下次打开脚本自动带出来
     if (libRelRef.current && scriptParams.length) {
@@ -300,6 +496,8 @@ export function PerfTest() {
       for (const p of scriptParams) if (p.value !== '') params[p.name] = p.value;
       void window.electronAPI.jmxlibMetaSet(libRelRef.current, { params });
     }
+    // 记下本次运行的实际目标：jmeter:done 回来时要用它调 perf:runs 取完整 RunRecord
+    runTargetRef.current = { jmxPath, outDir: dir };
     const r = await window.electronAPI.jmeterRun({
       jmeterPath,
       jmxPath,
@@ -308,8 +506,68 @@ export function PerfTest() {
       threads: threads ? Number(threads) : undefined,
       loops: loops ? Number(loops) : undefined,
       extraArgs: args.length ? args : undefined,
+      // M4-E：保存开关随本次运行传入（缺省由主进程按 settings/true 兜底）
+      saveResult,
+      saveLog,
     });
-    if (!r.success) { addToast(r.error || '启动失败', 'error'); return; }
+    if (!r.success) { runTargetRef.current = null; addToast(r.error || '启动失败', 'error'); return; }
+    activeRunIdRef.current = r.data?.runId || '';
+    setRunning(true);
+  };
+
+  /** M4-E：保存开关切换 → jmeter:remember 持久化；失败回滚到原值并 toast */
+  const toggleSave = async (key: 'saveResult' | 'saveLog', next: boolean) => {
+    const prev = key === 'saveResult' ? saveResult : saveLog;
+    if (key === 'saveResult') setSaveResult(next); else setSaveLog(next);
+    try {
+      const r = await window.electronAPI.jmeterRemember(key === 'saveResult' ? { saveResult: next } : { saveLog: next });
+      if (!r || r.success === false) {
+        throw new Error((r as { error?: string } | null)?.error || '保存设置失败');
+      }
+    } catch (e) {
+      if (key === 'saveResult') setSaveResult(prev); else setSaveLog(prev);
+      addToast(`保存默认值失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    }
+  };
+
+  /**
+   * M4-E：试跑 1×1（trial:true）——强制 1 线程 × 1 循环 / log 模式 / 不保存制品 / 不占序号 / 不写运行记录。
+   * 不动保存开关设置与 threads/loops 表单；结果由 jmeter:done.trial 驱动 TrialPanel。
+   */
+  const startTrial = async () => {
+    if (!jmeterPath) { addToast('先配置 JMeter 路径', 'error'); return; }
+    if (!jmxPath) { addToast('先选择 JMX 脚本', 'error'); return; }
+    let dir = outDir;
+    if (!dir) {
+      const d = await window.electronAPI.jmxlibDefaultOut();
+      if (d.success && d.data) { dir = d.data.outDir; setOutDir(dir); }
+    }
+    if (!dir) { addToast('先选择输出目录', 'error'); return; }
+    runTargetRef.current = null;
+    resetLogView();
+    setTrialResult(null);
+    setResult(null);
+    setResultRec(null);
+    setResultRecState('idle');
+    setPreflight(null);
+    phaseRef.current = INITIAL_PHASE;
+    setRunPhase(INITIAL_PHASE);
+    setJtlRows(null);
+    keepBottomRef.current = true;
+    const r = await window.electronAPI.jmeterRun({
+      jmeterPath,
+      jmxPath,
+      mode: 'log',
+      outDir: dir,
+      threads: 1,
+      loops: 1,
+      trial: true,
+      saveResult: false,
+      saveLog: false,
+      javaHome: javaInfo.ok && javaInfo.home ? javaInfo.home : undefined,
+    });
+    if (!r.success) { addToast(r.error || '试跑启动失败', 'error'); return; }
+    activeRunIdRef.current = r.data?.runId || '';
     setRunning(true);
   };
 
@@ -403,75 +661,38 @@ export function PerfTest() {
     }
   };
 
-  /** 历史卡「带配置」：把那条运行的脚本与线程/循环带回本页表单（本项目无脚本生成页） */
-  const carryFromHistory = async (h: JmeterHistoryRecord) => {
-    if (running) { addToast('压测运行中不能改配置', 'error'); return; }
-    if (h.jmx) { setJmxPath(h.jmx); await applyInspect(h.jmx); await window.electronAPI.jmeterRemember({ jmxPath: h.jmx }); }
-    setThreads(h.threads > 0 ? String(h.threads) : '');
-    setLoops(h.loops > 0 ? String(h.loops) : '');
-    setRightTab('run');
-    addToast('已带回脚本路径 / 线程数 / 循环次数；域名端口协议请点「改参数」读取原脚本', 'info');
+  /** 页签键盘：ArrowLeft/Right 循环、Home 首个、End 末个；切换后聚焦对应 button（§2.2） */
+  const onTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = PERF_TABS.findIndex(t => t.id === rightTab);
+    let next = idx;
+    if (e.key === 'ArrowRight') next = (idx + 1) % PERF_TABS.length;
+    else if (e.key === 'ArrowLeft') next = (idx - 1 + PERF_TABS.length) % PERF_TABS.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = PERF_TABS.length - 1;
+    else return;
+    e.preventDefault();
+    const id = PERF_TABS[next].id;
+    setRightTab(id);
+    document.getElementById(`perf-tab-${id}`)?.focus();
   };
 
-  /** 输出文件所在目录：给历史行的「打开目录」用（无新 IPC，复用 jmeter:open-path） */
-  const dirOf = (p: string): string => p ? p.replace(/[\\/][^\\/]+$/, '') : '';
-
-  const stats = result?.stats || null;
-  const errorTone = useMemo(() => {
-    if (!stats) return 'mute' as const;
-    return stats.errors > 0 ? ('bad' as const) : ('ok' as const);
-  }, [stats]);
-
-  /** 运行历史表：页签里显示全部，右栏下方显示最近几条 */
-  const historyTable = (rows: JmeterHistoryRecord[], emptyText: string) => (
-    rows.length === 0 ? (
-      <div className="perf-tip">{emptyText}</div>
-    ) : (
-      <table className="tbl perf-hist-tbl">
-        <thead>
-          <tr>
-            <th>时间</th>
-            <th>脚本</th>
-            <th className="num">样本</th>
-            <th className="num">错误率</th>
-            <th className="num">TPS</th>
-            <th className="num">平均</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(h => (
-            <tr key={h.id}>
-              <td className="perf-hist-time">{new Date(h.at).toLocaleString()}</td>
-              <td className="perf-hist-name" title={h.jmx}>{h.jmxName || '(未记录脚本)'}</td>
-              <td className="num">{h.samples}</td>
-              <td className={`num${h.errors ? ' is-bad' : ''}`}>{h.errorPct}%</td>
-              <td className="num">{h.tps}</td>
-              <td className="num">{h.avg} ms</td>
-              <td>
-                <span className="perf-hist-actions">
-                  <button className="btn btn-ghost btn-sm" title="把这条的脚本路径 / 线程数 / 循环带回上方配置" onClick={() => void carryFromHistory(h)}>带配置</button>
-                  {h.reportDir
-                    ? <button className="btn btn-ghost btn-sm" onClick={() => void openPath(h.reportDir)}>报告</button>
-                    : <span className="perf-tip" title="本次是「只要日志」模式，或报告目录已被清理">无报告</span>}
-                  {h.jtlPath && <button className="btn btn-ghost btn-sm" onClick={() => void openPath(h.jtlPath)}>.jtl</button>}
-                  {(h.reportDir || h.jtlPath || h.logPath) && (
-                    <button className="btn btn-ghost btn-sm" title="打开结果所在目录" onClick={() => void openPath(h.reportDir || dirOf(h.jtlPath) || dirOf(h.logPath))}>目录</button>
-                  )}
-                  {!h.reportDir && !h.jtlPath && !h.logPath && <span className="perf-tip">无产出</span>}
-                </span>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    )
-  );
-
-  const clearHistory = async () => {
-    const r = await window.electronAPI.jmeterHistoryClear();
-    if (r.success) { setHistory([]); addToast('已清空运行历史', 'success'); }
-  };
+  // M3-D：控制台提示三态（无日志 / 有日志无省略 / 有省略）——仍是同一个 .perf-console-hint <span>，不加控件
+  const consoleHintText = omittedTotal > 0
+    ? `最近 ${lines.length} 行 · 已省略 ${formatInt(omittedTotal)} 行`
+    : (lines.length ? `最近 ${lines.length} 行` : '最多保留 4000 行');
+  const consoleHintTitle = omittedTotal > 0
+    ? '界面只保留最近 4000 行，更早的已省略；完整日志见运行目录的 jmeter.log（未开启保存日志时不会落盘）'
+    : '界面只保留最近 4000 行，更早的会丢弃；完整输出看「打开运行日志」';
+  // M4-E：预检 error 禁用「开始运行」；试跑按钮禁用原因（按 UI 方案 §4.2 的顺序）
+  const preflightErrors = preflight ? preflight.items.filter(it => it.level === 'error') : [];
+  const preflightWarns = preflight ? preflight.items.filter(it => it.level === 'warn') : [];
+  const hasPreflightError = preflightErrors.length > 0;
+  const trialDisabledReason = !jmxPath ? '先选择 JMX 脚本' : !outDir ? '先选择输出目录' : !jmeterPath ? '先配置 JMeter 路径' : running ? '正在运行，完成后可试跑' : '';
+  const jmeterSourceLabel = detectMeta.from === 'settings' ? '手动' : '自动';
+  const jmeterRowText = jmeterPath
+    ? `当前使用：${jmeterPath}（来源：${jmeterSourceLabel}）· JMeter ${detectMeta.version || '版本未知'}`
+    : '未找到，请手动选择 jmeter.bat';
+  const jmeterRowTitle = jmeterPath ? `${jmeterPath}${detectMeta.warning ? ` · ${detectMeta.warning}` : ''}` : '';
 
   return (
     <Page>
@@ -479,65 +700,83 @@ export function PerfTest() {
         <PageHead
           icon={<Icons.chart size={18} />}
           title="压力测试"
-          desc="运行本机 JMeter（非 GUI 模式）：左边选脚本定参数，右边看实时输出与历史"
+          desc="运行本机 JMeter（非 GUI 模式）：选脚本 → 配置并发 → 启动运行；右侧查看实时日志、统计与历史"
           tools={
             <>
               <button className="btn btn-secondary" onClick={detect} disabled={detecting || running}>
                 <Icons.refresh size={13} />
                 {detecting ? '探测中…' : '重新探测 JMeter'}
               </button>
+              <button
+                className="btn btn-secondary"
+                onClick={() => void startTrial()}
+                disabled={!!trialDisabledReason}
+                title={trialDisabledReason || '强制 1 线程 1 循环，不保存制品、不占序号、不写入运行记录'}
+              >试跑 1×1</button>
               {running ? (
                 <button className="btn btn-danger" onClick={stop}>停止运行</button>
               ) : (
-                <button className="btn btn-primary" onClick={start}>开始运行</button>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => void start()}
+                  disabled={hasPreflightError}
+                  title={hasPreflightError ? '预检未通过：请先修复左侧列出的问题' : undefined}
+                >开始运行</button>
               )}
             </>
           }
         />
 
-        <div className="perf-split">
-          {/* ---------- 左栏：环境 / 脚本库 / 运行配置 ---------- */}
-          <aside className="perf-side">
-            <SideFold
-              title="环境"
-              meta={jmeterPath ? '已就绪' : '未配置'}
-              open={openEnv}
-              onToggle={() => setOpenEnv(v => !v)}
-            >
-              <div className="perf-env">
-                <div className="perf-env-row is-line">
-                  <span className="perf-env-label">JMeter</span>
-                  <span className={`perf-env-value${jmeterPath ? '' : ' is-empty'}`} title={jmeterPath}>
-                    {jmeterPath || '未找到，请手动选择 jmeter.bat'}
-                  </span>
-                  <button className="btn btn-secondary btn-sm" onClick={pickExe}>选择</button>
-                </div>
-                <div className="perf-env-row is-line">
-                  <span className="perf-env-label">Java</span>
-                  <span className={`perf-env-value${javaInfo.ok ? '' : ' is-warn'}`} title={javaInfo.exe || javaInfo.home}>
-                    {javaInfo.ok
-                      ? `${javaInfo.version || 'java'}${javaInfo.home ? ` · ${javaInfo.home}` : ''}`
-                      : '未找到可用的 Java（建议 JDK 17）'}
-                  </span>
-                  <button className="btn btn-secondary btn-sm" onClick={pickJavaHome}>选择</button>
-                </div>
-                {candidates.length > 1 && (
-                  <div className="perf-env-row is-line">
-                    <span className="perf-env-label">其他</span>
-                    <span className="perf-env-value">
-                      {candidates.slice(0, 3).map(c => (
-                        <button key={c} className="perf-cand" title={c} onClick={() => setJmeterPath(c)}>
-                          {c.split(/[\\/]/).slice(-2).join('/')}
-                        </button>
-                      ))}
-                    </span>
-                  </div>
-                )}
-                {javaInfo.envHome && javaInfo.envHomeOk === false && (
-                  <div className="perf-tip is-warn">JAVA_HOME 不可用，运行时已改用上方 JDK</div>
-                )}
+        {/* 环境探测结果：整页顶部通栏，不再占用左栏纵向空间 */}
+        <div className="perf-env-strip">
+          <SideFold
+            title="环境"
+            meta={jmeterPath ? '已就绪' : '未配置'}
+            open={openEnv}
+            onToggle={() => setOpenEnv(v => !v)}
+          >
+            <div className="perf-env">
+              <div className="perf-env-row is-line">
+                <span className="perf-env-label">JMeter</span>
+                <span className={`perf-env-value${jmeterPath ? '' : ' is-empty'}`} title={jmeterRowTitle} data-el="perf-env-jmeter">
+                  {jmeterRowText}
+                </span>
+                <button className="btn btn-secondary btn-sm" onClick={pickExe}>选择</button>
               </div>
-            </SideFold>
+              <div className="perf-env-row is-line">
+                <span className="perf-env-label">Java</span>
+                <span className={`perf-env-value${javaInfo.ok ? '' : ' is-warn'}`} title={javaInfo.exe || javaInfo.home} data-el="perf-env-java">
+                  {javaInfo.ok
+                    ? `${javaInfo.version || 'java'}${detectMeta.javaMajor ? ` · Java ${detectMeta.javaMajor}` : ''} · 来源：${javaInfo.source === 'settings' ? '手动' : '自动'}${javaInfo.home ? ` · ${javaInfo.home}` : ''}`
+                    : '未找到可用的 Java（建议 JDK 17）'}
+                </span>
+                <button className="btn btn-secondary btn-sm" onClick={pickJavaHome}>选择</button>
+              </div>
+              {candidates.length > 1 && (
+                <div className="perf-env-row is-line perf-env-extra">
+                  <span className="perf-env-label">其他</span>
+                  <span className="perf-env-value">
+                    {candidates.slice(0, 3).map(c => (
+                      <button key={c} className="perf-cand" title={c} onClick={() => setJmeterPath(c)}>
+                        {c.split(/[\\/]/).slice(-2).join('/')}
+                      </button>
+                    ))}
+                  </span>
+                </div>
+              )}
+              {javaInfo.envHome && javaInfo.envHomeOk === false && (
+                <div className="perf-tip is-warn perf-env-extra">JAVA_HOME 不可用，运行时已改用上方 JDK</div>
+              )}
+              {detectMeta.warning && (
+                <div className="perf-tip is-warn perf-env-extra" data-el="perf-env-warning" title={detectMeta.warning}>{detectMeta.warning}</div>
+              )}
+            </div>
+          </SideFold>
+        </div>
+
+        <div className="perf-split">
+          {/* ---------- 左栏：脚本库 / 运行配置 ---------- */}
+          <aside className="perf-side">
 
             <SideFold
               title="脚本库"
@@ -550,11 +789,12 @@ export function PerfTest() {
 
             <SideFold
               title="运行配置"
+              meta={jmxPath ? `${threads || '—'} 线程 · ${loops || '—'} 循环` : undefined}
               open={openRun}
               onToggle={() => setOpenRun(v => !v)}
             >
               <div className="perf-form">
-                <Field label="JMX 脚本" hint="从本机任意位置选，应用只记路径；「改参数」会重新选一次脚本以读取内容">
+                <Field label="JMX 脚本" hint="只记录脚本路径；改参数会读取脚本并写回（自动生成 .bak 备份）">
                   <div className="perf-pick">
                     <input value={jmxPath} readOnly placeholder="未选择 .jmx" title={jmxPath} aria-label="JMX 文件路径" />
                     <button className="btn btn-secondary btn-sm" onClick={pickScript}>选择</button>
@@ -582,7 +822,29 @@ export function PerfTest() {
                   </div>
                 )}
 
-                <Field label="输出目录" hint="结果文件与报告都写到这里">
+                {/* M4-E：预检区（perf:preflight 一次列全）—— error 项禁用「开始运行」；warn 项可继续 */}
+                {preflight && (preflightErrors.length > 0 || preflightWarns.length > 0) && (
+                  <div className="perf-precheck" data-el="perf-precheck" role="status">
+                    {preflightErrors.map((it, i) => (
+                      <div key={`pf-e-${it.code || i}`} className="dev-banner is-error" role="alert" data-level="error">
+                        <div className="text-sm">
+                          <strong>预检未通过：</strong>{it.message}
+                          {it.fix ? <span className="perf-precheck-fix">修复建议：{it.fix}</span> : null}
+                        </div>
+                      </div>
+                    ))}
+                    {preflightWarns.map((it, i) => (
+                      <div key={`pf-w-${it.code || i}`} className="dev-banner is-warn" role="status" data-level="warn">
+                        <div className="text-sm">
+                          <strong>预检提示：</strong>{it.message}
+                          {it.fix ? <span className="perf-precheck-fix">修复建议：{it.fix}</span> : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <Field label="输出目录" hint="结果与报告保存位置">
                   <div className="perf-pick">
                     <input value={outDir} readOnly placeholder="未选择输出目录" title={outDir} aria-label="输出目录" />
                     <button className="btn btn-secondary btn-sm" onClick={pickOutDir}>选择</button>
@@ -599,6 +861,35 @@ export function PerfTest() {
                       <input type="radio" checked={mode === 'report'} onChange={() => setMode('report')} />
                       <span>日志 + HTML 报告</span>
                     </label>
+                  </div>
+                </Field>
+
+                {/* M4-E：保存结果 / 保存日志（原生 checkbox，不套 .perf-mode-item；默认读 jmeter:defaults，切换走 jmeter:remember） */}
+                <Field label="保存">
+                  <div className="perf-save-row" role="group" aria-label="运行产物保存选项">
+                    <label className="perf-save-opt" title="保存 result.jtl 与 HTML 报告到本次运行目录">
+                      <input
+                        type="checkbox"
+                        checked={saveResult}
+                        disabled={running}
+                        onChange={e => void toggleSave('saveResult', e.target.checked)}
+                      />
+                      <span>保存结果</span>
+                    </label>
+                    <label className="perf-save-opt" title="保存 jmeter.log 与 jmeter-engine.log 到本次运行目录">
+                      <input
+                        type="checkbox"
+                        checked={saveLog}
+                        disabled={running}
+                        onChange={e => void toggleSave('saveLog', e.target.checked)}
+                      />
+                      <span>保存日志</span>
+                    </label>
+                  </div>
+                  <div className={`perf-note perf-save-hint${!saveResult && !saveLog ? ' is-warn' : ''}`} data-el="perf-save-hint">
+                    {!saveResult && !saveLog
+                      ? '两个保存开关都关了：本次只保留 run.json 摘要与对比结论，结果与日志在结束后清理'
+                      : '关闭后对应制品在运行结束时清理；run.json 与对比结论始终保留。'}
                   </div>
                 </Field>
 
@@ -635,6 +926,12 @@ export function PerfTest() {
                   </Field>
                 </div>
 
+                <details className="perf-adv">
+                  <summary>
+                    <span>高级设置</span>
+                    <span className="perf-adv-sub">脚本参数 / 额外参数 / 执行命令</span>
+                  </summary>
+                  <div className="perf-adv-body">
                 {scriptParams.length > 0 && (
                   <Field
                     label="脚本参数"
@@ -676,13 +973,15 @@ export function PerfTest() {
                     }}
                   >复制</button>
                 </div>
+                  </div>
+                </details>
               </div>
             </SideFold>
           </aside>
 
-          {/* ---------- 右栏：运行结果（控制台 / 结果 / 历史） ／ .jtl 指标 ---------- */}
+          {/* ---------- 右栏：运行结果（控制台 + 本次结果）／ 运行记录 ／ .jtl 指标 ---------- */}
           <section className="perf-main">
-            <div className="tabs" role="tablist" aria-label="压力测试结果视图">
+            <div className="tabs" role="tablist" aria-label="压力测试结果视图" onKeyDown={onTabKeyDown}>
               {PERF_TABS.map(t => (
                 <button
                   key={t.id}
@@ -723,15 +1022,38 @@ export function PerfTest() {
                             {jtlRows != null ? ` · jtl ${jtlRows} 行` : ''}
                           </span>
                         ) : null}
-                        <span className="perf-console-hint" title="界面只保留最近 4000 行，更早的会丢弃；完整输出看「打开运行日志」">
-                          {lines.length ? `最近 ${lines.length} 行` : '最多保留 4000 行'}
-                        </span>
+                        <span className="perf-console-hint" title={consoleHintTitle}>{consoleHintText}</span>
                         {running ? <Pill tone="info">运行中</Pill> : lines.length > 0 ? (
-                          <button className="btn btn-ghost btn-sm" onClick={() => { setLines([]); setResult(null); }}>清空</button>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => { resetLogView(); setTrialResult(null); setResult(null); setResultRec(null); setResultRecState('idle'); }}
+                          >清空</button>
                         ) : null}
                       </span>
                     </div>
                     <div className="pnl-body perf-console-body">
+                      {/* M3-D：解析进度（jmeter:progress phase=parse 时条件渲染；完成/停止即卸载；文本不设 aria-live） */}
+                      {parseProgress && (
+                        <div
+                          className="perf-progress"
+                          role="progressbar"
+                          aria-label="指标解析进度"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={typeof parseProgress.percent === 'number' ? Math.round(parseProgress.percent) : undefined}
+                          aria-valuetext={`已解析 ${formatInt(parseProgress.lines)} 行，${formatBytes(parseProgress.bytes)}`}
+                        >
+                          <div className="perf-progress-track">
+                            <div
+                              className="perf-progress-fill"
+                              style={{ width: `${typeof parseProgress.percent === 'number' ? Math.max(0, Math.min(100, parseProgress.percent)) : 30}%` }}
+                            />
+                          </div>
+                          <span className="perf-progress-text" aria-live="off">
+                            正在解析结果：已解析 {formatInt(parseProgress.lines)} 行 · {formatBytes(parseProgress.bytes)}
+                          </span>
+                        </div>
+                      )}
                       <div
                         className="perf-log"
                         ref={logRef}
@@ -751,53 +1073,34 @@ export function PerfTest() {
                     </div>
                   </div>
 
-                  {result && (
-                    <Panel
-                      title="结果"
-                      meta={result.ok ? '成功' : `退出码 ${result.code}`}
-                      tools={<Pill tone={errorTone as 'ok' | 'bad' | 'mute'}>{stats ? `错误率 ${stats.errorPct}%` : '无统计'}</Pill>}
-                    >
-                      {stats ? (
-                        <div className="perf-stats">
-                          <div className="perf-stat"><span>样本数</span><b>{stats.samples}</b></div>
-                          {jtlRows != null && <div className="perf-stat"><span>jtl 行数</span><b>{jtlRows}</b></div>}
-                          <div className="perf-stat"><span>平均</span><b>{stats.avg} ms</b></div>
-                          <div className="perf-stat"><span>最小 / 最大</span><b>{stats.min} / {stats.max} ms</b></div>
-                          {stats.p90 != null && <div className="perf-stat"><span>P90 / P95</span><b>{stats.p90} / {stats.p95} ms</b></div>}
-                          <div className="perf-stat"><span>TPS</span><b>{stats.tps}</b></div>
-                          <div className="perf-stat"><span>错误数</span><b>{stats.errors}{stats.topErrorCode ? `（${stats.topErrorCode.code}×${stats.topErrorCode.count}）` : ''}</b></div>
-                        </div>
-                      ) : (
-                        <div className="perf-tip">没解析到统计（脚本可能没有 Sampler，或结果文件为空）。完整输出见左侧控制台。</div>
-                      )}
-                      <div className="perf-links">
-                        {result.jtlPath && <button className="btn btn-secondary btn-sm" onClick={() => void openPath(result.jtlPath)}>打开 .jtl</button>}
-                        {result.reportDir && <button className="btn btn-primary btn-sm" onClick={() => void openPath(result.reportDir)}>打开 HTML 报告</button>}
-                        {result.logPath && <button className="btn btn-ghost btn-sm" onClick={() => void openPath(result.logPath)}>打开运行日志</button>}
-                      </div>
-                    </Panel>
-                  )}
+                  {trialResult && <TrialPanel done={trialResult} />}
 
-                  <Panel
-                    title="运行历史"
-                    meta={history.length ? `共 ${history.length} 次` : '还没有记录'}
-                    tools={history.length > 0 ? (
-                      <>
-                        {/* 只有超过 5 条才有「展开全部」的意义；否则点了看不出变化，像坏了 */}
-                        {history.length > 5 && (
-                          <button className="btn btn-ghost btn-sm" onClick={() => setShowAllHistory(v => !v)}>
-                            {showAllHistory ? '收起' : `展开全部（${history.length}）`}
-                          </button>
-                        )}
-                        <button className="btn btn-ghost btn-sm" onClick={() => void clearHistory()}>清空历史</button>
-                      </>
-                    ) : undefined}
-                  >
-                    <div className={showAllHistory ? 'perf-hist-expand' : undefined}>
-                      {historyTable(showAllHistory ? history : history.slice(0, 5), '跑一次压测后，这里会留下「时间 / 脚本 / 样本 / 错误率 / TPS」，方便对比调参前后。')}
-                    </div>
-                  </Panel>
+                  {result && (
+                    <ResultPanel
+                      done={result}
+                      record={resultRec}
+                      recordState={resultRecState}
+                      jtlRows={jtlRows}
+                      jmxPath={jmxPath}
+                      outDir={outDir}
+                      onOpenPath={(p) => void openPath(p)}
+                      onRetryRecord={() => { void loadResultRecord(result.runId); }}
+                      onRefreshRecord={() => { void loadResultRecord(result.runId); setRecordsTick(t => t + 1); }}
+                      addToast={addToast}
+                    />
+                  )}
                 </>
+              ) : rightTab === 'records' ? (
+                <RecordsTab
+                  jmxPath={jmxPath}
+                  outDir={outDir}
+                  running={running}
+                  refreshKey={recordsTick}
+                  addToast={addToast}
+                  onOpenPath={(p) => void openPath(p)}
+                  locked={locked}
+                  onLockedChange={setLocked}
+                />
               ) : (
                 <JtlTab addToast={addToast} />
               )}
@@ -915,10 +1218,3 @@ function SideFold({
     </div>
   );
 }
-
-
-
-
-
-
-

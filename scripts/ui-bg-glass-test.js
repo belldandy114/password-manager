@@ -101,17 +101,34 @@ const assertLayer = (label, m, opts = {}) => {
 
     // 2) 卡片 / 侧栏 / 输入框 / 浮层：网址管理页一页齐活（卡片视图 + 工具栏搜索框 + 搜索范围下拉）
     await navTo(session, '网址管理');
+    // 2026-12-29 M2-F：等工具栏搜索按钮真正挂载再点（navTo 返回时页面偶发仍在渲染 → 点空 → 下面的 waitFor 超时假红）
+    await session.waitFor({ selector: '.toolbar-search .search-scope-btn', timeout: 8000 });
     const opened = await ev(`(() => { const b = document.querySelector('.toolbar-search .search-scope-btn'); if (!b) return false; b.click(); return true; })()`);
     await session.waitFor({ selector: '.search-scope-menu' }, { timeout: 8000 });
     check('浮层已展开（搜索范围下拉）', opened === true, opened);
     for (const theme of THEMES) {
       await setTheme(session, theme);
+      // 2026-12-29 M2-F：切主题会触发 input 的 background-color 过渡（中间帧被 Chromium 序列化成 oklab，
+      // 与 --glass-input 的终值不逐字符相等）→ 先等过渡收尾再量。只影响等待，不改既有断言。
+      await sleep(350);
       console.log(`\n──── 主题 ${theme}：网址管理`);
       assertLayer('卡片', await ev(MEASURE('.entry-card', '--glass-card')));
       assertLayer('侧栏', await ev(MEASURE('.sidebar', '--glass-side')));
       assertLayer('输入框', await ev(MEASURE('input:not([type=checkbox]):not([type=radio])', '--glass-input')), { blur: false });
       assertLayer('浮层', await ev(MEASURE('.search-scope-menu', '--glass-overlay')));
       await session.shot(`glass-${theme}.png`);
+    }
+    // 2026-12-29 M2-F：压力测试页 2 层 × 2 主题（docs/方案-压力测试运行页-UI-v2.md §6.2 / 契约 §7.4）。
+    // 锚点必须绕开环境条那块透明的 .perf-fold（它是 .perf-page .pnl 的第一个命中，必假红）。
+    await navTo(session, '压力测试');
+    await session.waitFor({ selector: '.perf-page .perf-log', timeout: 10000 });
+    for (const theme of THEMES) {
+      await setTheme(session, theme);
+      await sleep(350);
+      console.log(`\n──── 主题 ${theme}：压力测试`);
+      assertLayer('压测面板', await ev(MEASURE('.perf-page .perf-main .pnl.perf-console', '--glass-card')));
+      assertLayer('压测日志区', await ev(MEASURE('.perf-page .perf-log', '--glass-input-soft')), { blur: false });
+      await session.shot(`glass-perf-${theme}.png`);
     }
     check('页面无未捕获异常', session.errors.length === 0, session.errors.slice(0, 3));
   } finally {

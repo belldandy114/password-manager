@@ -1,5 +1,7 @@
 import type { JtlAnalyzeResult } from '../electron/jmeter-args';
 import type { JmxPlan, JmxCsvVar } from '../electron/jmx-script';
+import type { RunRecord as PerfStoreRunRecord } from '../electron/perf-store';
+import type { CompareSnapshot } from '../electron/perf-compare';
 
 /** 脚本库「接口集合 → 批量 .jmx」的落盘结果（契约 §2.7） */
 export interface JmxCreateBatchResult {
@@ -821,14 +823,44 @@ export type SortOrder = 'desc' | 'asc';
 export type SortOption = 'updatedAt-desc' | 'updatedAt-asc' | 'createdAt-desc' | 'createdAt-asc' | 'name-asc' | 'name-desc';
 export type ConflictStrategy = 'skip' | 'overwrite' | 'duplicate';
 
-/** JMeter 运行输出（流式） */
+/**
+ * JMeter 运行输出·单行（M3 起批次信封里的元素形状，契约 §3.3）。
+ * 逐行形状 { runId, stream, line } 已在 M3 停发：runId 提为信封顶层字段，单行不再重复携带。
+ */
 export interface JmeterLogLine {
-  runId: string;
-  stream: 'out' | 'err' | 'cmd';
+  stream: 'out' | 'err' | 'cmd' | 'warn';
   line: string;
 }
 
-/** JMeter 运行结果 */
+/**
+ * `jmeter:output` 批次信封（M3-C 起，契约 §3.3）：主进程用 createLogBatcher 聚合——
+ * 150ms 窗口且每批 ≤200 行、全局限速 ≤1 批/150ms（≈6.67 批/秒）；`jmeter:done` 之前剩余行必已 flush。
+ */
+export interface JmeterOutputBatch {
+  runId: string;
+  /** 本次运行的序号（= jmeter:done.seq / run.json.seq）；不是批次号 */
+  seq: number;
+  lines: JmeterLogLine[];
+  /** 本批在 150ms 窗口内超过 200 行上限被丢弃的行数（界面累加为「已省略 N 行」） */
+  omitted: number;
+}
+
+/**
+ * `jmeter:progress` 载荷（M3-C 新增事件，契约 §3.3）：jtl 流式解析进度。
+ * 解析期间 100ms 节流 + 收尾一次；phase 目前只有 'parse'（仅在运行期、退出码 0 且有 jtl 时出现）。
+ */
+export interface JmeterProgress {
+  runId: string;
+  phase: 'parse';
+  /** 已扫描行数（表头行计入） */
+  lines: number;
+  /** 已扫描字节数（UTF-8） */
+  bytes: number;
+  /** 可选：百分比（当前聚合器不算，缺省不传） */
+  percent?: number;
+}
+
+/** JMeter 运行结果事件（jmeter:done）。旧字段不变；M1/M2 起新增字段全部可选 */
 export interface JmeterDone {
   runId: string;
   code: number | null;
@@ -851,6 +883,24 @@ export interface JmeterDone {
   jtlPath: string;
   reportDir: string;
   logPath: string;
+  /** M1 可选：新布局（<outDir>/<scriptKey>/<seq>/）字段 */
+  seq?: number;
+  runDir?: string;
+  runJsonPath?: string;
+  status?: 'success' | 'failed' | 'aborted' | 'interrupted' | 'invalid' | '';
+  saved?: boolean;
+  /** M2 可选：自动比对快照（无基线/比对失败为 null） */
+  compare?: CompareSnapshot | null;
+  /** M2 可选：指标来源 'jtl' | 'console' | 'legacy' | '' */
+  metricsSource?: string;
+  /** M3 可选：jtl 超闸门（bytes/rows）或被聚合器判 unparsable 时为 { reason }，否则 null（来自 metrics.omitted） */
+  omitted?: { reason: 'bytes' | 'rows' | 'unparsable' } | null;
+  /** M4 可选：试跑（trial:true）——仅试跑事件带 true；临时目录、不占序号、不写 run.json、无 compare */
+  trial?: true;
+  /** M4 可选：首个失败样本 { label, code }；无失败样本为 null（试跑用于「N 个样本失败：label · 错误码 code」） */
+  firstFailure?: { label: string; code: string } | null;
+  /** M4 可选：非试跑且关闭保存开关（saveResult/saveLog=false）导致部分/全部制品被清时为 true */
+  skippedSave?: boolean;
 }
 
 export interface JmeterHistoryRecord {
@@ -872,6 +922,8 @@ export interface JmeterHistoryRecord {
   jtlPath: string;
   reportDir: string;
   logPath: string;
+  /** M2 可选：由 run.json 派生的记录带序号（第几次运行） */
+  seq?: number;
 }
 
 export interface CodelabDetect {
@@ -909,7 +961,19 @@ export interface JmeterRunOptions {
   outDir: string;
   threads?: number;
   loops?: number;
+  /** 可选：JDK 根目录（不传用设置/自动探测） */
+  javaHome?: string;
+  /** 可选：爬坡（秒），服务端 validate 正整数 */
+  rampUpSec?: number;
+  /** 可选：脚本库相对路径（脚本库载入的脚本才有） */
+  libRel?: string;
   extraArgs?: string[];
+  /** M4 可选：保存结果制品（result.jtl / report）；缺省取设置 jmeterSaveResult（再缺省 true） */
+  saveResult?: boolean;
+  /** M4 可选：保存日志（jmeter.log / jmeter-engine.log）；缺省取设置 jmeterSaveLog（再缺省 true） */
+  saveLog?: boolean;
+  /** M4 可选：试跑（强制 1×1 / log / 不保存 / 临时目录；不占序号、不建 run 目录、不写 run.json）；结果走 jmeter:done.trial + firstFailure */
+  trial?: boolean;
 }
 
 export interface JmeterDetectInfo {
@@ -930,6 +994,78 @@ export interface JmeterDetectInfo {
     candidates?: { home: string; source: string; error?: string }[];
   };
   candidates: string[];
+}
+
+/* ---- 压力测试 v2 · 运行中心（M2-D 新增通道，契约 §3.2） ---- */
+
+/**
+ * run.json 运行记录（schema 1）：字段与 electron/perf-store.d.ts 的 RunRecord 一致；
+ * 此处把 compare 收窄为 CompareSnapshot | null（run.json 落盘时是快照对象，running/无基线为 null）。
+ */
+export interface RunRecord extends PerfStoreRunRecord {
+  compare: CompareSnapshot | null;
+}
+export type { CompareSnapshot };
+
+/** perf:runs 的 data：runs 按 seq 降序；lockedBaseline* 读自 index.json（G-UI-01，未锁为 null） */
+export interface PerfRunsData {
+  scriptKey: string;
+  runs: RunRecord[];
+  lockedBaselineRunId?: string | null;
+  lockedBaselineSeq?: number | null;
+  lockedBaselineLockedAt?: string | null;
+}
+
+/** perf:baseline-set 的 data：只写 index.json（不改任何 run.json）；runId=null 解除后两个字段均为 null */
+export interface PerfBaselineSetData {
+  lockedBaselineRunId: string | null;
+  lockedBaselineSeq: number | null;
+}
+
+/** perf:export 的 what：compare / metrics（M2-D）；summary / json（M4-D） */
+export type PerfExportWhat = 'compare' | 'metrics' | 'summary' | 'json';
+
+/**
+ * perf:export 的 data：写进该 run 目录的绝对路径与 UTF-8 字节数（覆盖写幂等）。
+ * what='json'（M4-D）不落新文件：{ path: run.json 路径, json: run.json 内容（含 compare 快照） }，无 bytes。
+ */
+export interface PerfExportData {
+  path: string;
+  /** compare / metrics / summary：落盘文件的 UTF-8 字节数；what='json' 时不带 */
+  bytes?: number;
+  /** 仅 what='json'：盘上 run.json 的内容（含 compare 快照） */
+  json?: RunRecord;
+}
+
+/* ---- 压力测试 v2 · 运行中心（M4-D 新增通道，契约 §3.2 / §1.6） ---- */
+
+/** perf:preflight 的检查项（与 electron/perf-runner.d.ts 的 PreflightItem 同形；level=error 阻断，warn 只提示，ok 通过） */
+export interface PerfPreflightItem {
+  level: 'error' | 'warn' | 'ok';
+  /** 检查项标识：jmx / outDir / jmeter / java / datasets / sync-timer … */
+  code: string;
+  message: string;
+  /** 可执行的修复建议（error/warn 项一般都有） */
+  fix?: string;
+}
+
+/** perf:preflight 的 data（§1.6 PreflightResult）：ok=false 时 items 一次列全全部 error（AC-46） */
+export interface PerfPreflightResult {
+  ok: boolean;
+  items: PerfPreflightItem[];
+}
+
+/** perf:run-delete 的 data：deleted=false 表示本来就不存在（幂等）；artifactsRemoved 为随目录一并删掉的制品名 */
+export interface PerfRunDeleteData {
+  deleted: boolean;
+  artifactsRemoved: string[];
+}
+
+/** perf:prune 的 data：只清制品（run.json 全部保留）；deleted 按 seq 升序；kept = 有效记录数 − deleted.length；dryRun 只报告不删 */
+export interface PerfPruneData {
+  deleted: Array<{ seq: number; freedBytes: number }>;
+  kept: number;
+  dryRun: boolean;
 }
 
 /** 单个全局快捷键的注册结果 */
@@ -2258,13 +2394,51 @@ export interface ElectronAPI {
   jmeterHistory: () => Promise<{ success: boolean; data?: JmeterHistoryRecord[] }>;
   jmeterHistoryClear: () => Promise<{ success: boolean }>;
   jmeterPickOutDir: () => Promise<{ success: boolean; data?: { outDir: string }; error?: string; canceled?: boolean }>;
-  jmeterDefaults: () => Promise<{ success: boolean; data?: { jmeterPath: string; javaHome?: string; outDir: string; jmxPath: string; appVersion: string } }>;
-  jmeterRemember: (patch: { jmxPath?: string; outDir?: string }) => Promise<{ success: boolean }>;
-  jmeterRun: (opts: JmeterRunOptions) => Promise<{ success: boolean; data?: { runId: string; jtlPath: string; reportDir: string; args: string[] }; error?: string }>;
+  jmeterDefaults: () => Promise<{ success: boolean; data?: { jmeterPath: string; javaHome?: string; outDir: string; jmxPath: string; appVersion: string; saveResult?: boolean; saveLog?: boolean } }>;
+  jmeterRemember: (patch: { jmxPath?: string; outDir?: string; saveResult?: boolean; saveLog?: boolean }) => Promise<{ success: boolean }>;
+  jmeterRun: (opts: JmeterRunOptions) => Promise<{
+    success: boolean;
+    data?: { runId: string; jtlPath: string; reportDir: string; args: string[]; seq?: number; runDir?: string; runJsonPath?: string; trial?: boolean };
+    error?: string;
+    /** M1 可选：机器码（E_BUSY / E_VALIDATE / E_ENV_NO_JAVA / E_PREFLIGHT / E_SEQ / E_PERSIST / E_SPAWN …） */
+    code?: string;
+  }>;
   jmeterStop: () => Promise<{ success: boolean; error?: string }>;
-  jmeterStatus: () => Promise<{ success: boolean; data?: { runId: string } | null }>;
+  jmeterStatus: () => Promise<{
+    success: boolean;
+    data?: { runId: string; jtlPath?: string; reportDir?: string; seq?: number; runDir?: string; startedAt?: string; trial?: boolean } | null;
+  }>;
   jmeterOpenPath: (target: string) => Promise<{ success: boolean; error?: string }>;
   jmeterAnalyzeJtl: (payload: { path: string }) => Promise<{ success: boolean; data?: JtlAnalyzeResult; error?: string }>;
+  // 压力测试 v2 · 运行中心（M2-D 新增通道，契约 §3.2；失败外壳 { success:false, error, code? }）
+  /**
+   * 某脚本的运行记录（只读 run.json，不读 jtl）：先对账（死 pid 的 running → interrupted）→ seq 降序。
+   * 目录不存在 → runs: []; data.lockedBaseline* 是 index.json 里当前锁定的基线（G-UI-01，未锁 null）。
+   */
+  perfRuns: (payload: { jmxPath: string; outDir: string }) => Promise<{ success: boolean; data?: PerfRunsData; error?: string; code?: string }>;
+  /** 设定 / 解除锁定基线（runId=null 解除）：只写 index.json，不改 run.json；runId 不在该脚本记录里 → success:false */
+  perfBaselineSet: (payload: { jmxPath: string; outDir: string; runId: string | null }) => Promise<{ success: boolean; data?: PerfBaselineSetData; error?: string; code?: string }>;
+  /**
+   * 导出到该 run 目录并回填 artifacts（覆盖写幂等）：compare → compare.md，metrics → metrics.csv，summary → summary.md（M4-D）。
+   * what='json'（M4-D）不落新文件、不改 run.json：data = { path: run.json, json: run.json 内容 }。
+   * 无 compare 快照时 what='compare' → success:false，code='COMPARE_UNAVAILABLE'。
+   */
+  perfExport: (payload: { jmxPath: string; outDir: string; seq: number; what: PerfExportWhat }) => Promise<{ success: boolean; data?: PerfExportData; error?: string; code?: string }>;
+  /**
+   * 预检（M4-D，只读、幂等）：入参同 JmeterRunOptions（jmxPath/outDir 必填；jmeterPath/javaHome 缺省→读设置）；
+   * ok=false 时 data.items 一次列全全部 error（各带 fix）；缺 jmxPath/outDir → success:false / E_USAGE。
+   */
+  perfPreflight: (payload: JmeterRunOptions) => Promise<{ success: boolean; data?: PerfPreflightResult; error?: string; code?: string }>;
+  /**
+   * 删除整次运行的目录（M4-D，幂等）：不存在 → success:true, deleted:false；成功删除写 app-log 审计
+   * （[perf] 删除运行记录 seq=… dir=… by=user）；outDir/scriptKey/seq 非法或 run.json 非法 → E_USAGE，写盘失败 → E_PERSIST。
+   */
+  perfRunDelete: (payload: { outDir: string; scriptKey: string; seq: number }) => Promise<{ success: boolean; data?: PerfRunDeleteData; error?: string; code?: string }>;
+  /**
+   * 制品清理（M4-D，幂等）：保留全部 run.json，超 keep（默认 20，clamp 1..1000）清旧运行的制品；days（可选 ≥1）为第二道保护；
+   * dryRun=true 只报告不删不写审计；非 dryRun 且确有删除时写 app-log（[perf] prune …）；失败 E_USAGE / E_PERSIST。
+   */
+  perfPrune: (payload: { outDir: string; scriptKey: string; keep?: number; days?: number; dryRun?: boolean }) => Promise<{ success: boolean; data?: PerfPruneData; error?: string; code?: string }>;
   // 应用日志（排障用：出问题让用户点「打开日志」即可）
   /** 旧版本数据恢复（改名后新库已建、旧库仍在时用） */
   dataLegacyInfo: () => Promise<{ success: boolean; data?: { legacyDir: string; found: string[]; currentHasVault: boolean } }>;
@@ -2279,8 +2453,11 @@ export interface ElectronAPI {
   logTail: (lines?: number) => Promise<{ success: boolean; data?: { path: string; text: string } }>;
   /** 启动检查发现新版本时主进程推过来（应用内提示用，不发系统通知） */
   onUpdateAvailable: (cb: (payload: { current: string; latest: string; url: string; downloadUrl: string; notes?: string; assetName?: string; digest?: string }) => void) => () => void;
-  onJmeterOutput: (cb: (payload: JmeterLogLine) => void) => () => void;
+  /** jmeter:output（M3 起批次信封）：payload.lines 逐行、payload.omitted 为窗口内被丢弃行数 */
+  onJmeterOutput: (cb: (payload: JmeterOutputBatch) => void) => () => void;
   onJmeterDone: (cb: (payload: JmeterDone) => void) => () => void;
+  /** jmeter:progress（M3-C 新增）：jtl 流式解析进度；返回取消订阅 */
+  onJmeterProgress: (cb: (payload: JmeterProgress) => void) => () => void;
 
   /** 保存文本到文件。**默认不写 BOM**；给 Excel 打开的 CSV/TSV 导出请传 `{ bom: true }` */
   saveText: (content: string, defaultName: string, filters?: { name: string; extensions: string[] }[], opts?: { bom?: boolean }) =>

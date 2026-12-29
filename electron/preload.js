@@ -401,6 +401,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   jmeterStatus: () => ipcRenderer.invoke('jmeter:status'),
   jmeterOpenPath: (p) => ipcRenderer.invoke('jmeter:open-path', p),
   jmeterAnalyzeJtl: (p) => ipcRenderer.invoke('jmeter:analyze-jtl', p),
+  // 压力测试 v2 · 运行中心（M2-D 新增通道，契约 §3.2；入参原样转发，校验/业务都在主进程 ipc-jmeter.js）
+  perfRuns: (payload) => ipcRenderer.invoke('perf:runs', payload),
+  perfBaselineSet: (payload) => ipcRenderer.invoke('perf:baseline-set', payload),
+  perfExport: (payload) => ipcRenderer.invoke('perf:export', payload),
+  // 压力测试 v2 · 运行中心（M4-D 新增通道，契约 §3.2；入参原样转发，校验/业务都在主进程 ipc-jmeter.js）
+  perfPreflight: (payload) => ipcRenderer.invoke('perf:preflight', payload),
+  perfRunDelete: (payload) => ipcRenderer.invoke('perf:run-delete', payload),
+  perfPrune: (payload) => ipcRenderer.invoke('perf:prune', payload),
 
   /* ---- 本地测试资产工作站：代码体检 / Git 影响面 / 十万级流式造数 ----
    * W1 只接线（通道契约见 docs/契约-本地测试资产工作站.md §2.2–§2.5）；
@@ -487,10 +495,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('jmeter:done', handler);
     return () => ipcRenderer.removeListener('jmeter:done', handler);
   },
+  // M3-C 新增事件（契约 §3.3）：jtl 流式解析进度 { runId, phase:'parse', lines, bytes }（100ms 节流 + 收尾一次）
+  onJmeterProgress: (cb) => {
+    const handler = (_e, payload) => cb(payload);
+    ipcRenderer.on('jmeter:progress', handler);
+    return () => ipcRenderer.removeListener('jmeter:progress', handler);
+  },
 });
-
-
-
 
 
 

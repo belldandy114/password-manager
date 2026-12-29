@@ -357,6 +357,13 @@ const TARGETS = [
   // ── 1.36.0（B7）：UI 录制器下线，它的 3 条锚点（.toolbar→--glass-side /
   //    .rec-row input→--glass-input / .pnl→--glass-card）随 2 个单元一起摘除。
   //    **不要**给已删页面留锚点：锚点的 pages 对不上任何单元时白名单自证会红。
+  // ── 2026-12-29 M2-F：压力测试 · 运行结果（新增扫描单元）──
+  // 锚点避开环境条那块透明的 .perf-fold（`.perf-page .pnl` 的第一个命中 → transparent/无 blur，必假红），
+  // 改用控制台面板（.pnl → --glass-card + blur）与日志区（.perf-log → --glass-input-soft，无 blur）。
+  { sel: '.perf-page .perf-main .pnl.perf-console', label: '.perf-main .perf-console（压测控制台面板）', token: '--glass-card',
+    pages: ['压力测试 · 运行结果'] },
+  { sel: '.perf-page .perf-log', label: '.perf-log（压测日志区）', token: '--glass-input-soft',
+    pages: ['压力测试 · 运行结果'] },
 ];
 
 /**
@@ -520,6 +527,15 @@ const PAGES = [
   //    组合数 26 → 22（每主题 13 → 11）。**不在这里补替代单元**：录制能力已删，没有页面可量。
   //    原来的三条特殊口径（表单在 .toolbar 里、两个 tabpanel 常挂互斥、灯面板 5 盏 +
   //    PM_SCAN_DROP_LAMPS 变异开关）随之失效，已从 PAGES / READY_PRED / APPLIED_PRED / ctx 全摘。
+  // ── 2026-12-29 M2-F：压力测试 · 运行结果（新单元）──
+  // 默认页签就是运行结果，不依赖已跑过任务；min 用 perfPanels/perfLogs（ctx 采集见 buildScanExpr）。
+  // 点一次「运行结果」页签：默认已激活时再点无害，APPLIED_PRED 仍成立。
+  {
+    label: '压力测试 · 运行结果', nav: '压力测试',
+    prep: (s) => clickText(s, '运行结果', { root: '.perf-main .tabs' }),
+    min: { perfPanels: 4, perfLogs: 1 },
+    hint: 'perfPanels=0 / perfLogs=0 说明压力测试页没挂载或控制台没渲染；本页默认页签即运行结果，不依赖已跑过任务',
+  },
 ];
 
 /**
@@ -604,6 +620,14 @@ const READY_PRED = {
     return { ok: !state.skel && state.title === '代码工具' && state.tabs === 1 && state.devTabs === 3
       && state.panel === 3 && state.tablist === 1, state };
   })()`,
+  // 2026-12-29 M2-F：与当前页签无关的就绪判据 —— 骨架屏没了 + 压测页在 + 至少 4 个 .pnl + 控制台日志区在
+  // （默认 run 页签下：环境折叠 / 脚本库 / 运行配置 / 实时控制台 = 4 个；结果面板要跑完才有，不能当准入条件）。
+  '压力测试 · 运行结果': `(() => {
+    const q = (x) => document.querySelectorAll(x).length;
+    const state = { skel: !!document.querySelector('.page-skel'), perf: !!document.querySelector('.perf-page'),
+      perfPanels: q('.perf-page .pnl'), perfLogs: q('.perf-page .perf-log') };
+    return { ok: !state.skel && state.perf && state.perfPanels >= 4 && state.perfLogs >= 1, state };
+  })()`,
   // ── 1.36.0（B4）：`资产台账 · 覆盖矩阵` / `资产台账 · 用例映射` 两条就绪判据随单元摘除（页面已下线）。
   // ── 1.36.0（B1）：上面两个已删单元的就绪判据一并摘除（页面已下线）。
   // ── 1.36.0（B7）：UI 录制器两条就绪判据随单元摘除（页面已删）。
@@ -675,6 +699,17 @@ const APPLIED_PRED = {
       textareas: q(V + ' textarea'), empty: q(V + ' .empty') };
     return { ok: state.tab === '代码体检' && state.tabs === 1 && state.visible === 1 && state.panels >= 1
       && (state.banners + state.inputs + state.textareas + state.tables + state.scroll + state.empty) >= 1, state };
+  })()`,
+  // 2026-12-29 M2-F：点「运行结果」页签后 —— 激活页签文案 = 运行结果、控制台标题 = 实时控制台、
+  // 旧类 .perf-tab 恒 0（ui-jmxlib 红线）、页签恰 3 枚且不嵌套第二组 tablist。
+  '压力测试 · 运行结果': `(() => {
+    const q = (x) => document.querySelectorAll(x).length;
+    const a = document.querySelector('.perf-main .tabs .tab2.is-active');
+    const title = document.querySelector('.perf-console-head .pnl-title');
+    const state = { tab: a ? (a.textContent || '').trim() : '', console: title ? (title.textContent || '').trim() : '',
+      perfTabs: q('.perf-main .tabs .tab2'), legacyTabs: q('.perf-tab'), tablists: q('.perf-main [role=tablist]') };
+    return { ok: state.tab === '运行结果' && state.console === '实时控制台' && state.perfTabs === 3
+      && state.legacyTabs === 0 && state.tablists === 1, state };
   })()`,
   // ── 1.36.0（B4）：`资产台账 · 覆盖矩阵` / `资产台账 · 用例映射` 两条 APPLIED_PRED 随单元摘除。
   // ── 1.36.0（B1）：两个已删单元的 APPLIED_PRED 随单元摘除（页面已下线）。下面接录制器。
@@ -753,7 +788,10 @@ const buildScanExpr = (rootSel) => `(() => {
     // 本段在模板字符串里：注释里不许出现反引号与 $ 加大括号。
     devPnlAll: document.querySelectorAll('.pg .pnl').length,
     devTablesAll: document.querySelectorAll('.pg table.tbl').length,
-    devRowsAll: document.querySelectorAll('.pg table.tbl tbody tr').length };
+    devRowsAll: document.querySelectorAll('.pg table.tbl tbody tr').length,
+    // 2026-12-29 M2-F：压力测试 · 运行结果单元的自证计数（.pnl >= 4 且 .perf-log >= 1）
+    perfPanels: document.querySelectorAll('.perf-page .pnl').length,
+    perfLogs: document.querySelectorAll('.perf-page .perf-log').length };
   // Chromium 的 computed backgroundColor 有两种序列化：rgba(r, g, b, a) 与 color(srgb r g b / a)
   const alphaOf = (c) => {
     const s = String(c || '').trim();
@@ -1739,6 +1777,7 @@ async function scanEntryDrawer(session, ev, theme, violations) {
           + ` / 新页[页签 ${ctx.devTabs} · 激活「${String(ctx.devActiveTab).trim()}」 · 面板 ${ctx.devPanel}`
           + ` · 表格 ${ctx.devTables} · 行 ${ctx.devRows} · 横幅 ${ctx.devBanners} · 标签 ${ctx.devTags}`
           + ` · 输入 ${ctx.devInputs} · 下拉 ${ctx.devSelects} · 多行框 ${ctx.devTextareas} · 空态块 ${ctx.devEmpty} · KPI ${ctx.devStats} · 滚动 ${ctx.devScroll}]`
+          + ` / 压测[面板 ${ctx.perfPanels} · 日志 ${ctx.perfLogs}]`
         const minFail = [];
         for (const [key, min] of Object.entries(page.min || {})) {
           const got = Number(ctx[key]) || 0;

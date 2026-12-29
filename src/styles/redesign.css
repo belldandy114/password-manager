@@ -10682,13 +10682,14 @@ html[data-bg='image'] :is(.el-codegen-cmd, .el-codegen-tail) {
 
 /* ============================================================================
  * 2026-12-15 U1：全局提示条 TipBar（App 根挂载一次；替代各页面本地 ToastContainer）
- * 位置右下角固定、容器不挡点击；颜色/圆角/阴影/字号全部取 tokens。
+ * 位置：应用窗口顶部居中，与页头标题同一水平线（2026-12-29 调整）；容器不挡点击；颜色/圆角/阴影/字号全部取 tokens。
  * 层级用 --z-toast（tokens 层级表里的全局 toast 层，压过 modal/drawer）。
  * ========================================================================== */
 .tip-stack {
   position: fixed;
-  right: var(--sp-4);
-  bottom: var(--sp-4);
+  left: 50%;
+  top: var(--sp-4);
+  transform: translateX(-50%);
   z-index: var(--z-toast);
   width: min(420px, calc(100vw - 32px));
   display: flex;
@@ -10706,9 +10707,10 @@ html[data-bg='image'] :is(.el-codegen-cmd, .el-codegen-tail) {
   border: 1px solid var(--line-strong);
   border-left: 3px solid var(--info);
   border-radius: var(--r-md);
-  background: var(--surface-overlay);
+  background: var(--glass-overlay, var(--surface-overlay));
+  backdrop-filter: blur(var(--glass-blur-overlay)) saturate(var(--glass-saturate));
   color: var(--text-1);
-  box-shadow: var(--shadow-2);
+  box-shadow: var(--glass-overlay-shadow, var(--shadow-2));
   overflow: hidden;
   animation: tip-in var(--dur-2) var(--ease);
 }
@@ -10772,7 +10774,7 @@ html[data-bg='image'] :is(.el-codegen-cmd, .el-codegen-tail) {
 .tip-card--error .tip-progress { background: var(--bad); }
 .tip-card--warning .tip-progress { background: var(--warn); }
 @keyframes tip-in {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -12635,3 +12637,378 @@ html.qn-window .qn-card .qn-text:focus {
   outline: none;
 }
 html.qn-window .qn-card .qn-x { border-radius: 999px; }
+
+/* ============================================================================
+ * 2026-12-29 界面反馈修复：SQL 片段筛选区 / 测试笔记目录栏 / 压力测试页重排
+ * ========================================================================== */
+
+/* ---- SQL 片段：筛选区改成统一的内嵌控件，修掉玻璃输入框造成的「框中框」 ---- */
+.api-side.api-side-v2 .api-side-search {
+  margin: 0 12px 10px;
+  height: 36px;
+  padding: 0 10px;
+  gap: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface-inset);
+  backdrop-filter: none;
+}
+.api-side.api-side-v2 .api-side-search input {
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  color: var(--text-1);
+}
+html[data-bg='image'] .api-side.api-side-v2 .api-side-search input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']) {
+  background-color: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.api-side.api-side-v2 .api-side-search input::placeholder { color: var(--text-3); }
+.api-side.api-side-v2 .api-side-search-ico { color: var(--text-3); }
+.api-side.api-side-v2 .api-side-search-clear {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--text-3);
+}
+.api-side.api-side-v2 .api-side-search-clear:hover {
+  background: var(--surface-3);
+  color: var(--text-1);
+}
+.api-side.api-side-v2 .api-side-tabs2 {
+  margin: 0 12px 10px;
+  padding: 4px;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-inset);
+}
+html[data-bg='image'] .api-side.api-side-v2 .api-side-tabs2 {
+  background-color: var(--surface-inset);
+  backdrop-filter: none;
+}
+.api-side.api-side-v2 .api-side-tab {
+  height: 30px;
+  border-radius: 7px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.api-side.api-side-v2 .api-side-tab:hover {
+  color: var(--text-1);
+  background: transparent;
+}
+.api-side.api-side-v2 .api-side-tab.is-on {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  box-shadow: none;
+}
+.api-side.api-side-v2 .api-side-tab-n {
+  background: color-mix(in srgb, var(--text-3) 16%, transparent);
+  color: var(--text-2);
+}
+.api-side.api-side-v2 .api-side-tab.is-on .api-side-tab-n {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+}
+html[data-bg='image'] .sql-side .api-side-group { background-color: transparent; }
+/* 原来的 sticky top:34px 是为接口调试的长列表设计的；SQL 页空态下会与「还没有标签」重叠 */
+.sql-side .api-side-group {
+  position: static;
+  top: auto;
+  padding: 8px 4px 4px;
+}
+.api-side.api-side-v2 .api-side-list { padding: 0 10px 8px; }
+.api-side.api-side-v2 .api-side-empty {
+  padding: 12px 6px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+/* ---- 测试笔记：目录路径融入玻璃栏，不再是一块实底白块 ---- */
+html[data-bg='image'] .notes-dirbar .notes-dirpath {
+  padding: 3px 6px;
+  border-color: transparent;
+  border-radius: 6px;
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--text-2);
+}
+html[data-bg='image'] .notes-dirbar .notes-dirpath:hover {
+  border-color: var(--line);
+  background-color: var(--surface-3);
+  color: var(--text-1);
+}
+
+/* ---- 压力测试页重排 v2：环境改为轻量行、左栏收窄、脚本库工具 2x2、高级设置折叠 ---- */
+.perf-page .perf-env-strip .perf-fold {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.perf-page .perf-env-strip .perf-fold .pnl-head {
+  min-height: 0;
+  padding: 0 2px;
+  border-bottom: 0;
+  background: transparent;
+}
+.perf-page .perf-env-strip .perf-fold .pnl-body { padding: 4px 2px 0; }
+.perf-page .perf-env-strip .perf-env {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 8px 28px;
+  align-items: center;
+}
+.perf-page .perf-env-strip .perf-env-row.is-line {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.perf-page .perf-env-strip .perf-env-row.is-line .perf-env-value {
+  flex: 0 1 auto;
+  max-width: 360px;
+}
+.perf-page .perf-env-strip .perf-env-extra { flex: 1 1 100%; }
+.perf-page .perf-split {
+  grid-template-columns: 360px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 1280px) {
+  .perf-page .perf-split { grid-template-columns: minmax(0, 1fr); }
+}
+.perf-page .perf-side .jmxlib-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  align-items: center;
+}
+.perf-page .perf-side .jmxlib-bar .search {
+  grid-column: 1 / -1;
+  min-width: 0;
+  width: 100%;
+}
+.perf-page .perf-side .jmxlib-bar .search input {
+  width: 100%;
+  min-width: 0;
+}
+.perf-page .perf-side .jmxlib-bar .btn {
+  width: 100%;
+  min-width: 0;
+  justify-content: center;
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.perf-page .perf-side .jmxlib-tree { max-height: 190px; }
+.perf-page .perf-side .perf-form { gap: 10px; }
+.perf-page .perf-side .field { gap: 4px; }
+.perf-page .perf-side .field-label { line-height: 1.35; }
+.perf-page .perf-adv {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-2) 45%, transparent);
+  overflow: hidden;
+}
+.perf-page .perf-adv > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.perf-page .perf-adv > summary::-webkit-details-marker { display: none; }
+.perf-page .perf-adv > summary::before {
+  content: '▸';
+  font-size: 11px;
+  color: var(--text-3);
+  transition: transform 120ms ease;
+}
+.perf-page .perf-adv[open] > summary::before { transform: rotate(90deg); }
+.perf-page .perf-adv-sub {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-3);
+}
+.perf-page .perf-adv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px;
+  border-top: 1px solid var(--line);
+}
+.perf-page .perf-log { height: 400px; }
+
+/* ---- 2026-12-29 工作台：固定一屏，鼠标滚轮不再带动页面滚动 ---- */
+.content-area.home-page { overflow: hidden; }
+.home-page .pg {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  padding: 16px 26px;
+  gap: 10px;
+}
+.home-page .pg-head { padding-bottom: 0; }
+.home-page .home-hero { padding: 14px 20px; }
+.home-page .home-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  gap: 12px;
+}
+.home-page .home-col-main,
+.home-page .home-col-side {
+  min-height: 0;
+  gap: 10px;
+  overflow: hidden;
+}
+.home-page .home-panel-head { padding: 8px 14px; }
+.home-page .home-panel-body { padding: 10px 14px; }
+.home-page .home-item { padding: 6px 8px; }
+
+/* ============================================================================
+ * 2026-12-29 M2-F：压力测试 · 运行中心（对比条 / 逐指标表 / 分接口表 / 产物区 / 运行记录页签）
+ * 为什么追加在末尾：AGENTS.md「新增/修复样式一律写 99-additions.css 末尾」，不改前面片段猜优先级。
+ * 约束：0 硬编码色值 / 0 优先级声明 / 0 层级声明 / 0 新建层叠上下文的属性；不新增 token、不新造玻璃。
+ * 文字一律 --text-1（玻璃下语义色小字实测 1.38~4.36 < 4.5，见 docs/方案-压力测试运行页-UI-v2.md §1.3）；
+ * 语义色只做 3px 左边条 / 装饰 glyph / 6px 圆点 / alpha <= 0.12 弱底。弱底不写 --glass-*（普通模式会透底）。
+ * 玻璃/透明沿用 07 的 html[data-bg='image'] 规则（.pnl→--glass-card、.perf-log→--glass-input-soft），不重复写覆盖。
+ * ========================================================================== */
+
+/* 2026-12-29 M2-F：结果头（序号徽标 / 运行状态点 / 副行 / 右侧动作） */
+.perf-page .perf-runhead { display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-3); }
+.perf-page .perf-runhead-main { flex: 1 1 220px; min-width: 0; }
+.perf-page .perf-runhead-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-md); font-weight: 600; line-height: var(--lh-tight); color: var(--text-1); }
+.perf-page .perf-runhead-sub { margin-top: 2px; font-size: var(--fs-sm); line-height: var(--lh-normal); color: var(--text-1); overflow-wrap: anywhere; }
+.perf-page .perf-runhead-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-left: auto; }
+.perf-page .perf-seq-badge {
+  flex: none; display: inline-flex; align-items: center; white-space: nowrap;
+  padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background-color: color-mix(in srgb, var(--surface-3) 70%, transparent);
+  color: var(--text-1); font-family: var(--font-code); font-size: var(--fs-sm); font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.perf-page .perf-status { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; color: var(--text-1); }
+.perf-page .perf-status::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--text-2); }
+.perf-page .perf-status.is-ok::before { background: var(--ok); }
+.perf-page .perf-status.is-bad::before { background: var(--bad); }
+.perf-page .perf-status.is-warn::before { background: var(--warn); }
+.perf-page .perf-status.is-muted::before { background: var(--text-2); }
+
+/* 2026-12-29 M2-F：结论条（不写 --glass-*；弱底 alpha 0.55；左条 / glyph 用语义色，词与原因恒 --text-1） */
+.perf-page .perf-verdict {
+  display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3);
+  margin: 0 0 var(--sp-3); padding: 10px 12px;
+  border: 1px solid var(--line); border-left: 3px solid var(--line-strong); border-radius: var(--r-md);
+  background-color: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  color: var(--text-1);
+}
+.perf-page .perf-verdict.is-ok { border-left-color: var(--ok); background-image: linear-gradient(90deg, color-mix(in srgb, var(--ok) 12%, transparent), transparent 60%); }
+.perf-page .perf-verdict.is-bad { border-left-color: var(--bad); background-image: linear-gradient(90deg, color-mix(in srgb, var(--bad) 10%, transparent), transparent 60%); }
+.perf-page .perf-verdict.is-warn { border-left-color: var(--warn); background-image: linear-gradient(90deg, color-mix(in srgb, var(--warn) 10%, transparent), transparent 60%); }
+.perf-page .perf-verdict.is-muted { border-left-color: var(--line-strong); }
+.perf-page .perf-verdict-glyph { flex: none; min-width: 22px; text-align: center; font-size: var(--fs-xl); font-weight: 700; line-height: var(--lh-tight); color: var(--text-2); }
+.perf-page .perf-verdict.is-ok .perf-verdict-glyph { color: var(--ok); }
+.perf-page .perf-verdict.is-bad .perf-verdict-glyph { color: var(--bad); }
+.perf-page .perf-verdict.is-warn .perf-verdict-glyph { color: var(--warn); }
+.perf-page .perf-verdict-main { flex: 1 1 220px; min-width: 0; }
+.perf-page .perf-verdict-word { display: block; font-size: var(--fs-xl); font-weight: 700; line-height: var(--lh-tight); color: var(--text-1); }
+.perf-page .perf-verdict-reason { margin: 4px 0 0; font-size: var(--fs-sm); line-height: var(--lh-normal); color: var(--text-1); overflow-wrap: anywhere; }
+.perf-page .perf-verdict-side { flex: 0 1 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-left: auto; font-size: var(--fs-sm); color: var(--text-1); min-width: 0; }
+.perf-page .perf-verdict-base { overflow-wrap: anywhere; }
+
+/* 2026-12-29 M2-F：可比性 / 告警 chips、小标题、说明（新增文字一律 --text-1） */
+.perf-page .perf-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 var(--sp-3); }
+.perf-page .perf-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 7px;
+  border: 1px solid var(--line); background-color: color-mix(in srgb, var(--surface-3) 55%, transparent);
+  color: var(--text-1); font-size: 12px; line-height: 1.5;
+}
+.perf-page .perf-chip.is-warn { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); background-color: color-mix(in srgb, var(--warn) 10%, transparent); }
+.perf-page .perf-sec { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-sm); font-weight: 600; line-height: var(--lh-tight); color: var(--text-1); }
+.perf-page .perf-sec-note { font-size: 12px; font-weight: 400; color: var(--text-1); }
+.perf-page .perf-note { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); line-height: var(--lh-normal); color: var(--text-1); overflow-wrap: anywhere; }
+.perf-page .perf-save-hint { font-size: 12px; margin: 0; }
+.perf-page .perf-note.is-warn { border-left: 3px solid var(--warn); padding-left: 8px; }
+.perf-page .perf-na { color: var(--text-2); }
+
+/* 2026-12-29 M2-F：逐指标 / 分接口 / 运行记录表（复用 .tbl，只做文字色与数字列对齐） */
+.perf-page .perf-tbl-wrap { width: 100%; overflow-x: auto; margin: 0 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); }
+.perf-page .perf-tbl-wrap:focus-visible { outline: 2px solid var(--text-1); outline-offset: 2px; }
+.perf-page .tbl th { color: var(--text-1); font-weight: 600; }
+.perf-page .tbl td { color: var(--text-1); }
+/* 2026-12-29 M2-F：新表（逐指标 / 分接口 / 运行记录）新增文字下限 12px（方案 §4.5 / 附录 C），统一 12.5px */
+.perf-page .perf-metric-tbl, .perf-page .perf-label-tbl, .perf-page .perf-records-tbl { font-size: var(--fs-sm); }
+.perf-page .perf-metric-tbl th, .perf-page .perf-metric-tbl td,
+.perf-page .perf-label-tbl th, .perf-page .perf-label-tbl td,
+.perf-page .perf-records-tbl th, .perf-page .perf-records-tbl td { font-size: var(--fs-sm); }
+.perf-page .perf-metric-tbl .num, .perf-page .perf-label-tbl .num, .perf-page .perf-records-tbl .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.perf-page .perf-label-tbl td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.perf-page .perf-judge { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: var(--fs-sm); font-weight: 600; color: var(--text-1); }
+.perf-page .perf-judge::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--text-2); }
+.perf-page .perf-judge.is-ok::before { background: var(--ok); }
+.perf-page .perf-judge.is-bad::before { background: var(--bad); }
+.perf-page .perf-judge.is-warn::before { background: var(--warn); }
+.perf-page .perf-harm { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--bad); margin-right: 4px; vertical-align: middle; }
+.perf-page .perf-records-tbl tbody tr.is-baseline { background-color: color-mix(in srgb, var(--surface-3) 45%, transparent); }
+.perf-page .perf-hist-actions { flex-wrap: wrap; }
+.perf-page .perf-hist-time-sub { color: var(--text-1); white-space: nowrap; }
+.perf-page .perf-override-warn { color: var(--text-1); font-weight: 600; }
+
+/* 2026-12-29 M2-F：产物按钮组 / 解析进度 / 保存开关（M3-D、M4-E 复用同一套类） */
+.perf-page .perf-artifacts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.perf-page .perf-progress { display: flex; flex-direction: column; gap: 4px; margin: var(--sp-3) 0; }
+.perf-page .perf-console-body > .perf-progress { margin: 0; padding: var(--sp-2) var(--sp-3) 0; }
+.perf-page .perf-progress-track { height: 6px; border-radius: 999px; overflow: hidden; background-color: color-mix(in srgb, var(--text-2) 24%, transparent); }
+.perf-page .perf-progress-fill { height: 100%; border-radius: inherit; background-color: color-mix(in srgb, var(--accent) 80%, transparent); transition: width var(--dur-1) var(--ease); }
+.perf-page .perf-progress-text { font-size: var(--fs-sm); color: var(--text-1); font-variant-numeric: tabular-nums; }
+.perf-page .perf-save-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); }
+.perf-page .perf-save-opt { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 32px; font-size: var(--fs-sm); color: var(--text-1); cursor: pointer; }
+.perf-page .perf-save-opt input[type='checkbox'] { inline-size: 24px; block-size: 24px; margin: 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+
+/* 2026-12-29 M2-F：运行记录页上下文条（脚本 / 输出目录 / 当前锁定基线） */
+.perf-page .perf-records-ctx { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: var(--sp-2); font-size: var(--fs-sm); color: var(--text-1); overflow-wrap: anywhere; }
+.perf-page .perf-records-ctx code { font-family: var(--font-code); color: var(--text-1); }
+
+/* 2026-12-29 M2-F：既有压测元素在本页的对比度修正（只加 .perf-page 前缀提高特异性，不改结构） */
+.perf-page .perf-log { color: var(--text-1); }
+.perf-page .perf-line.is-err { color: var(--text-1); border-left: 2px solid var(--bad); padding-left: 6px; }
+.perf-page .perf-line.is-cmd { color: var(--text-1); font-weight: 600; }
+.perf-page .perf-console-hint { font-size: 12px; color: var(--text-1); }
+.perf-page .perf-stat span { font-size: 12px; color: var(--text-1); }
+
+/* 2026-12-29 M2-F：本页可见焦点环用 --text-1（--accent-line 0.34 alpha 在玻璃/浅色下辨识弱，G-UI-06） */
+.perf-page :where(button, a, input, summary, [tabindex]):focus-visible { outline: 2px solid var(--text-1); outline-offset: 2px; }
+
+/* 2026-12-29 M2-F：断点（≤720 隐藏记录表 md 列 / 结论右侧换行；≤480 收紧表格内边距、日志降高） */
+@media (max-width: 720px) {
+  .perf-page .perf-col-md { display: none; }
+  .perf-page .perf-verdict-side { margin-left: 0; align-items: flex-start; }
+  .perf-page .perf-runhead-actions { margin-left: 0; }
+  .perf-page .perf-console-head { flex-wrap: wrap; }
+  .perf-page .perf-console-tools { flex-wrap: wrap; }
+  .perf-page .perf-hist-actions { justify-content: flex-start; }
+}
+@media (max-width: 480px) {
+  .perf-page .perf-metric-tbl th, .perf-page .perf-metric-tbl td,
+  .perf-page .perf-label-tbl th, .perf-page .perf-label-tbl td,
+  .perf-page .perf-records-tbl th, .perf-page .perf-records-tbl td { padding: 6px; }
+  .perf-page .perf-log { height: 240px; }
+  .perf-page .perf-runhead-actions > .btn, .perf-page .perf-artifacts > .btn { flex: 0 1 auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .perf-page .perf-progress-fill { transition: none; }
+}
