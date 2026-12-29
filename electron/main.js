@@ -1164,12 +1164,14 @@ function ensureIpcRouter() {
 function createSearchWindow() {
   searchWin = new BrowserWindow({
     width: 720,
-    height: 68,
+    height: 102,
     minWidth: 560,
-    minHeight: 68,
+    minHeight: 102,
     frame: false,
     transparent: true,
-    hasShadow: true,
+    // Windows 的原生透明窗阴影按窗口矩形绘制，会露出一个方正的外框；
+    // 圆角阴影全部交给 CSS（窗口四周留透明 padding 容纳）。
+    hasShadow: false,
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,
@@ -1210,9 +1212,9 @@ function setSearchWindowHeight(height) {
   if (!searchWin || searchWin.isDestroyed()) return;
   try {
     const b = searchWin.getBounds();
-    // 68 = 空态卡片（搜索行 48.8）+ 上下 10px 透明留白（留给卡片阴影）。
+    // 102 = 空态卡片（搜索行 ~49）+ 上下 26px 透明留白（留给圆角卡片阴影，阴影必须完整落在窗口内才不会被裁成方框）。
     // 数值要和渲染层实测结果对得上，否则窗口底部会空出一条缝。
-    const h = Math.min(540, Math.max(68, Math.round(Number(height) || 68)));
+    const h = Math.min(540, Math.max(102, Math.round(Number(height) || 102)));
     if (Math.abs(b.height - h) <= 1) return;
     searchWin.setBounds({ x: b.x, y: b.y, width: b.width, height: h });
     if (process.env.PM_DEBUG_HOTKEY) console.log('[palette] height -> ' + h + ' now=' + JSON.stringify(searchWin.getSize()));
@@ -1240,15 +1242,20 @@ function showSearchWindow() {
   if (!searchWin.isVisible()) {
     // 每次弹出先收成「只有搜索框」的高度，避免闪一下上一次的结果列表。
     // 隐藏状态下改尺寸可能被系统忽略，show() 之后再收一次。
-    setSearchWindowHeight(68);
+    setSearchWindowHeight(102);
     placeSearchWindow();
     searchWin.show();
-    setSearchWindowHeight(68);
+    setSearchWindowHeight(102);
     searchWin.focus();
+    try { searchWin.webContents.focus(); } catch { /* 忽略 */ }
     // 每次弹出都让窗口重取一遍数据（网址/片段/笔记可能刚在主窗口里改过）
     try { searchWin.webContents.send('palette:refresh'); } catch { /* 忽略 */ }
+    try { searchWin.webContents.send('palette:focus'); } catch { /* 忽略 */ }
   } else {
     searchWin.focus();
+    try { searchWin.webContents.focus(); } catch { /* 忽略 */ }
+    // 小窗已经显示时再次按快捷键：不重置输入，但光标必须回到搜索框
+    try { searchWin.webContents.send('palette:focus'); } catch { /* 忽略 */ }
   }
   if (process.env.PM_DEBUG_HOTKEY) console.log('[palette] shown, url=' + (searchWin && !searchWin.isDestroyed() ? searchWin.webContents.getURL() : '?'));
 }
@@ -2532,4 +2539,3 @@ app.on('window-all-closed', () => {
 function sortByDateDesc(arr) {
   return arr.sort((a, b) => new Date(b.deletedAt || b.createdAt).getTime() - new Date(a.deletedAt || a.createdAt).getTime());
 }
-

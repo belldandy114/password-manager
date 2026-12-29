@@ -96,6 +96,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('palette:refresh', h);
     return () => ipcRenderer.removeListener('palette:refresh', h);
   },
+  /** 小窗每次被调出（包括已显示时再次按快捷键）都要求把光标放回搜索框 */
+  onPaletteFocus: (cb) => {
+    const h = () => cb();
+    ipcRenderer.on('palette:focus', h);
+    return () => ipcRenderer.removeListener('palette:focus', h);
+  },
   /** 小窗收起自己 */
   paletteHide: () => ipcRenderer.invoke('palette:hide'),
   /** 弹出/聚焦小窗（与全局快捷键等价，托盘与回归脚本用） */
@@ -482,7 +488,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('jmeter:done', handler);
   },
 });
-
 
 
 

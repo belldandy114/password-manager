@@ -17,6 +17,10 @@ export type GeneratorId =
   | 'imagePlaceholder'
   | 'loremIpsum'
   | 'regex'
+  | 'address'
+  | 'university'
+  | 'major'
+  | 'company'
 
 /** 生成器元信息 */
 export interface GeneratorMeta {

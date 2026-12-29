@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { detectPaste } from '../pasteIntent';
+import { detectPaste, convertTimestampText, normalizeUrlForMatch } from '../pasteIntent';
 
 const LOG = [
   '2026-11-13 14:20:31 INFO  应用启动完成',
@@ -89,5 +89,41 @@ describe('detectPaste / 其它', () => {
     expect(r.lines).toBe(3);
     expect(r.chars).toBeGreaterThan(50);
     expect(r.preview).toContain('NullPointerException');
+  });
+});
+
+describe('detectPaste / 智能类型识别与时间戳转换', () => {
+  it('10 位秒级 / 13 位毫秒级时间戳自动识别并展开转换', () => {
+    expect(detectPaste('1700000000').kind).toBe('timestamp');
+    expect(detectPaste('1700000000000').kind).toBe('timestamp');
+    const conv = convertTimestampText('1700000000');
+    expect(conv.find(c => c.label === '秒级时间戳')?.value).toBe('1700000000');
+    expect(conv.find(c => c.label === '毫秒级时间戳')?.value).toBe('1700000000000');
+    expect(conv.find(c => c.label === 'UTC / ISO 8601')?.value).toBe('2023-11-14T22:13:20.000Z');
+    expect(conv.find(c => c.label === '本地时间')?.value).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  });
+
+  it('日期时间字符串也能识别并转成时间戳', () => {
+    expect(detectPaste('2026-12-28 16:30:00').kind).toBe('datetime');
+    const conv = convertTimestampText('2026-12-28 16:30:00');
+    expect(conv.find(c => c.label === '秒级时间戳')?.value).toMatch(/^\d{10}$/);
+    expect(conv.find(c => c.label === '毫秒级时间戳')?.value).toMatch(/^\d{13}$/);
+  });
+
+  it('手机号 / 身份证 / 邮箱 / IP / MAC / UUID / 银行卡号', () => {
+    expect(detectPaste('13800138000').kind).toBe('phone');
+    expect(detectPaste('11010519491231002X').kind).toBe('idcard');
+    expect(detectPaste('tester@example.com').kind).toBe('email');
+    expect(detectPaste('192.0.2.10').kind).toBe('ip');
+    expect(detectPaste('00:1A:2B:3C:4D:5E').kind).toBe('mac');
+    expect(detectPaste('550e8400-e29b-41d4-a716-446655440000').kind).toBe('uuid');
+    expect(detectPaste('4111111111111111').kind).toBe('bankcard');
+    expect(detectPaste('13800138000').hint).toContain('手机号');
+  });
+
+  it('网址比对归一化：大小写 / 尾斜杠 / 协议差异不影响匹配', () => {
+    expect(normalizeUrlForMatch('https://Example.com/path/')).toBe('https://example.com/path');
+    expect(normalizeUrlForMatch('example.com/path')).toBe('http://example.com/path');
+    expect(normalizeUrlForMatch('https://example.com/path?x=1')).toBe('https://example.com/path?x=1');
   });
 });

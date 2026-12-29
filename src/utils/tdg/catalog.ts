@@ -1,5 +1,5 @@
 /**
- * 测试数据生成器目录（唯一的 17 类清单）。
+ * 测试数据生成器目录（唯一的 21 类清单）。
  *
  * 页面左侧列表和全局搜索都读这里，避免「加一种数据类型只改了一边」。
  * 关键词 kw 只服务于搜索命中，不影响生成。
@@ -32,10 +32,15 @@ export const GENERATORS: GeneratorMeta[] = [
   { id: 'sqlInjection', label: 'SQL / XSS', hint: '注入与 XSS 载荷', kw: 'sql xss 注入 载荷 安全测试' },
   { id: 'boundary', label: '边界值', hint: '空 / 超长 / Emoji / RTL', kw: 'boundary 边界值 空值 超长 emoji' },
   { id: 'regex', label: '正则生成', hint: '按正则生成匹配串', kw: 'regex regexp 正则 表达式' },
+  { id: 'address', label: '地址', hint: '省市区 / 道路 / 门牌号', kw: 'address addr dz 地址 住址 详细地址 收货地址' },
+  { id: 'university', label: '大学', hint: '常见高校名称', kw: 'university school dx 大学 学校 院校 高校' },
+  { id: 'major', label: '专业', hint: '常见学科专业', kw: 'major specialty zy 专业 学科' },
+  { id: 'company', label: '公司', hint: '虚构企业名称', kw: 'company corp gs 公司 企业 单位 厂商' },
 ];
 
 export const GROUPS: Array<{ title: string; ids: GeneratorId[] }> = [
   { title: '个人信息', ids: ['idCard', 'name', 'phone', 'email', 'bankCard', 'licensePlate'] },
+  { title: '地址与单位', ids: ['address', 'university', 'major', 'company'] },
   { title: '网络数据', ids: ['url', 'ip', 'macAddress', 'uuid'] },
   { title: '通用数据', ids: ['date', 'longText', 'loremIpsum', 'imagePlaceholder'] },
   { title: '测试专用', ids: ['sqlInjection', 'boundary', 'regex'] },

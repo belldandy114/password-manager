@@ -7304,7 +7304,6 @@ html.palette-root #root {
    卡片整体下移、窗口底部空出一条缝 —— 就是「底边框离窗口底很远」的原因。 */
 html.palette-root .palette-root {
   height: 100%;
-  padding: 10px;
   box-sizing: border-box;
 }
 

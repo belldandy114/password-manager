@@ -65,7 +65,7 @@ export default function AiSettingsCard({ settings, onSave }: {
 
   return (
     <>
-      <h3 style={{ marginTop: 24 }}>AI 接入</h3>
+      <h3>AI 接入</h3>
       <div className="setting-row">
         <div>
           <div className="setting-label">启用 AI 接入</div>

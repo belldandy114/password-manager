@@ -64,12 +64,40 @@ describe('正则快捷预设', () => {
 });
 
 describe('生成器目录', () => {
-  it('17 类 id 唯一且全部分到某个分组', () => {
-    expect(GENERATORS).toHaveLength(17);
-    expect(new Set(GENERATORS.map(g => g.id)).size).toBe(17);
+  it('21 类 id 唯一且全部分到某个分组', () => {
+    expect(GENERATORS).toHaveLength(21);
+    expect(new Set(GENERATORS.map(g => g.id)).size).toBe(21);
     const grouped = GROUPS.flatMap(g => g.ids);
-    expect(new Set(grouped).size).toBe(17);
+    expect(new Set(grouped).size).toBe(21);
     expect(grouped.sort()).toEqual(GENERATORS.map(g => g.id).sort());
+  });
+});
+
+describe('地址 / 大学 / 专业 / 公司生成', () => {
+  it('地址带上省市区与门牌号，部分带楼栋房号', () => {
+    const items = generateData({ id: 'address', count: 40 });
+    expect(items).toHaveLength(40);
+    expect(items.every(i => i.type === '地址')).toBe(true);
+    for (const item of items) {
+      expect(item.value).toMatch(/^.+?(省|市)/);
+      expect(item.value).toMatch(/(区|县)/);
+      expect(item.value).toMatch(/\d+号/);
+      expect(item.value.length).toBeGreaterThan(8);
+    }
+  });
+
+  it('大学、专业、公司都返回非空字符串且类型正确', () => {
+    const uni = generateData({ id: 'university', count: 12 });
+    expect(uni).toHaveLength(12);
+    expect(uni.every(i => i.type === '大学' && i.value.length >= 4 && /大学|学院/.test(i.value))).toBe(true);
+
+    const major = generateData({ id: 'major', count: 12 });
+    expect(major).toHaveLength(12);
+    expect(major.every(i => i.type === '专业' && i.value.length >= 2)).toBe(true);
+
+    const company = generateData({ id: 'company', count: 20 });
+    expect(company).toHaveLength(20);
+    expect(company.every(i => i.type === '公司' && /公司$/.test(i.value) && i.value.length >= 6)).toBe(true);
   });
 });
 

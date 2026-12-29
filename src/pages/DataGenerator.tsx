@@ -1065,6 +1065,10 @@ export function DataGenerator({ onNavigate }: { onNavigate: (page: string) => vo
                 {type === 'url' && <div className="tdg-note">随机网址，无参数。</div>}
                 {type === 'uuid' && <div className="tdg-note">UUID v4，无参数。</div>}
                 {type === 'phone' && <div className="tdg-note">常用号段随机组合；「后 N 位」常用于短信验证码、脱敏核对。</div>}
+                {type === 'address' && <div className="tdg-note">省市区 + 道路 + 门牌号随机组合，部分带楼栋 / 单元 / 房号；无参数。</div>}
+                {type === 'university' && <div className="tdg-note">常见高校名称中随机抽取；无参数。</div>}
+                {type === 'major' && <div className="tdg-note">常见学科专业名称中随机抽取；无参数。</div>}
+                {type === 'company' && <div className="tdg-note">「城市 + 字号 + 行业 + 组织形式」随机拼装，公司名称为虚构组合；无参数。</div>}
 
                 <div className="tdg-actions">
                   <label className="tdg-row-check">

@@ -117,8 +117,8 @@ Key security properties:
 - Encryption changes must be carefully reviewed; vault data loss is unrecoverable
 - CSS uses a CSS custom property theme system — always use `var(--*)` instead of hardcoded colors
 - ⚠️ 三份样式表按 `global.css → pages.css → redesign.css` 顺序加载，同名选择器重复很多
-  （实测：规则 3,889 条 <!-- fact:css-rules: 3889 --> / 选择器 3,565 个
-  <!-- fact:css-selectors: 3565 -->，**重复 260 个 = 声明冲突 260 + 完全重复 0**）。
+  （实测：规则 3,916 条 <!-- fact:css-rules: 3916 --> / 选择器 3,590 个
+  <!-- fact:css-selectors: 3590 -->，**重复 262 个 = 声明冲突 262 + 完全重复 0**）。
   按钮变形那次就是后加载的密度规则覆盖了前面的样式。
   新增/修复样式一律写在 `src/styles/redesign/99-additions.css` 末尾并注明原因，不要靠改前面的文件「猜」优先级。
 - `redesign.css`（10,691 行）已按原顺序切成 `src/styles/redesign/01-*.css … 08-*.css` 片段，
@@ -396,6 +396,6 @@ USE_PACKED=1 node scripts/ui-startup-test.js    # 打包版（需先 npm run pac
 ## 1.24.3：菜单合并 / 测试数据（改这里前先看）
 
 完整笔记已搬到 `docs/agents/testing.md` 的同名章节（原文未改）：SQL 片段并入笔记的迁移标记、
-17 类数据唯一清单 `tdg/catalog.ts`、后 N 位整列渲染、手机号段缺省回退、
+21 类数据唯一清单 `tdg/catalog.ts`、后 N 位整列渲染、手机号段缺省回退、
 `REGEX_PRESETS` 不能用 lookahead。**AGENTS.md 有 65,536 B 预算，超出的尾部会被静默截断；
 新增内容请写进 `docs/agents/` 的对应主题文件，这里只留摘要与指针。**

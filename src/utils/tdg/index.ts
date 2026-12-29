@@ -18,6 +18,7 @@ import { generateUuids } from './uuidGenerator'
 import { generatePlaceholderUrls } from './imagePlaceholder'
 import { generateLoremIpsumItems } from './loremIpsum'
 import { generateFromRegexBatch } from './regexGenerator'
+import { generateAddress, generateUniversity, generateMajor, generateCompany } from './orgGenerators'
 import type { GenerateConfig, GenerateResultItem } from './types'
 
 function randInt(min: number, max: number): number {
@@ -293,6 +294,34 @@ export function generateData(config: GenerateConfig): GenerateResultItem[] {
           type: '正则匹配',
           value: item,
         })
+      }
+      break
+    }
+
+    case 'address': {
+      for (let i = 0; i < config.count; i++) {
+        results.push({ id: results.length + 1, type: '地址', value: generateAddress() })
+      }
+      break
+    }
+
+    case 'university': {
+      for (let i = 0; i < config.count; i++) {
+        results.push({ id: results.length + 1, type: '大学', value: generateUniversity() })
+      }
+      break
+    }
+
+    case 'major': {
+      for (let i = 0; i < config.count; i++) {
+        results.push({ id: results.length + 1, type: '专业', value: generateMajor() })
+      }
+      break
+    }
+
+    case 'company': {
+      for (let i = 0; i < config.count; i++) {
+        results.push({ id: results.length + 1, type: '公司', value: generateCompany() })
       }
       break
     }

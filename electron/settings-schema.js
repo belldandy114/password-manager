@@ -57,6 +57,39 @@ function isPlainObject(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
+/**
+ * 快速搜索小窗里的测试数据缩写覆盖：只保留安全键名与字符串缩写，
+ * 去重（忽略大小写 / 空白）、限长 40、每类最多 30 个。脏值一律回落空对象。
+ * 具体哪些类型生效由渲染层的 quickGen.ts 按已知 GeneratorId 过滤；这里只守边界。
+ */
+function normalizeQuickGenAliases(v) {
+  if (!isPlainObject(v)) return {};
+  const out = {};
+  const banned = new Set(['__proto__', 'prototype', 'constructor']);
+  for (const key of Object.keys(v)) {
+    if (banned.has(key) || !/^[a-zA-Z][a-zA-Z0-9]{0,39}$/.test(key)) continue;
+    const raw = v[key];
+    const list = Array.isArray(raw)
+      ? raw
+      : typeof raw === 'string' ? raw.split(/[\s,，;；、]+/) : null;
+    if (!list) continue;
+    const seen = new Set();
+    const items = [];
+    for (const item of list) {
+      if (typeof item !== 'string') continue;
+      const s = item.trim();
+      if (!s || s.length > 40) continue;
+      const k = s.toLowerCase().replace(/\s+/g, '');
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      items.push(s);
+      if (items.length >= 30) break;
+    }
+    out[key] = items;
+  }
+  return out;
+}
+
 /** 深拷贝（只处理 JSON 结构：对象 / 数组 / 原始值） */
 function cloneValue(v) {
   if (Array.isArray(v)) return v.map(cloneValue);
@@ -173,6 +206,8 @@ const SETTINGS = {
   hotkeyToggle: { default: '', normalize: strOrEmpty },
   // 1.25.0：主进程一直在写这个键，但 settings:get 不返回 —— 设置页回填拿不到
   hotkeyQuickNote: { default: '', normalize: strOrEmpty },
+  // 快速搜索小窗：用户自定义的随机生成缩写（只存覆盖项；空对象 = 全用内置默认）
+  quickGenAliases: { default: {}, normalize: normalizeQuickGenAliases },
   jmeterPath: { default: '', normalize: strOrEmpty },
   jmeterOutDir: { default: '', normalize: strOrEmpty },
   jmeterLastJmx: { default: '', normalize: strOrEmpty },

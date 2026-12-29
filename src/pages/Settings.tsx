@@ -16,6 +16,10 @@ import { formatDateTime, formatHm } from '../utils/time';
 import { runEnvProbeOnce } from '../utils/envSchedule';
 import { useEnvProbeStore, formatAt } from '../store/envProbeStore';
 import { nextRunAt, type RegressionSet } from '../utils/regression';
+import { GENERATORS } from '../utils/tdg/catalog';
+import {
+  QUICK_GEN_ALIASES, normalizeQuickGenAliases, parseQuickGenAliasText, resolveQuickGenAliases,
+} from '../utils/quickGen';
 import { REGRESSION_RAN_EVENT } from '../hooks/useRegressionScheduler';
 import { useConfirm } from '../components/confirm';
 // 1.37.0（S2）：设置页 tab 的真源下沉到 utils/settingsTab.ts（契约 D1），这里只引用
@@ -28,13 +32,6 @@ import { UninstallCard } from '../components/settings/UninstallCard';
 import AiSettingsCard from '../utils/ai/AiSettingsCard';
 // 1.36.0（B8）：试跑工作目录的键与元素库共用一份定义（定义在元素库里，设置页只引用）
 import { EL_WORK_DIR_KEY } from '../components/codegen/pomModel';
-
-/**
- * 1.36.0（B8）「遗留数据」的四个集合：1.36 起都没有写入方了
- * （周报 / 录制器 / 覆盖统计 / 用例映射已下线）。
- * **只清这四个**：`pomPages`（元素库）与 `scanRuns`（代码体检历史）还有活的写入方，永不清。
- */
-const LEGACY_KEYS = ['uiRecordings', 'allureRuns', 'coverageRuns', 'caseMaps'] as const;
 
 interface BrowserInfo {
   id: string;
@@ -55,6 +52,52 @@ const KEYBINDING_DEFS: KeybindingDef[] = [
   { id: 'trash', label: '回收站', desc: '打开回收站页面' },
   { id: 'import', label: '导入数据', desc: '打开导入页面' },
   { id: 'export', label: '导出数据', desc: '打开导出页面' },
+];
+
+/** 设置页的缩写草稿：每种类型一行，显示当前生效（内置默认或用户覆盖）的缩写 */
+function buildAliasDrafts(overrides: unknown): Record<string, string> {
+  const resolved = resolveQuickGenAliases(overrides);
+  const out: Record<string, string> = {};
+  for (const g of GENERATORS) out[g.id] = (resolved[g.id] || []).join(', ');
+  return out;
+}
+
+/** 把编辑框草稿收集成 { 类型id: 缩写数组 }；只存与内置默认不同的类型，空数组表示用户主动清空 */
+function collectAliasOverrides(drafts: Record<string, string>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const g of GENERATORS) {
+    const parsed = parseQuickGenAliasText(drafts[g.id] || '');
+    const defaults = (QUICK_GEN_ALIASES[g.id] || []).map(x => x.trim()).filter(Boolean);
+    if (JSON.stringify(parsed) !== JSON.stringify(defaults)) out[g.id] = parsed;
+  }
+  return out;
+}
+
+/** 设置页顶部搜索用的静态索引：按关键词定位到对应分组 tab，并滚动到该分组标题 */
+const SETTINGS_SEARCH_INDEX: { tab: SettingsTab; label: string; heading: string; keywords: string }[] = [
+  { tab: 'security', label: '主密码与安全词', heading: '主密码与安全词', keywords: '密码 修改 安全词 找回 解锁' },
+  { tab: 'security', label: '自动锁定', heading: '自动锁定', keywords: '自动锁定 空闲 永不锁定 分钟' },
+  { tab: 'security', label: '启动免密', heading: '启动免密', keywords: '启动 免密 自动解锁 开机 系统安全存储' },
+  { tab: 'security', label: '剪贴板与隐私', heading: '剪贴板与隐私', keywords: '剪贴板 清空 延迟 复制历史 密码隐藏 防截屏 录屏' },
+  { tab: 'security', label: '审计日志', heading: '审计日志', keywords: '审计 日志 记录 敏感操作' },
+  { tab: 'appearance', label: '主题与显示', heading: '显示', keywords: '主题 深色 浅色 密度 强调色 默认视图 卡片 列表' },
+  { tab: 'appearance', label: '背景图片', heading: '背景', keywords: '背景 图片 模糊 透明度 压暗 主色' },
+  { tab: 'interaction', label: '窗口与启动', heading: '窗口与启动', keywords: '托盘 最小化 关闭 开机自启 窗口' },
+  { tab: 'interaction', label: '浏览器路径', heading: '浏览器路径', keywords: '浏览器 chrome edge firefox 路径' },
+  { tab: 'interaction', label: '全局快捷键', heading: '全局快捷键', keywords: '快捷键 全局 搜索 显示隐藏 随手记' },
+  { tab: 'interaction', label: '应用内快捷键', heading: '应用内快捷键', keywords: '快捷键 应用内 新增 锁定 导入 导出' },
+  { tab: 'interaction', label: '快速搜索：随机生成缩写', heading: '快速搜索：随机生成缩写', keywords: '随机 缩写 测试数据 姓名 身份证 手机号 地址 大学 专业 公司 xm sfz dz dx zy gs' },
+  { tab: 'data', label: '备份与恢复', heading: '备份与恢复', keywords: '备份 恢复 异地 网盘 演练 保留' },
+  { tab: 'data', label: '数据目录', heading: '数据目录', keywords: '数据 目录 迁移 存储 路径' },
+  { tab: 'data', label: '库自检', heading: '库自检', keywords: '自检 体检 检查 修复 审计' },
+  { tab: 'data', label: '存储位置', heading: '存储位置', keywords: '附件 笔记 目录 存储' },
+  { tab: 'data', label: '试跑与登录状态', heading: '试跑与登录状态', keywords: 'playwright 试跑 登录 清除 cookie 元素库' },
+  { tab: 'tasks', label: '定时任务', heading: '定时任务', keywords: '定时 巡检 禅道 bug 提醒 回归' },
+  { tab: 'about', label: '版本与日志', heading: '版本与日志', keywords: '版本 日志 诊断包 排障' },
+  { tab: 'about', label: '软件更新', heading: '软件更新', keywords: '更新 升级 下载 镜像 检查' },
+  { tab: 'about', label: 'AI 接入', heading: 'AI 接入', keywords: 'AI 模型 接口 key ollama openai' },
+  { tab: 'danger', label: '卸载软件', heading: '卸载软件', keywords: '卸载 删除 清理' },
+  { tab: 'danger', label: '恢复默认数据目录', heading: '恢复默认数据目录', keywords: '数据目录 恢复 默认 重置' },
 ];
 
 /** 可改的三个全局键：搜索小窗 / 主窗口显隐 / 随手记小窗 */
@@ -232,11 +275,6 @@ export function Settings() {
   });
   const [elDeps, setElDeps] = useState<ElDepsResult | null>(null);
   const [elBusy, setElBusy] = useState('');
-  /** 遗留数据：四个集合的条数（操作前后对比用，也是「有没有东西可清」的判据） */
-  const [legacyCounts, setLegacyCounts] = useState<Record<string, number> | null>(null);
-  const [legacyBusy, setLegacyBusy] = useState('');
-  /** 导出成功后才能清理（本会话内的凭据；刷新页面就要求重新导出一次，这是有意的） */
-  const [legacyExportedAt, setLegacyExportedAt] = useState('');
   /** 运行日志查看器（只读最近若干行，出问题时不用去翻目录） */
   const [logOpen, setLogOpen] = useState(false);
   const [logText, setLogText] = useState('');
@@ -443,6 +481,55 @@ export function Settings() {
   // Keybinding editing state
   const [localKeybindings, setLocalKeybindings] = useState<Record<KeybindingId, string>>(settings.keybindings);
   const [editingKeybinding, setEditingKeybinding] = useState<KeybindingId | null>(null);
+  const [aliasDrafts, setAliasDrafts] = useState<Record<string, string>>(() => buildAliasDrafts(settings.quickGenAliases));
+  /** 设置搜索：输入关键词定位到对应 tab 并滚动到分组标题 */
+  const [settingQuery, setSettingQuery] = useState('');
+  const [jumpTarget, setJumpTarget] = useState<{ heading: string; at: number } | null>(null);
+  const settingResults = useMemo(() => {
+    const terms = settingQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (terms.length === 0) return [];
+    return SETTINGS_SEARCH_INDEX
+      .filter(x => {
+        const text = `${x.label} ${x.heading} ${x.keywords}`.toLowerCase().replace(/\s+/g, '');
+        return terms.every(t => text.includes(t));
+      })
+      .slice(0, 8);
+  }, [settingQuery]);
+  const jumpToSetting = (item: typeof SETTINGS_SEARCH_INDEX[number]) => {
+    setActiveTab(item.tab);
+    setSettingQuery('');
+    setJumpTarget({ heading: item.heading, at: Date.now() });
+  };
+  useEffect(() => {
+    if (!jumpTarget) return;
+    const target = jumpTarget.heading;
+    const timer = window.setTimeout(() => {
+      const headings = Array.from(document.querySelectorAll('.set-main h3'));
+      const hit = headings.find(el => (el.textContent || '').trim().includes(target));
+      if (!hit) return;
+      hit.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      hit.classList.add('set-anchor-hit');
+      window.setTimeout(() => hit.classList.remove('set-anchor-hit'), 1500);
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, jumpTarget]);
+
+  /** 编辑草稿里重复出现在多个类型的缩写（仅提醒，不阻断保存；小窗会把这些类型都列出来） */
+  const aliasDuplicates = useMemo(() => {
+    const owners = new Map<string, { label: string; types: string[] }>();
+    for (const g of GENERATORS) {
+      const seenInType = new Set<string>();
+      for (const alias of parseQuickGenAliasText(aliasDrafts[g.id] || '')) {
+        const key = alias.toLowerCase().replace(/\s+/g, '');
+        if (!key || seenInType.has(key)) continue;
+        seenInType.add(key);
+        const row = owners.get(key) || { label: alias, types: [] };
+        row.types.push(g.label);
+        owners.set(key, row);
+      }
+    }
+    return Array.from(owners.values()).filter(x => x.types.length > 1);
+  }, [aliasDrafts]);
 
   useEffect(() => {
     window.electronAPI.authHasSecurityWord().then(setHasSecurityWord);
@@ -683,94 +770,6 @@ export function Settings() {
     });
   };
 
-  /** ③ 读四个遗留集合的条数（导出前/清理后各读一次，贴进回执做对比） */
-  const readLegacyCounts = useCallback(async (): Promise<Record<string, number>> => {
-    const out: Record<string, number> = {};
-    for (const key of LEGACY_KEYS) {
-      const r = await window.electronAPI.wsGet(key);
-      out[key] = Array.isArray(r.data) ? r.data.length : 0;
-    }
-    setLegacyCounts(out);
-    return out;
-  }, []);
-
-  useEffect(() => {
-    // 进「数据与备份」页时顺手读一次条数：有东西才显示「可清理 N 条」
-    if (activeTab !== 'data') return;
-    void readLegacyCounts();
-  }, [activeTab, readLegacyCounts]);
-
-  /**
-   * ③ 导出遗留数据：四个集合 + `schemaVersion` + 导出时间 → JSON，走**既有** `file:save-text`。
-   *
-   * `schemaVersion` 取自既有 `vaultAudit` 通道（渲染层拿不到主进程的常量，也不该为此新增常量通道）；
-   * 已经体检过就复用 `auditReport`，没有才现查一次。
-   */
-  const exportLegacyData = async () => {
-    setLegacyBusy('export');
-    try {
-      const collections: Record<string, unknown[]> = {};
-      for (const key of LEGACY_KEYS) {
-        const r = await window.electronAPI.wsGet(key);
-        collections[key] = Array.isArray(r.data) ? r.data : [];
-      }
-      let schemaVersion = auditReport?.schemaVersion ?? null;
-      if (schemaVersion === null) {
-        const a = await window.electronAPI.vaultAudit();
-        schemaVersion = a.success && a.data ? a.data.schemaVersion : null;
-      }
-      const payload = {
-        kind: 'pm-legacy-collections',
-        schemaVersion,
-        exportedAt: new Date().toISOString(),
-        note: '这四个集合在 1.36.0 起没有写入方（周报 / 录制器 / 覆盖统计 / 用例映射已下线），导出留档后可由用户自行清理。',
-        collections,
-      };
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-      const r = await window.electronAPI.saveText(
-        JSON.stringify(payload, null, 2),
-        `遗留数据-${stamp}.json`,
-        [{ name: 'JSON', extensions: ['json'] }],
-      );
-      if (!r.success) {
-        addToast(r.error || '导出失败（取消保存也算失败，取消后不能清理）', 'error');
-        setLegacyExportedAt('');
-        return;
-      }
-      const total = LEGACY_KEYS.reduce((n, k) => n + collections[k].length, 0);
-      setLegacyExportedAt(new Date().toISOString());
-      addToast(`已导出 ${total} 条遗留数据${r.data?.file ? `：${r.data.file}` : ''}`, 'success');
-    } finally {
-      setLegacyBusy('');
-    }
-  };
-
-  /** ③ 清理：**必须先导出成功**；只清四个集合，`pomPages` / `scanRuns` 永不清 */
-  const clearLegacyData = () => {
-    if (!legacyExportedAt) { addToast('先导出一次再清理：导出文件是唯一的后悔药', 'error'); return; }
-    ask({
-      title: '清理遗留数据',
-      message: `将清空 ${LEGACY_KEYS.join(' / ')} 四个集合（元素库 pomPages 与体检历史 scanRuns 不动）。
-清理前请确认刚才导出的 JSON 已经存好 —— 这一步不可撤销。`,
-      confirmText: '清理',
-      onOk: () => {
-        void (async () => {
-          setLegacyBusy('clear');
-          const cleared: string[] = [];
-          for (const key of LEGACY_KEYS) {
-            const r = await window.electronAPI.wsSet(key, []);
-            if (!r.success) { addToast(`清理 ${key} 失败：${r.error || '未知原因'}`, 'error'); setLegacyBusy(''); return; }
-            cleared.push(key);
-          }
-          const after = await readLegacyCounts();
-          setLegacyBusy('');
-          setLegacyExportedAt('');
-          addToast(`已清理 ${cleared.length} 个集合（现 ${LEGACY_KEYS.map((k) => `${k}=${after[k]}`).join(' / ')}）`, 'success');
-        })();
-      },
-    });
-  };
-
   /** 恢复演练：拿一份备份试解 + 体检，不碰正式库 */
   const runRestoreDrill = async (name: string) => {    setDrillBusy(name);
     const r = await window.electronAPI.vaultRestoreDrill(name);
@@ -814,6 +813,7 @@ export function Settings() {
   };
 
   const handleSave = async () => {
+    const nextAliases = normalizeQuickGenAliases(collectAliasOverrides(aliasDrafts));
     const prefs = {
       clipboardClearDelay: Math.max(5, Math.min(300, clipboardClearDelay)),
       passwordAutoHideDelay: Math.max(3, Math.min(120, passwordAutoHideDelay)),
@@ -835,10 +835,25 @@ export function Settings() {
       backupMirrorDir: mirrorDir,
       theme: settings.theme,
       keybindings: localKeybindings,
+      quickGenAliases: nextAliases,
     };
     // 走统一保存：和「改动即存」的开关是同一条路径，避免两套机制给出不同结果
     const ok = await persist(prefs);
-    if (ok) addToast('设置已保存', 'success');
+    if (ok) {
+      setAliasDrafts(buildAliasDrafts(nextAliases));
+      addToast('设置已保存', 'success');
+    }
+  };
+
+  const saveQuickAliases = async () => {
+    const next = normalizeQuickGenAliases(collectAliasOverrides(aliasDrafts));
+    const ok = await persist({ quickGenAliases: next }, '随机缩写已保存，下次调出小窗生效');
+    if (ok) setAliasDrafts(buildAliasDrafts(next));
+  };
+
+  const resetQuickAliases = async () => {
+    const ok = await persist({ quickGenAliases: {} }, '已恢复默认缩写');
+    if (ok) setAliasDrafts(buildAliasDrafts(undefined));
   };
 
   // Tray behaviours take effect immediately (no need to hit 保存设置) — the main process
@@ -1038,8 +1053,9 @@ export function Settings() {
      * `default:` 只是二道保险 —— **绝不** return null（那就是白屏）。
      */
     const renderSecurityPane = () => (
+      <>
       <div className="settings-section">
-            <h3>主密码</h3>
+            <h3>主密码与安全词</h3>
             <div className="setting-row">
               <div>
                 <div className="setting-label">修改主密码</div>
@@ -1056,7 +1072,9 @@ export function Settings() {
                 {hasSecurityWord ? '修改安全词' : '设置安全词'}
               </button>
             </div>
-            <h3 style={{ marginTop: 24 }}>自动锁定</h3>
+      </div>
+      <div className="settings-section">
+            <h3>自动锁定</h3>
             {/*
               需求① 的两条常显提示（契约 ①-13 / ①-11d）：
               - gate = suppressed-autologin → 「免密生效期不锁」，文案逐字（AC-AL-11 按 textContent 全等断言）；
@@ -1123,7 +1141,10 @@ export function Settings() {
                 <div className="text-sm">永不自动锁定已开启：应用不会因空闲而锁定，请离开座位时手动点「立即锁定」。</div>
               </div>
             )}
-            <h3 style={{ marginTop: 24 }}>剪贴板</h3>
+            <AutoUnlockCard />
+      </div>
+      <div className="settings-section">
+            <h3>剪贴板与隐私</h3>
             <div className="setting-row">
               <div>
                 <div className="setting-label">复制密码后清空延迟 (秒)</div>
@@ -1143,27 +1164,32 @@ export function Settings() {
                   默认关闭：开启后本机其它程序理论上可通过剪贴板读取到这些历史。
                 </div>
                 {clipHistoryOn && clipItems.length > 0 && (
-                  <div className="clip-history">
-                    {clipItems.map((it, i) => (
-                      <div key={`${it.at}-${i}`} className="clip-history-item">
-                        <span className="clip-history-text" title="内容不显示，点右侧按钮可直接复制">
-                          {'•'.repeat(Math.min(12, Math.max(4, it.text.length)))}
-                          <span className="clip-history-len">{it.text.length} 位</span>
-                        </span>
-                        {/* 必须走 formatHm：it.at 是 toISOString() 的 UTC，slice(11,16) 会少 8 小时 */}
-              <span className="clip-history-time">{formatHm(it.at)}</span>
-                        <button
-                          className="btn btn-ghost btn-sm"
-                          onClick={async () => {
-                            await window.electronAPI.clipboardCopy({ text: it.text, delay: settings.clipboardClearDelay * 1000 });
-                            addToast('已复制（仍会按设置自动清空）', 'success');
-                          }}
-                        >
-                          <Icons.copy size={12} /> 复制
-                        </button>
+                  <details className="set-fold" style={{ marginTop: 8 }}>
+                    <summary>查看已记录内容（{clipItems.length} 条）</summary>
+                    <div className="set-fold-body">
+                      <div className="clip-history">
+                        {clipItems.map((it, i) => (
+                          <div key={`${it.at}-${i}`} className="clip-history-item">
+                            <span className="clip-history-text" title="内容不显示，点右侧按钮可直接复制">
+                              {'•'.repeat(Math.min(12, Math.max(4, it.text.length)))}
+                              <span className="clip-history-len">{it.text.length} 位</span>
+                            </span>
+                            {/* 必须走 formatHm：it.at 是 toISOString() 的 UTC，slice(11,16) 会少 8 小时 */}
+                            <span className="clip-history-time">{formatHm(it.at)}</span>
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              onClick={async () => {
+                                await window.electronAPI.clipboardCopy({ text: it.text, delay: settings.clipboardClearDelay * 1000 });
+                                addToast('已复制（仍会按设置自动清空）', 'success');
+                              }}
+                            >
+                              <Icons.copy size={12} /> 复制
+                            </button>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
+                    </div>
+                  </details>
                 )}
                 {clipHistoryOn && clipItems.length === 0 && (
                   <div className="setting-desc" style={{ marginTop: 4 }}>还没有记录：复制一次密码或验证码后回来刷新。</div>
@@ -1198,29 +1224,6 @@ export function Settings() {
                 </label>
               </div>
             </div>
-            {/* ============ 1.37.0（S3）：启动免密（契约 §2） ============
-                卡片是独立组件（契约 D9），Settings.tsx 只做引用；
-                开关真源是 autologin.json，不在 AppSettings 里（D2）。 */}
-            <AutoUnlockCard />
-
-            <div className="setting-row">
-              <div>
-                <div className="setting-label">清除登录态</div>
-                <div className="setting-desc">
-                  同时清除点验与试跑两套 profile 的 cookie（含登录态体检桶），下次要在试跑窗口重新登录。元素库与密码库不受影响。
-                </div>
-              </div>
-              <button
-                className="btn btn-sm btn-secondary"
-                onClick={clearAllLoginState}
-                disabled={clearingProfiles}
-                data-clear-profiles="1"
-              >
-                {clearingProfiles ? '清除中…' : '清除登录态'}
-              </button>
-            </div>
-
-            <h3 style={{ marginTop: 24 }}>密码显示</h3>
             <div className="setting-row">
               <div>
                 <div className="setting-label">密码自动隐藏 (秒)</div>
@@ -1231,9 +1234,31 @@ export function Settings() {
                 <span className="text-sm text-muted">秒</span>
               </div>
             </div>
-            {/* 1.37.0（S2）：防截屏按契约 §1.1 归到「交互」分区（原来的「隐私保护」整块搬走），
-                不在安全分区留重复入口。 */}
-            <h3 style={{ marginTop: 24 }}>审计日志</h3>
+            <div className="setting-row">
+              <div>
+                <div className="setting-label">防截屏 / 录屏</div>
+                <div className="setting-desc">开启后窗口内容在截图和录屏中显示为黑屏（Windows 10+）</div>
+              </div>
+              <div className="setting-control">
+                <label className="switch">
+                  <input
+                    type="checkbox"
+                    checked={!!contentProtection}
+                    onChange={async e => {
+                      const val = e.target.checked;
+                      setContentProtection(val);
+                      updateSettings({ contentProtection: val });
+                      await window.electronAPI.settingsSave({ contentProtection: val });
+                      addToast(val ? '已开启防截屏' : '已关闭防截屏', 'success');
+                    }}
+                  />
+                  <span className="switch-slider" />
+                </label>
+              </div>
+            </div>
+      </div>
+      <div className="settings-section">
+            <h3>审计日志</h3>
             <div className="setting-row">
               <div>
                 <div className="setting-label">敏感操作记录</div>
@@ -1255,20 +1280,26 @@ export function Settings() {
                 </button>
               </div>
             </div>
-            <div className="audit-list">
-              {audit.length === 0 ? (
-                <div className="text-sm text-muted">暂无记录（复制过一次密码就会出现）</div>
-              ) : (
-                audit.map((a, i) => (
-                  <div key={`${a.at}-${i}`} className="audit-row">
-                    <span className="audit-time">{formatDateTime(a.at)}</span>
-                    <span className="audit-action">{a.action}</span>
-                    <span className="audit-detail">{a.detail || ''}</span>
-                  </div>
-                ))
-              )}
-            </div>
+            <details className="set-fold">
+              <summary>查看最近记录（{audit.length} 条）</summary>
+              <div className="set-fold-body">
+                <div className="audit-list">
+                  {audit.length === 0 ? (
+                    <div className="text-sm text-muted">暂无记录（复制过一次密码就会出现）</div>
+                  ) : (
+                    audit.map((a, i) => (
+                      <div key={`${a.at}-${i}`} className="audit-row">
+                        <span className="audit-time">{formatDateTime(a.at)}</span>
+                        <span className="audit-action">{a.action}</span>
+                        <span className="audit-detail">{a.detail || ''}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </details>
           </div>
+      </>
     );
 
     switch (activeTab) {
@@ -1277,6 +1308,7 @@ export function Settings() {
 
       case 'data':
         return (
+          <>
           <div className="settings-section">
             <h3>备份与恢复</h3>
             <div className="setting-row">
@@ -1327,31 +1359,36 @@ export function Settings() {
               </div>
             </div>
 
-            <div className="backup-list">
-              {backups.length === 0 ? (
-                <div className="text-sm text-muted">暂无备份（首次修改数据后自动生成）</div>
-              ) : (
-                backups.map(b => (
-                  <div key={b.name} className="backup-item">
-                    <span className="backup-name">{b.name}</span>
-                    <span className="text-sm text-muted">{(b.size / 1024).toFixed(1)} KB</span>
-                    <span className="text-sm text-muted">{formatDateTime(b.mtime)}</span>
-                    <button
-                      className="btn btn-sm btn-ghost"
-                      onClick={() => void runRestoreDrill(b.name)}
-                      disabled={!!drillBusy}
-                      title="用当前主密码试解一次并体检，不会改动正式库"
-                    >
-                      {drillBusy === b.name ? '演练中…' : '演练'}
-                    </button>
-                    <button className="btn btn-sm btn-ghost" onClick={() => setRestoreName(b.name)}>
-                      恢复
-                    </button>
-                  </div>
-                ))
-              )}
-              {backupDir && <div className="backup-dir text-sm text-muted" title={backupDir}>{backupDir}</div>}
-            </div>
+            <details className="set-fold">
+              <summary>备份记录（{backups.length} 份）</summary>
+              <div className="set-fold-body">
+                <div className="backup-list">
+                  {backups.length === 0 ? (
+                    <div className="text-sm text-muted">暂无备份（首次修改数据后自动生成）</div>
+                  ) : (
+                    backups.map(b => (
+                      <div key={b.name} className="backup-item">
+                        <span className="backup-name">{b.name}</span>
+                        <span className="text-sm text-muted">{(b.size / 1024).toFixed(1)} KB</span>
+                        <span className="text-sm text-muted">{formatDateTime(b.mtime)}</span>
+                        <button
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => void runRestoreDrill(b.name)}
+                          disabled={!!drillBusy}
+                          title="用当前主密码试解一次并体检，不会改动正式库"
+                        >
+                          {drillBusy === b.name ? '演练中…' : '演练'}
+                        </button>
+                        <button className="btn btn-sm btn-ghost" onClick={() => setRestoreName(b.name)}>
+                          恢复
+                        </button>
+                      </div>
+                    ))
+                  )}
+                  {backupDir && <div className="backup-dir text-sm text-muted" title={backupDir}>{backupDir}</div>}
+                </div>
+              </div>
+            </details>
 
             {/* 恢复演练结果：只显示最近一次，避免一屏堆满 */}
             {drill && (
@@ -1372,7 +1409,9 @@ export function Settings() {
                 </div>
               </div>
             )}
-            <h3 style={{ marginTop: 24 }}>数据目录</h3>
+          </div>
+          <div className="settings-section">
+            <h3>数据目录</h3>
             <div className="setting-row">
               <div style={{ minWidth: 0 }}>
                 <div className="setting-label">当前数据位置</div>
@@ -1409,7 +1448,9 @@ export function Settings() {
             <div className="text-sm text-muted" style={{ marginTop: 6 }}>
               迁移只复制不删除，原目录会原样保留；确认新目录可用后可自行删除旧文件。
             </div>
-            <h3 style={{ marginTop: 24 }}>库自检</h3>
+          </div>
+          <div className="settings-section">
+            <h3>库自检</h3>
             <div className="setting-row">
               <div>
                 <div className="setting-label">体检当前密码库</div>
@@ -1453,7 +1494,9 @@ export function Settings() {
                 )}
               </div>
             )}
-            <h3 style={{ marginTop: 24 }}>存储位置</h3>
+          </div>
+          <div className="settings-section">
+            <h3>存储位置</h3>
             <div className="setting-row">
               <div style={{ minWidth: 0 }}>
                 <div className="setting-label">附件存放目录</div>
@@ -1513,8 +1556,9 @@ export function Settings() {
               目录切换只复制、不删除原文件；附件目录改完立即生效，不需要重启。
             </div>
 
-            {/* ============ 1.36.0（B8）：Playwright 试跑 ============ */}
-            <h3 style={{ marginTop: 24 }}>Playwright 试跑</h3>
+          </div>
+          <div className="settings-section">
+            <h3>试跑与登录状态</h3>
             <div className="setting-row">
               <div style={{ minWidth: 0 }}>
                 <div className="setting-label">Playwright 工作目录</div>
@@ -1553,33 +1597,41 @@ export function Settings() {
 
             <div className="setting-row">
               <div style={{ minWidth: 0 }}>
-                <div className="setting-label">清空登录状态</div>
+                <div className="setting-label">登录状态</div>
                 <div className="setting-desc" style={{ wordBreak: 'break-all' }}>
-                  删掉 <code>{elDir ? `${elDir}\\.pm-profile` : '<工作目录>\\.pm-profile'}</code> 里的 cookie
+                  当前工作目录的登录态在 <code>{elDir ? `${elDir}\\.pm-profile` : '<工作目录>\\.pm-profile'}</code>；
+                  也可以同时清除点验与试跑两套 profile 的 cookie（元素库与密码库不受影响）。
                 </div>
                 <div className="text-sm text-muted" style={{ marginTop: 4 }}>
-                  换账号 / 试跑卡在登录页时用。页面数据与已生成的截图不受影响，下次试跑要重新登录。
+                  换账号 / 试跑卡在登录页时用；页面数据与已生成截图不受影响，下次试跑要重新登录。
                 </div>
               </div>
-              <div className="setting-control">
+              <div className="setting-control" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button
                   className="btn btn-sm btn-secondary"
                   onClick={clearElProfile}
                   disabled={!elDir || !!elBusy}
                   title={elDir ? '删除该目录下的 .pm-profile' : '先选工作目录'}
                 >
-                  {elBusy === 'profile' ? '清理中…' : '清空登录状态'}
+                  {elBusy === 'profile' ? '清理中…' : '清空试跑登录态'}
+                </button>
+                <button
+                  className="btn btn-sm btn-ghost"
+                  onClick={clearAllLoginState}
+                  disabled={clearingProfiles}
+                  data-clear-profiles="1"
+                >
+                  {clearingProfiles ? '清除中…' : '清空全部登录态'}
                 </button>
               </div>
             </div>
-
-            {/* 1.37.0（S2）：「遗留数据导出 / 清理」按契约 §1.1 整块搬到「危险区」，
-                数据分区只留备份 / 目录 / 自检这些日常操作。 */}
           </div>
+          </>
         );
 
       case 'appearance':
         return (
+          <>
           <div className="settings-section">
             <h3>显示</h3>
             <div className="setting-row">
@@ -1662,6 +1714,8 @@ export function Settings() {
                 </select>
               </div>
             </div>
+          </div>
+          <div className="settings-section">
             <h3>背景</h3>
             <div className="setting-row setting-row--bg">
               <div>
@@ -1780,38 +1834,14 @@ export function Settings() {
               </>
             )}
           </div>
+          </>
         );
 
       case 'interaction':
         return (
+          <>
           <div className="settings-section">
-            {/* 1.37.0（S2）：外观分区只留「显示 / 背景」（契约 §1.1：主题 / 背景 / 玻璃）；
-                托盘、浏览器路径、快捷键、防截屏、开机自启按契约归到「交互」。 */}
-            <h3>防截屏</h3>
-            <div className="setting-row">
-              <div>
-                <div className="setting-label">防截屏 / 录屏</div>
-                <div className="setting-desc">开启后窗口内容在截图和录屏中显示为黑屏（Windows 10+）</div>
-              </div>
-              <div className="setting-control">
-                <label className="switch">
-                  <input
-                    type="checkbox"
-                    checked={!!contentProtection}
-                    onChange={async e => {
-                      const val = e.target.checked;
-                      setContentProtection(val);
-                      updateSettings({ contentProtection: val });
-                      await window.electronAPI.settingsSave({ contentProtection: val });
-                      addToast(val ? '已开启防截屏' : '已关闭防截屏', 'success');
-                    }}
-                  />
-                  <span className="switch-slider" />
-                </label>
-              </div>
-            </div>
-
-            <h3 style={{ marginTop: 24 }}>窗口与启动</h3>
+            <h3>窗口与启动</h3>
             <div className="setting-row">
               <div>
                 <div className="setting-label">最小化到托盘</div>
@@ -1883,25 +1913,41 @@ export function Settings() {
               托盘图标单击可恢复窗口；全局快捷键 <kbd>{hkInfo?.toggle || 'Ctrl+Shift+P'}</kbd> 显示/隐藏窗口，
               <kbd>{hkInfo?.search || 'Ctrl+空格'}</kbd> 直接搜索（隐藏状态下按下即弹出搜索框，可在「快捷键」里改）。
             </div>
-            <h3 style={{ marginTop: 24 }}>浏览器路径</h3>
-            {knownBrowsers.map(b => (
-              <div key={b.id} className="setting-row">
-                <div>
-                  <div className="setting-label">{b.name} 路径</div>
-                  <div className="setting-desc">留空则自动检测常见安装位置</div>
-                </div>
-                <div className="setting-control browser-path-control">
-                  <input
-                    type="text"
-                    value={browserPaths[b.id] || ''}
-                    onChange={e => setBrowserPaths(prev => ({ ...prev, [b.id]: e.target.value } as Record<string, string>))}
-                    onBlur={() => void persist({ browserPaths })}
-                    placeholder={`设置 ${b.name} 的路径，留空自动检测`} />
-                  <button className="btn btn-sm btn-secondary" onClick={() => handleSelectBrowserPath(b.id)}>浏览</button>
-                </div>
+          </div>
+          <div className="settings-section">
+            <h3>浏览器路径</h3>
+            <p className="text-sm text-muted" style={{ marginBottom: 10 }}>
+              默认自动检测常见安装位置；只有装在自定义目录或需要指定某个浏览器时才需要手动填写。
+            </p>
+            <details className="set-fold">
+              <summary>
+                手动指定浏览器路径（可选{Object.values(browserPaths).filter(v => String(v || '').trim()).length > 0
+                  ? `，已自定义 ${Object.values(browserPaths).filter(v => String(v || '').trim()).length} 个`
+                  : ''}）
+              </summary>
+              <div className="set-fold-body">
+                {knownBrowsers.map(b => (
+                  <div key={b.id} className="setting-row">
+                    <div>
+                      <div className="setting-label">{b.name} 路径</div>
+                      <div className="setting-desc">留空则自动检测常见安装位置</div>
+                    </div>
+                    <div className="setting-control browser-path-control">
+                      <input
+                        type="text"
+                        value={browserPaths[b.id] || ''}
+                        onChange={e => setBrowserPaths(prev => ({ ...prev, [b.id]: e.target.value } as Record<string, string>))}
+                        onBlur={() => void persist({ browserPaths })}
+                        placeholder={`设置 ${b.name} 的路径，留空自动检测`} />
+                      <button className="btn btn-sm btn-secondary" onClick={() => handleSelectBrowserPath(b.id)}>浏览</button>
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-            <h3 style={{ marginTop: 24 }}>全局快捷键</h3>
+            </details>
+          </div>
+          <div className="settings-section">
+            <h3>全局快捷键</h3>
             <p className="text-sm text-muted" style={{ marginBottom: 16 }}>
               系统级生效（应用在后台也有效）。点右侧键位即可重新设置，改完立即生效；被其它程序占用时会直接提示。
             </p>
@@ -1981,9 +2027,11 @@ export function Settings() {
               </div>
             )}
 
-            <h3 style={{ marginTop: 28 }}>应用内快捷键</h3>
+          </div>
+          <div className="settings-section">
+            <h3>应用内快捷键</h3>
             <p className="text-sm text-muted" style={{ marginBottom: 12 }}>
-              只在应用窗口内生效。点击快捷键组合即可修改，修改后点击页面底部的「保存设置」生效。
+              只在应用窗口内生效。展开后点击快捷键组合即可修改，修改后点击页面底部的「保存设置」生效。
             </p>
             {(() => {
               const conflicts = findConflicts(localKeybindings);
@@ -1996,21 +2044,24 @@ export function Settings() {
                 </div>
               );
             })()}
-            <div style={{ marginBottom: 4 }}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setLocalKeybindings({ ...DEFAULT_KEYBINDINGS })}
-                title="把 7 个应用内快捷键恢复成出厂值（仍需点「保存设置」）"
+            <details className="set-fold">
+              <summary>展开快捷键列表（{KEYBINDING_DEFS.length} 项）</summary>
+              <div className="set-fold-body">
+              <div style={{ marginBottom: 4 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setLocalKeybindings({ ...DEFAULT_KEYBINDINGS })}
+                  title="把 7 个应用内快捷键恢复成出厂值（仍需点「保存设置」）"
+                >
+                  恢复默认快捷键
+                </button>
+              </div>
+              <div
+                onKeyDown={handleCaptureKey}
+                tabIndex={-1}
+                style={{ outline: 'none' }}
               >
-                恢复默认快捷键
-              </button>
-            </div>
-            <div
-              onKeyDown={handleCaptureKey}
-              tabIndex={-1}
-              style={{ outline: 'none' }}
-            >
               {KEYBINDING_DEFS.map(def => {
                 const isEditing = editingKeybinding === def.id;
                 return (
@@ -2040,8 +2091,54 @@ export function Settings() {
                   </div>
                 );
               })}
-            </div>
+              </div>
+              </div>
+            </details>
           </div>
+          <div className="settings-section">
+            <h3>快速搜索：随机生成缩写</h3>
+            <p className="text-sm text-muted" style={{ marginBottom: 12 }}>
+              按 <kbd>Ctrl+空格</kbd> 调出小窗后，输入完整名（如「姓名」「身份证」）或这里的缩写（如 <code>xm</code>、<code>sfz</code>）会自动置顶显示对应类型，回车生成一条随机数据，再回车复制并关闭小窗。多个缩写用逗号或空格分隔；留空表示该类型只用完整名。
+            </p>
+            <details className="set-fold">
+              <summary>
+                管理缩写（{GENERATORS.length} 种测试数据类型{Object.keys(normalizeQuickGenAliases(settings.quickGenAliases)).length > 0
+                  ? `，已自定义 ${Object.keys(normalizeQuickGenAliases(settings.quickGenAliases)).length} 类`
+                  : ''}）
+              </summary>
+              <div className="set-fold-body">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '10px 16px', marginBottom: 12 }}>
+              {GENERATORS.map(g => (
+                <label key={g.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                  <span style={{ color: 'var(--text-muted)' }}>{g.label} <span style={{ opacity: 0.7 }}>{g.id}</span></span>
+                  <input
+                    type="text"
+                    value={aliasDrafts[g.id] || ''}
+                    onChange={e => setAliasDrafts(prev => ({ ...prev, [g.id]: e.target.value }))}
+                    placeholder="多个缩写用逗号分隔，留空只用完整名"
+                    aria-label={`${g.label} 随机生成缩写`}
+                  />
+                </label>
+              ))}
+            </div>
+            {aliasDuplicates.length > 0 && (
+              <div className="text-sm" style={{ color: 'var(--warn)', marginBottom: 10 }}>
+                缩写重复：{aliasDuplicates.map(x => `${x.label}（${x.types.join('、')}）`).join('；')}。小窗会把匹配到的类型都列出来，建议改成不重复的缩写。
+              </div>
+            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => void saveQuickAliases()}>
+                保存缩写
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void resetQuickAliases()}>
+                恢复默认缩写
+              </button>
+              <span className="text-sm text-muted">保存后重新调出小窗即可生效</span>
+            </div>
+              </div>
+            </details>
+          </div>
+          </>
         );
 
       case 'tasks':
@@ -2268,6 +2365,7 @@ export function Settings() {
 
       case 'about':
         return (
+          <>
           <div className="settings-section">
             <h3>版本与日志</h3>
             <div className="setting-row">
@@ -2304,7 +2402,9 @@ export function Settings() {
                 <code>{appVersion || updateInfo?.current || '读取中…'}</code>
               </div>
             </div>
-            <h3 style={{ marginTop: 24 }}>更新</h3>
+          </div>
+          <div className="settings-section">
+            <h3>软件更新</h3>
             <div className="setting-row">
               <div>
                 <div className="setting-label">启动时检查更新</div>
@@ -2472,6 +2572,8 @@ export function Settings() {
               </div>
             </div>
 
+          </div>
+          <div className="settings-section">
             <AiSettingsCard
               settings={settings}
               onSave={async (patch) => {
@@ -2481,55 +2583,16 @@ export function Settings() {
               }}
             />
           </div>
+          </>
         );
 
       case 'danger':
         return (
+          <>
+          {/* 卸载入口：卡片内自己调 app:uninstall-info / app:uninstall */}
+          <UninstallCard />
           <div className="settings-section">
-            {/* 1.37.0（S4）：卸载入口（契约 §3.5）。卡片内自己调 app:uninstall-info / app:uninstall，
-                两层确认 + 绝对路径/体积回显 + dataDirAck 回传都在卡内实现，页面只做引用。 */}
-            <UninstallCard />
-
-            {/* 1.37.0（S2）：「遗留数据」与「恢复默认数据目录」按契约 §1.1 从数据分区搬到危险区 */}
-            <h3 style={{ marginTop: 24 }}>遗留数据</h3>
-            <div className="setting-row">
-              <div style={{ minWidth: 0 }}>
-                <div className="setting-label">导出 / 清理遗留数据</div>
-                <div className="setting-desc">
-                  {legacyCounts
-                    ? LEGACY_KEYS.map((k) => `${k}=${legacyCounts[k] ?? 0}`).join(' / ')
-                    : '读取中…'}
-                </div>
-                <div className="text-sm text-muted" style={{ marginTop: 4 }}>
-                  这四个集合在 1.36.0 起没有写入方了（周报 / 录制器 / 覆盖统计 / 用例映射已下线）。
-                  <b>必须先导出成功才能清理</b>；元素库（<code>pomPages</code>）与体检历史（<code>scanRuns</code>）永不清。
-                </div>
-                {legacyExportedAt && (
-                  <div className="text-sm" style={{ marginTop: 4 }} data-legacy-exported="1">
-                    ✓ 已导出（{formatDateTime(legacyExportedAt)}），现在可以清理了
-                  </div>
-                )}
-              </div>
-              <div className="setting-control" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  className="btn btn-sm btn-secondary"
-                  onClick={() => void exportLegacyData()}
-                  disabled={!!legacyBusy}
-                >
-                  {legacyBusy === 'export' ? '导出中…' : '导出遗留数据'}
-                </button>
-                <button
-                  className="btn btn-sm btn-ghost"
-                  onClick={clearLegacyData}
-                  disabled={!legacyExportedAt || !!legacyBusy}
-                  title={legacyExportedAt ? '清空那四个集合' : '先导出一次再清理'}
-                >
-                  {legacyBusy === 'clear' ? '清理中…' : '清理遗留数据'}
-                </button>
-              </div>
-            </div>
-
-            <h3 style={{ marginTop: 24 }}>数据目录</h3>
+            <h3>恢复默认数据目录</h3>
             <div className="setting-row">
               <div style={{ minWidth: 0 }}>
                 <div className="setting-label">恢复默认数据目录</div>
@@ -2558,6 +2621,7 @@ export function Settings() {
               </div>
             </div>
           </div>
+          </>
         );
 
       default: {
@@ -2576,8 +2640,46 @@ export function Settings() {
         <PageHead
           icon={<Icons.tool size={16} />}
           title="设置"
-          desc="安全 / 外观 / 交互 / 数据与备份 / 定时任务 / 关于与更新 / 危险区；大部分改动会自动保存，也可点右下角统一保存"
+          desc="按关键词快速定位设置项；大部分改动会自动保存，快捷键与随机缩写等草稿点对应按钮写入"
         />
+
+        <div className="set-search">
+          <span className="set-search-ico"><Icons.search size={15} /></span>
+          <input
+            type="text"
+            value={settingQuery}
+            onChange={e => setSettingQuery(e.target.value)}
+            onBlur={() => window.setTimeout(() => setSettingQuery(''), 120)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && settingResults.length > 0) {
+                e.preventDefault();
+                jumpToSetting(settingResults[0]);
+              } else if (e.key === 'Escape') {
+                setSettingQuery('');
+              }
+            }}
+            placeholder="搜索设置项，例如：自动锁定、备份、快捷键、随机缩写…"
+            aria-label="搜索设置项"
+            autoComplete="off"
+          />
+          {settingResults.length > 0 && (
+            <div className="set-search-results" role="listbox" aria-label="设置搜索结果">
+              {settingResults.map(item => (
+                <button
+                  key={`${item.tab}-${item.heading}`}
+                  type="button"
+                  role="option"
+                  className="set-search-item"
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => jumpToSetting(item)}
+                >
+                  <span>{item.label}</span>
+                  <span className="set-search-tab">{SETTINGS_TABS.find(t => t.id === item.tab)?.label || item.tab}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* 左侧竖排菜单 + 右侧内容：以前是顶部横排 tab + 600px 居中窄栏，右边大片留白 */}
         <div className="set-shell">
@@ -2607,7 +2709,7 @@ export function Settings() {
           <div className="set-main">
             {renderTabContent()}
             <div className="set-foot">
-              <span className="set-foot-hint">大部分设置改完自动保存；快捷键等草稿项点右侧按钮写入</span>
+              <span className="set-foot-hint">开关和输入框改完自动保存；快捷键、随机缩写等草稿项点对应按钮或「保存设置」写入</span>
               <button className="btn btn-primary" onClick={handleSave}>
                 保存设置
               </button>
@@ -2723,6 +2825,3 @@ export function Settings() {
     </div>
   );
 }
-
-
-

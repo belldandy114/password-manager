@@ -4,8 +4,13 @@ import { applyTheme, applyAccent, applyDensity, watchSystemTheme } from '../util
 import { PAGES, TOOLBOX_TOOLS, KIND_LABEL, type Kind } from './CommandPalette';
 import { mergeSqlViews, plainNotes } from '../utils/notesMerge';
 import { GENERATORS } from '../utils/tdg/catalog';
-import { detectPaste, PASTE_ACTION, PASTE_KIND_LABEL, type PasteIntent } from '../utils/pasteIntent';
+import {
+  detectPaste, PASTE_ACTION, PASTE_KIND_LABEL, convertTimestampText, normalizeUrlForMatch, type PasteIntent,
+} from '../utils/pasteIntent';
 import { parseQuery, scoreTarget } from '../utils/query';
+import {
+  matchQuickGenerators, generateQuickValue, normalizeQuickGenAliases, type QuickGenAliasOverrides,
+} from '../utils/quickGen';
 
 interface Cmd {
   id: string;
@@ -22,10 +27,12 @@ interface Cmd {
   user?: string;
   /** 测试数据类命令的类型 id（data: 语法用） */
   dataType?: string;
+  /** 小窗内本地执行（复制转换结果 / 快速生成），不转发给主窗口 */
+  local?: () => void | Promise<void>;
 }
 
-/** .palette-root 上下各 10px 的透明留白（给卡片阴影留空间） */
-const PAD_Y = 20;
+/** .palette-root 上下各 26px 的透明留白（给圆角卡片阴影留空间，保证阴影不被窗口边缘裁切） */
+const PAD_Y = 52;
 
 /**
  * 上一次拼好的命令列表，连同生成它的数据版本（主进程的 vaultEpoch）。
@@ -48,10 +55,43 @@ export function PaletteApp() {
   const [idx, setIdx] = useState(0);
   const [locked, setLocked] = useState(false);
   const [cmds, setCmds] = useState<Cmd[]>([]);
+  const [quickItem, setQuickItem] = useState<Cmd | null>(null);
+  const [notice, setNotice] = useState('');
+  const [genAliases, setGenAliases] = useState<QuickGenAliasOverrides>({});
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const unwatchThemeRef = useRef<(() => void) | null>(null);
+
+  /** 把光标放回搜索框：调出小窗、窗口重新激活、再次按快捷键都走这里 */
+  const focusSearchInput = useCallback(() => {
+    const focus = () => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      try {
+        const end = el.value.length;
+        el.setSelectionRange(end, end);
+      } catch { /* 忽略 */ }
+    };
+    focus();
+    // 刚 show 出来的那一帧布局可能还没完成，下一拍再拉一次焦点
+    window.setTimeout(focus, 0);
+  }, []);
+
+  const copyText = useCallback(async (text: string) => {
+    try {
+      const res = await window.electronAPI.clipboardCopy({ text, delay: 30000 });
+      if (!res?.success) {
+        setNotice('复制失败');
+        return;
+      }
+      // 复制完成即收起小窗，不必再按一次 Esc
+      await window.electronAPI.paletteHide();
+    } catch {
+      setNotice('复制失败');
+    }
+  }, []);
 
   // ---- 主题：以主进程的设置为准，每次弹出都重取一次 ----
   const applyPrefs = useCallback(async () => {
@@ -64,6 +104,7 @@ export function PaletteApp() {
       applyTheme(prefs.theme);
       applyAccent(prefs.accent);
       applyDensity(prefs.density);
+      setGenAliases(normalizeQuickGenAliases(prefs.quickGenAliases));
       if (prefs.theme === 'system') unwatchThemeRef.current = watchSystemTheme(() => applyTheme('system'));
     } catch { /* 拿不到就用默认主题 */ }
   }, []);
@@ -248,6 +289,11 @@ export function PaletteApp() {
     const off = window.electronAPI.onPaletteRefresh?.(() => {
       setQ('');            // 每次弹出都是干净的搜索框，不带上次结果
       setIdx(0);
+      setQuickItem(null);
+      setNotice('');
+      setPasteItems([]);
+      setPasteIntent(null);
+      focusSearchInput();
       void applyPrefs();   // 主窗口里刚换的主题也要跟上
       void load();
       // 主进程每次弹出都会先把窗口收成最小高度（避免闪一下上次的列表），
@@ -255,9 +301,20 @@ export function PaletteApp() {
       requestAnimationFrame(() => reportHeight());
     });
     return () => { try { off?.(); } catch { /* 忽略 */ } };
-  }, [applyPrefs, load, reportHeight]);
+  }, [applyPrefs, load, reportHeight, focusSearchInput]);
 
-  useEffect(() => { inputRef.current?.focus(); }, []);
+  useEffect(() => { focusSearchInput(); }, [focusSearchInput]);
+
+  // 主进程显式通知（含已显示时再次按快捷键）以及窗口重新激活，都把光标拉回搜索框
+  useEffect(() => {
+    const off = window.electronAPI.onPaletteFocus?.(() => focusSearchInput());
+    const onWindowFocus = () => focusSearchInput();
+    window.addEventListener('focus', onWindowFocus);
+    return () => {
+      try { off?.(); } catch { /* 忽略 */ }
+      window.removeEventListener('focus', onWindowFocus);
+    };
+  }, [focusSearchInput]);
 
   // 这个窗口的 body 必须是透明的（CSS 里有 html.palette-root 规则）
   useEffect(() => {
@@ -267,7 +324,7 @@ export function PaletteApp() {
 
   // 小窗隐藏时不会卸载，粘贴动作必须跟着清掉 —— 否则下次弹出还挂着上次那条
   useEffect(() => {
-    const onBlur = () => { setPasteItems([]); setPasteIntent(null); };
+    const onBlur = () => { setPasteItems([]); setPasteIntent(null); setQuickItem(null); setNotice(''); };
     window.addEventListener('blur', onBlur);
     return () => window.removeEventListener('blur', onBlur);
   }, []);
@@ -292,27 +349,60 @@ export function PaletteApp() {
     for (const c of sorted) {
       if (c.kind === 'page' || c.kind === 'action') { out.push(c); continue; }
       const n = perKind.get(c.kind) || 0;
-      const cap = c.kind === 'data' ? 20 : 4;
+      const cap = c.kind === 'data' ? Math.max(20, GENERATORS.length) : 4;
       if (n >= cap) continue;
       perKind.set(c.kind, n + 1);
       out.push(c);
     }
-    return out.slice(0, 20);
+    return out.slice(0, 40);
   }, [cmds, q, parsed]);
 
   /** 粘贴识别出的动作项（小窗里置顶，执行时把原文转发给主窗口） */
   const [pasteItems, setPasteItems] = useState<Cmd[]>([]);
   const [pasteIntent, setPasteIntent] = useState<PasteIntent | null>(null);
 
-  useEffect(() => { setIdx(0); setPasteItems([]); setPasteIntent(null); }, [q]);
+  useEffect(() => { setIdx(0); setPasteItems([]); setPasteIntent(null); setQuickItem(null); setNotice(''); }, [q]);
 
-  /** 粘贴动作 + 搜索结果：动作排最前，回车默认执行第一条 */
-  const display = useMemo(() => [...pasteItems, ...filtered], [pasteItems, filtered]);
+  /** 输入完整名 / 缩写（含设置里的自定义缩写与前缀）时提供的「随机生成一条」入口 */
+  const quickCmds = useMemo<Cmd[]>(() => {
+    if (locked) return [];
+    return matchQuickGenerators(q, genAliases, 4).map(m => ({
+      id: `quickgen:${m.meta.id}`,
+      kind: 'action' as Kind,
+      title: `生成随机${m.meta.label}`,
+      sub: m.exact
+        ? '测试数据 · 完整名 / 缩写，回车生成一条'
+        : `匹配缩写「${m.matched}」· 回车生成一条`,
+      local: () => {
+        const out = generateQuickValue(m.meta.id);
+        if (!out) { setNotice(`生成${m.meta.label}失败`); return; }
+        setQuickItem({
+          id: `quickgen-result:${out.id}`,
+          kind: 'action',
+          title: `${out.label}：${out.value}`,
+          sub: `点击复制 · ${out.type || '测试数据'}`,
+          local: () => copyText(out.value),
+        });
+        setNotice(`已生成随机${out.label}：${out.value}`);
+        setIdx(0);
+      },
+    }));
+  }, [q, locked, genAliases, copyText]);
+
+  /** 粘贴/生成动作 + 搜索结果：动作排最前，回车默认执行第一条 */
+  const display = useMemo(
+    () => [...(quickItem ? [quickItem] : []), ...pasteItems, ...quickCmds, ...filtered],
+    [quickItem, pasteItems, quickCmds, filtered],
+  );
 
   const hasQuery = q.trim() !== '';
   const noMatch = !locked && hasQuery && display.length === 0;
 
   const run = useCallback((c: Cmd) => {
+    if (c.local) {
+      void Promise.resolve(c.local());
+      return;
+    }
     void window.electronAPI.paletteRun({ id: c.id, title: c.title, url: c.url, text: c.text });
     setQ('');
   }, []);
@@ -328,6 +418,60 @@ export function PaletteApp() {
   /** 识别结果 → 动作项（小窗只给一条最相关的，空间小） */
   const buildPasteItems = (intent: PasteIntent, text: string): Cmd[] => {
     const sub = `${intent.hint} · ${intent.preview}`.slice(0, 90);
+    // 网址：先和网址库比对；有匹配就展示匹配项，没有就提供新增
+    if (intent.kind === 'url') {
+      const key = normalizeUrlForMatch(text);
+      const matches = cmds.filter(c => c.kind === 'entry' && c.url && normalizeUrlForMatch(c.url) === key);
+      if (matches.length > 0) {
+        return matches.slice(0, 5).map(m => ({
+          ...m,
+          sub: `已匹配网址 · ${m.sub || m.url || ''}`.slice(0, 110),
+        }));
+      }
+      return [{
+        id: 'paste:url',
+        kind: 'action',
+        title: PASTE_ACTION.url,
+        sub: `${intent.hint} · 未在网址库中找到，回车新增`.slice(0, 110),
+        text,
+      }];
+    }
+    // 时间戳 / 日期时间：直接展开多种转换结果，点击即复制
+    if (intent.kind === 'timestamp' || intent.kind === 'datetime') {
+      const conv = convertTimestampText(text);
+      if (conv.length > 0) {
+        return conv.map((c, i) => ({
+          id: `paste:time:${intent.kind}:${i}`,
+          kind: 'action' as Kind,
+          title: `${c.label}：${c.value}`,
+          sub: `点击复制 · ${PASTE_KIND_LABEL[intent.kind]}`,
+          local: () => copyText(c.value),
+        }));
+      }
+    }
+    // 手机号 / 身份证 / 邮箱 / IP / MAC / UUID / 银行卡：可复制识别值，或去测试数据生成同类型
+    const kindToGenerator: Partial<Record<PasteIntent['kind'], string>> = {
+      phone: 'phone', idcard: 'idCard', email: 'email', ip: 'ip',
+      mac: 'macAddress', uuid: 'uuid', bankcard: 'bankCard',
+    };
+    const genId = kindToGenerator[intent.kind];
+    if (genId && intent.kind !== 'unknown') {
+      return [
+        {
+          id: `paste:copy:${intent.kind}`,
+          kind: 'action',
+          title: `${PASTE_ACTION[intent.kind]}：${intent.preview}`.slice(0, 100),
+          sub: `${intent.hint} · 点击复制`,
+          local: () => copyText(text),
+        },
+        {
+          id: `data:${genId}`,
+          kind: 'action',
+          title: `用测试数据生成${PASTE_KIND_LABEL[intent.kind]}`,
+          sub: `${intent.hint} · 打开测试数据页并预选类型`,
+        },
+      ];
+    }
     const table: Record<string, { id: string; label: string }> = {
       url: { id: 'paste:url', label: PASTE_ACTION.url },
       sql: { id: 'paste:sql', label: PASTE_ACTION.sql },
@@ -413,6 +557,11 @@ export function PaletteApp() {
               <div className="cmdk-syntax cmdk-paste">
                 <span>已识别为 {PASTE_KIND_LABEL[pasteIntent.kind]}</span>
                 <b>{pasteIntent.lines > 1 ? `${pasteIntent.lines} 行` : `${pasteIntent.chars} 字`}</b>
+              </div>
+            )}
+            {notice && (
+              <div className="cmdk-syntax cmdk-paste cmdk-notice">
+                <span>{notice}</span>
               </div>
             )}
             {/* 语法提示跟主面板同一套：小窗以前只能按标题包含匹配，tag:/env: 写了没反应 */}

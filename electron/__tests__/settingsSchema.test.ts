@@ -130,7 +130,21 @@ describe('E3 · settings-schema 单一事实源', () => {
     expect(h.ipcGet()).not.toHaveProperty('mysteryKey');
   });
 
-  it('旧白名单 46 个键全部可写；认证字段 / 未知键仍被拒', () => {
+  it('quickGenAliases：可保存读回；非法键名 / 重复 / 超长项被清洗，缺省回落 {}', () => {
+    const h = makeEntriesSettings();
+    const r = h.ipcSave({ quickGenAliases: {
+      name: ['emp', ' EMP ', 123, 'x'.repeat(41)],
+      phone: 'sjh, sj',
+      __proto__: ['x'],
+      bad_key: ['y'],
+    } as any });
+    expect(r.success).toBe(true);
+    expect(h.ipcGet().quickGenAliases).toEqual({ name: ['emp'], phone: ['sjh', 'sj'] });
+    h.setRaw({ quickGenAliases: 'bad' });
+    expect(h.ipcGet().quickGenAliases).toEqual({});
+  });
+
+  it('旧白名单 + 随机缩写：全部可写；认证字段 / 未知键仍被拒', () => {
     const h = makeEntriesSettings();
     const oldWritable = [
       'clipboardClearDelay', 'passwordAutoHideDelay', 'autoLockEnabled', 'autoLockDelay',
@@ -146,9 +160,10 @@ describe('E3 · settings-schema 单一事实源', () => {
       'backgroundAccent', 'backgroundAutoAccent',
       // F1：AI 接入的 5 个写键（密钥可写但 read-only 布尔 aiApiKeySet 不在白名单）
       'aiEnabled', 'aiProtocol', 'aiBaseUrl', 'aiModel', 'aiApiKey',
+      'quickGenAliases',
     ];
     expect(oldWritable.sort()).toEqual([...schema.WRITABLE_KEYS].sort());
-    expect(oldWritable.length).toBe(51);
+    expect(oldWritable.length).toBe(52);
 
     const r = h.ipcSave({
       masterPasswordHash: 'evil', salt: 'evil', securityWordHash: 'evil', recoveryData: 'evil',

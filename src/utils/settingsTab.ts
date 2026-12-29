@@ -27,13 +27,13 @@ export const SETTINGS_TAB_KEY = 'pm.settings.tab';
  * 顺序 = 契约 §1.1 的表格顺序。
  */
 export const SETTINGS_TABS: readonly { id: SettingsTab; label: string; hint: string; icon: SettingsTabIcon }[] = [
-  { id: 'security', label: '安全', hint: '主密码 / 锁定 / 剪贴板', icon: 'lock' },
-  { id: 'appearance', label: '外观', hint: '主题 / 背景 / 玻璃', icon: 'tool' },
-  { id: 'interaction', label: '交互', hint: '浏览器 / 快捷键 / 托盘', icon: 'key' },
-  { id: 'data', label: '数据与备份', hint: '备份 / 目录 / 自检', icon: 'db' },
+  { id: 'security', label: '安全', hint: '主密码 / 锁定 / 隐私', icon: 'lock' },
+  { id: 'appearance', label: '外观', hint: '主题 / 背景', icon: 'tool' },
+  { id: 'interaction', label: '交互', hint: '窗口 / 快捷键 / 随机缩写', icon: 'key' },
+  { id: 'data', label: '数据与备份', hint: '备份 / 目录 / 试跑', icon: 'db' },
   { id: 'tasks', label: '定时任务', hint: '巡检 / 禅道 / 回归', icon: 'clock' },
-  { id: 'about', label: '关于与更新', hint: '版本 / 更新 / 日志', icon: 'note' },
-  { id: 'danger', label: '危险区', hint: '卸载 / 清空 / 重置', icon: 'trash' },
+  { id: 'about', label: '关于与更新', hint: '版本 / 更新 / AI', icon: 'note' },
+  { id: 'danger', label: '危险区', hint: '卸载 / 重置', icon: 'trash' },
 ];
 
 /** 合法 id 全集（判定用） */

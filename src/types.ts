@@ -127,6 +127,8 @@ export interface AppSettings {
   weeklyDir?: string;
   /** 记录最近 10 条敏感复制（仅内存，锁屏即清空）；默认关闭 */
   clipboardHistory?: boolean;
+  /** 快速搜索小窗的测试数据缩写覆盖（键为 GeneratorId；缺省类型用内置默认） */
+  quickGenAliases?: Record<string, string[]>;
   /** 全局搜索快捷键（Electron 加速键，如 CommandOrControl+Space）；空 = 用默认 */
   hotkeySearch?: string;
   /** 显示/隐藏窗口的全局快捷键；空 = 用默认 */
@@ -1807,6 +1809,8 @@ export interface ElectronAPI {
   onCloseCommandPalette: (cb: () => void) => () => void;
   /** 独立搜索小窗每次弹出时要求重取数据 */
   onPaletteRefresh: (cb: () => void) => () => void;
+  /** 独立搜索小窗被调出时把焦点交回搜索输入框 */
+  onPaletteFocus: (cb: () => void) => () => void;
   /** 小窗收起自己 */
   paletteHide: () => Promise<{ success: boolean }>;
   /** 弹出/聚焦小窗（与全局快捷键等价） */

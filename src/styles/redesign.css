@@ -12418,3 +12418,148 @@ html[data-bg='image'] .pg .home-panel > .home-panel-head {
   .home-hero-action:hover,
   .pg .home-panel .home-shortcut:hover { transform: none; }
 }
+
+/* ----------------------------------------------------------------------------
+ * 快速搜索小窗（Ctrl+空格）：圆角卡片 + 卡片内圆润投影，取代 Windows 原生方形窗影
+ * -------------------------------------------------------------------------- */
+html.palette-root .palette-root {
+  padding: 26px;
+}
+html.palette-root .palette-root .cmdk {
+  border: 1px solid color-mix(in srgb, var(--line-strong) 64%, transparent);
+  border-radius: 20px;
+  background: var(--glass-overlay);
+  backdrop-filter: blur(var(--glass-blur-overlay)) saturate(var(--glass-saturate));
+  box-shadow:
+    0 6px 18px color-mix(in srgb, var(--shadow-ink) 20%, transparent),
+    0 2px 6px color-mix(in srgb, var(--shadow-ink) 10%, transparent);
+}
+html.palette-root .cmdk-search {
+  gap: 12px;
+  padding: 15px 18px;
+}
+html.palette-root .cmdk-search kbd {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-3) 55%, transparent);
+}
+html.palette-root .cmdk-item {
+  border-radius: 11px;
+  padding: 9px 11px;
+}
+html.palette-root .cmdk-list {
+  padding: 8px;
+}
+html.palette-root .cmdk-syntax {
+  padding-left: 18px;
+  padding-right: 18px;
+}
+.cmdk-notice { color: var(--ok); }
+
+/* ----------------------------------------------------------------------------
+ * 设置页整理：顶部搜索 + 可收纳分组（<details>）+ 多卡片布局
+ * -------------------------------------------------------------------------- */
+.set-search {
+  position: relative;
+  max-width: 940px;
+  margin: 0 0 14px;
+}
+.set-search-ico {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  color: var(--text-3);
+  pointer-events: none;
+}
+.set-search input {
+  width: 100%;
+  padding: 9px 12px 9px 36px;
+  border: 1px solid var(--pm-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-2) 65%, transparent);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+}
+.set-search input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.set-search-results {
+  position: absolute;
+  z-index: var(--z-content-menu);
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  padding: 6px;
+  border: 1px solid var(--pm-line);
+  border-radius: 12px;
+  background: var(--bg-card);
+  box-shadow: var(--shadow-3);
+}
+.set-search-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.set-search-item:hover,
+.set-search-item:focus-visible {
+  background: var(--accent-light);
+  color: var(--accent);
+  outline: none;
+}
+.set-search-tab {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+.set-main .set-fold {
+  margin: 10px 0 4px;
+  border: 1px solid color-mix(in srgb, var(--pm-line) 75%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-2) 45%, transparent);
+  overflow: hidden;
+}
+.set-main .set-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+.set-main .set-fold > summary::-webkit-details-marker { display: none; }
+.set-main .set-fold > summary::before {
+  content: '▸';
+  flex: none;
+  font-size: 11px;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+.set-main .set-fold[open] > summary::before { transform: rotate(90deg); }
+.set-main .set-fold[open] > summary {
+  border-bottom: 1px solid color-mix(in srgb, var(--pm-line) 60%, transparent);
+}
+.set-main .set-fold > summary:hover { color: var(--text-primary); }
+.set-main .set-fold-body {
+  padding: 4px 12px 10px;
+}
+.set-main .set-fold-body .setting-row:last-child { border-bottom: 0; }
+.set-main .settings-section > h3 { scroll-margin-top: 16px; }
+.set-main .settings-section > h3.set-anchor-hit { color: var(--accent); }

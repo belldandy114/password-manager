@@ -7,7 +7,10 @@ import { entryUseScore, pageUseScore } from '../utils/recent';
 import { parseQuery, scoreTarget } from '../utils/query';
 import { mergeSqlViews, plainNotes } from '../utils/notesMerge';
 import { GENERATORS } from '../utils/tdg/catalog';
-import { detectPaste, PASTE_ACTION, PASTE_KIND_LABEL, type PasteIntent } from '../utils/pasteIntent';
+import type { GeneratorId } from '../utils/tdg/types';
+import {
+  detectPaste, PASTE_ACTION, PASTE_KIND_LABEL, convertTimestampText, normalizeUrlForMatch, type PasteIntent,
+} from '../utils/pasteIntent';
 import { openUrlInDefaultBrowser } from '../utils/openUrl';
 
 export type Kind = 'page' | 'action' | 'entry' | 'snippet' | 'note' | 'account' | 'request' | 'checklist' | 'env' | 'history' | 'code' | 'data'
@@ -454,13 +457,13 @@ export function CommandPalette({
     for (const c of sorted) {
       if (c.kind === 'page' || c.kind === 'action') { limited.push(c); continue; }
       const n = perKind.get(c.kind) || 0;
-      // 测试数据有 17 类，@data 时要能一次列全；其它类仍限 4 条防刷屏
-      const cap = c.kind === 'data' ? 20 : 4;
+      // 测试数据每类都要能一次列全；其它类仍限 4 条防刷屏
+      const cap = c.kind === 'data' ? Math.max(20, GENERATORS.length) : 4;
       if (n >= cap) continue;
       perKind.set(c.kind, n + 1);
       limited.push(c);
     }
-    return limited.slice(0, 30);
+    return limited.slice(0, 40);
   }, [cmds, q, parsed]);
 
   /** 显示列表 = 粘贴动作 + 搜索结果（动作排最前，回车默认执行第一条） */
@@ -513,7 +516,26 @@ export function CommandPalette({
   const buildPasteItems = (intent: PasteIntent, text: string): Cmd[] => {
     const sub = `${intent.hint} · ${intent.preview}`;
     const items: Cmd[] = [];
+    const copy = (value: string) => { void window.electronAPI.clipboardCopy({ text: value, delay: 30000 }); };
     if (intent.kind === 'url') {
+      const key = normalizeUrlForMatch(text);
+      const matches = entries.filter(e => e.url && normalizeUrlForMatch(e.url) === key);
+      if (matches.length > 0) {
+        for (const e of matches.slice(0, 5)) {
+          items.push({
+            id: `paste:url-match:${e.id}`,
+            kind: 'entry',
+            title: e.name,
+            sub: `已匹配网址 · ${e.url}`,
+            run: () => {
+              onNavigate('passwordManager');
+              setPmSubPage('dashboard');
+              setSearchQuery(e.name);
+            },
+          });
+        }
+        return items;
+      }
       items.push({
         id: 'paste:url-save', kind: 'action', title: PASTE_ACTION.url, sub,
         run: () => {
@@ -527,6 +549,33 @@ export function CommandPalette({
         id: 'paste:url-open', kind: 'action', title: '用浏览器打开这个地址', sub,
         run: () => { void openUrlInDefaultBrowser(text); },
       });
+    } else if (intent.kind === 'timestamp' || intent.kind === 'datetime') {
+      for (const [i, c] of convertTimestampText(text).entries()) {
+        items.push({
+          id: `paste:time:${i}`, kind: 'action', keepOpen: true,
+          title: `${c.label}：${c.value}`, sub: `点击复制 · ${PASTE_KIND_LABEL[intent.kind]}`,
+          run: () => copy(c.value),
+        });
+      }
+    } else if (intent.kind !== 'unknown' && ['phone', 'idcard', 'email', 'ip', 'mac', 'uuid', 'bankcard'].includes(intent.kind)) {
+      const genMap: Record<string, string> = {
+        phone: 'phone', idcard: 'idCard', email: 'email', ip: 'ip',
+        mac: 'macAddress', uuid: 'uuid', bankcard: 'bankCard',
+      };
+      items.push({
+        id: `paste:copy:${intent.kind}`, kind: 'action', keepOpen: true,
+        title: `${PASTE_ACTION[intent.kind]}：${intent.preview}`, sub: `${intent.hint} · 点击复制`,
+        run: () => copy(text),
+      });
+      const genId = genMap[intent.kind];
+      if (genId) {
+        items.push({
+          id: `paste:data:${genId}`, kind: 'action',
+          title: `用测试数据生成${PASTE_KIND_LABEL[intent.kind]}`,
+          sub: `${intent.hint} · 打开测试数据并预选类型`,
+          run: () => { seedDataGenerator(genId as GeneratorId); onNavigate('dataGenerator'); },
+        });
+      }
     } else if (intent.kind === 'sql') {
       items.push({
         id: 'paste:sql', kind: 'action', title: PASTE_ACTION.sql, sub,
@@ -651,7 +700,3 @@ export function CommandPalette({
     </>
   );
 }
-
-
-
-
