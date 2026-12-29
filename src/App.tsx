@@ -60,6 +60,8 @@ const CodeToolsFromAudit = lazy(PAGE_LOADERS.codeAudit);
 
 function App() {
   const isLocked = useStore(s => s.isLocked);
+  /** 启动鉴权（含启动免密）检查完成前不渲染登录页，避免免密启动时闪一下密码页 */
+  const [authBootDone, setAuthBootDone] = useState(false);
   const isSetup = useStore(s => s.isSetup);
   const setLocked = useStore(s => s.setLocked);
   const setMasterPassword = useStore(s => s.setMasterPassword);
@@ -463,9 +465,21 @@ function App() {
 
   // Check auth state on mount & apply theme
   useEffect(() => {
+    let alive = true;
     (async () => {
+      // 先并行读设置并套用主题 / 强调色 / 密度：启动层与后续界面都不会先用默认深色主题闪一下
+      const prefsPromise = (async () => {
+        try { return await window.electronAPI.settingsGet(); } catch { return null; }
+      })();
+      void prefsPromise.then(prefs => {
+        if (!alive || !prefs) return;
+        applyTheme(prefs.theme);
+        applyAccent(prefs.accent);
+        applyDensity(prefs.density);
+      });
       try {
         const setup = await window.electronAPI.authIsSetup();
+        if (!alive) return;
         setIsSetup(setup);
         if (!setup) {
           setLocked(true);
@@ -481,6 +495,7 @@ function App() {
            */
           try {
             const status = await window.electronAPI.authAutoUnlockStatus();
+            if (!alive) return;
             /*
              * 需求①（契约 ①-02 / AC-AL-08）：`auth:auto-unlock-status` 的两处调用点之一就在这里
              * （另一处是 AutoUnlockCard 开关变更后）。读到就立刻写进共享 store —— **在解锁之前**写，
@@ -493,6 +508,7 @@ function App() {
             }
             if (status.success && status.data && status.data.enabled) {
               const auto = await window.electronAPI.authAutoUnlock();
+              if (!alive) return;
               const data = auto.success ? auto.data : undefined;
               noteAutoUnlockResult(data?.reasonCode ?? null);
               if (data && data.unlocked && data.vault) {
@@ -507,20 +523,17 @@ function App() {
           } catch {
             // 自动解锁这一段任何异常都不阻断启动：静默落回登录页（不弹错误框）
             noteAutoUnlockResult(null);
-            setLocked(true);
+            if (alive) setLocked(true);
           }
         }
-        const prefs = await window.electronAPI.settingsGet();
-        if (prefs) {
-          setSettings(prefs);
-          applyTheme(prefs.theme);
-          applyAccent(prefs.accent);
-          applyDensity(prefs.density);
-        }
       } catch {
-        setLocked(true);
+        if (alive) setLocked(true);
       }
+      const prefs = await prefsPromise;
+      if (alive && prefs) setSettings(prefs);
+      if (alive) setAuthBootDone(true);
     })();
+    return () => { alive = false; };
   }, [applyUnlockedState, setLocked, setIsSetup, setSettings]);
 
   // Apply theme on change (支持 dark / light / system)
@@ -656,6 +669,16 @@ function App() {
     });
     return () => { try { off(); } catch { /* 忽略 */ } };
   }, []);
+
+  // 启动鉴权完成前只显示中性启动层：绝不在免密启动过程中先渲染密码登录页
+  if (!authBootDone) {
+    return (
+      <div className="boot-splash" data-boot-splash="1" role="status" aria-label="正在启动">
+        <BackgroundLayer />
+        <span className="boot-splash-spinner" aria-hidden />
+      </div>
+    );
+  }
 
   // If locked or not set up, show login
   if (isLocked) {
@@ -833,7 +856,6 @@ function App() {
 }
 
 export default App;
-
 
 
 

@@ -1275,13 +1275,14 @@ let quickNoteWin = null;
 
 function createQuickNoteWindow() {
   quickNoteWin = new BrowserWindow({
-    width: 520,
-    height: 340,
-    minWidth: 380,
-    minHeight: 240,
+    width: 540,
+    height: 380,
+    minWidth: 420,
+    minHeight: 340,
     frame: false,
     transparent: true,
-    hasShadow: true,
+    // 与快速搜索小窗一致：原生透明窗阴影是方形的，圆角卡片阴影全部交给 CSS（窗口四周留透明 padding）
+    hasShadow: false,
     alwaysOnTop: true,
     skipTaskbar: true,
     maximizable: false,

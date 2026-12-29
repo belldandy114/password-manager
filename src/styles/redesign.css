@@ -12563,3 +12563,75 @@ html.palette-root .cmdk-syntax {
 .set-main .set-fold-body .setting-row:last-child { border-bottom: 0; }
 .set-main .settings-section > h3 { scroll-margin-top: 16px; }
 .set-main .settings-section > h3.set-anchor-hit { color: var(--accent); }
+
+/* ----------------------------------------------------------------------------
+ * 启动层：启动免密检查完成前只显示中性加载动画，不先闪出密码登录页
+ * -------------------------------------------------------------------------- */
+.boot-splash {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--bg-primary);
+}
+.boot-splash-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-top-color: var(--accent);
+  animation: boot-splash-spin 0.8s linear infinite;
+}
+@keyframes boot-splash-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .boot-splash-spinner { animation: none; }
+}
+
+/* ----------------------------------------------------------------------------
+ * 随手记小窗（?window=quicknote）：与快速搜索小窗同款圆角卡片 + 完整落在窗口内的柔和阴影
+ * -------------------------------------------------------------------------- */
+html.qn-window .qn-root {
+  gap: 0;
+  padding: 26px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+html.qn-window .qn-root .qn-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 64%, transparent);
+  border-radius: 20px;
+  background: var(--glass-overlay);
+  backdrop-filter: blur(var(--glass-blur-overlay)) saturate(var(--glass-saturate));
+  box-shadow:
+    0 6px 18px color-mix(in srgb, var(--shadow-ink) 20%, transparent),
+    0 2px 6px color-mix(in srgb, var(--shadow-ink) 10%, transparent);
+  overflow: hidden;
+}
+html.qn-window .qn-card .qn-head {
+  padding: 0 0 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--pm-line) 70%, transparent);
+}
+html.qn-window .qn-card .qn-input,
+html.qn-window .qn-card .qn-text {
+  border-radius: 12px;
+  border-color: color-mix(in srgb, var(--pm-line) 80%, transparent);
+  background: var(--glass-input);
+}
+html.qn-window .qn-card .qn-input:focus,
+html.qn-window .qn-card .qn-text:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  outline: none;
+}
+html.qn-window .qn-card .qn-x { border-radius: 999px; }

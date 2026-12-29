@@ -134,6 +134,7 @@ export function QuickNoteApp() {
 
   return (
     <div className="qn-root" onKeyDown={onKeyDown}>
+      <div className="qn-card">
       <div className="qn-head">
         <span className="qn-dot" aria-hidden />
         <span className="qn-title">随手记</span>
@@ -163,6 +164,7 @@ export function QuickNoteApp() {
         <button className="btn btn-primary btn-sm" onClick={() => void save()} disabled={saving}>
           {saving ? '保存中…' : '保存'}
         </button>
+      </div>
       </div>
     </div>
   );
