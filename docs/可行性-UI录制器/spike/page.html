@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>录制实证页</title></head>
+<body>
+  <h1>录制实证页</h1>
+
+  <!-- 1. 有 data-testid，应排第一优先 -->
+  <button data-testid="login-btn" id="login">登录</button>
+
+  <!-- 2. 只有 aria-label，应走 role+可访问名 -->
+  <input id="user" aria-label="用户名" placeholder="用户名">
+
+  <!-- 3. 纯文本链接 -->
+  <a href="#detail">查看详情</a>
+
+  <!-- 4. 常见卡片结构 -->
+  <div class="card"><span class="card-title">标题文字</span></div>
+
+  <!-- 5. 故意造两个同文本元素：用来验证「唯一性校验」能抓到 count>1 -->
+  <div id="dup1">重复按钮</div>
+  <div id="dup2">重复按钮</div>
+</body>
+</html>

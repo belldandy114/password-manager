@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { IconHome2 } from '@tabler/icons-react';
-import type { EnvEntry, Note, PasswordEntry, WorkspaceKey } from '../types';
+import type { EnvEntry, WorkspaceKey } from '../types';
 import { useStore } from '../store/useStore';
 import { useZentaoStore } from '../store/zentaoStore';
 import { useEnvProbeStore, formatAt } from '../store/envProbeStore';
@@ -211,17 +211,6 @@ export function Home() {
   const entries = useStore(s => s.entries);
 
   const [envs, setEnvs] = useState<EnvEntry[]>([]);
-  /** 用例库最近打开（localStorage，只存相对路径，不复制文件内容） */
-  const [recentCases, setRecentCases] = useState<{ rel: string; name: string; at: number }[]>([]);
-  useEffect(() => {
-    try {
-      const list = JSON.parse(localStorage.getItem('pm.cases.recent') || '[]');
-      if (Array.isArray(list)) {
-        setRecentCases(list.filter((x: { rel?: string; name?: string }) => x && x.rel && x.name));
-      }
-    } catch { /* 坏数据就当没有 */ }
-  }, []);
-  const [notes, setNotes] = useState<Note[]>([]);
   const [regSets, setRegSets] = useState<RegressionSet[]>([]);
   const [regRuns, setRegRuns] = useState<RegressionRun[]>([]);
   const [backup, setBackup] = useState<{ at: string; count: number }>({ at: '', count: 0 });
@@ -230,15 +219,13 @@ export function Home() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [envList, noteList, sets, runs, bk] = await Promise.all([
+    const [envList, sets, runs, bk] = await Promise.all([
       safeWsGet<EnvEntry>('environments'),
-      safeWsGet<Note>('notes'),
       safeWsGet<RegressionSet>('regressionSets'),
       safeWsGet<RegressionRun>('regressionRuns'),
       safeBackupList(),
     ]);
     setEnvs(envList);
-    setNotes(noteList);
     setRegSets(sets);
     setRegRuns(runs);
     setBackup(bk);
@@ -342,41 +329,6 @@ export function Home() {
   const backupDays = (manualBackupAt || backup.at) ? daysSince(manualBackupAt || backup.at) : null;
   const backupStale = backupDays !== null && backupDays > 3;
 
-  /* ---------- 5. 笔记 ---------- */
-  const realNotes = useMemo(
-    // 周报片段（kind='weekly'）不是笔记，别混进「今天记了什么」
-    () => notes.filter(n => n && String(n.kind || '') !== 'weekly'),
-    [notes],
-  );
-  const todayNotes = useMemo(() => realNotes
-    .filter(n => {
-      const t = Date.parse(String(n.updatedAt || ''));
-      return Number.isFinite(t) && localDay(new Date(t)) === today;
-    })
-    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))),
-  [realNotes, today]);
-
-  /** 最近笔记（不限今天）：右栏「最近记录」用，避免今天没记就一片空白 */
-  const recentNotes = useMemo(() => realNotes
-    .slice()
-    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
-    .slice(0, 4),
-  [realNotes]);
-
-  /* ---------- 6. 密码库概览 ---------- */
-  const vaultStats = useMemo(() => {
-    const list = (entries || []) as PasswordEntry[];
-    const fav = list.filter(e => e.favorite).length;
-    const withTotp = list.filter(e => e.totpSecret).length;
-    const withAttach = list.filter(e => (e.attachments || []).length > 0).length;
-    // 密码超过 180 天没改（与 SecurityAudit 同口径）
-    const stale = list.filter(e => {
-      const t = Date.parse(String(e.passwordUpdatedAt || e.updatedAt || ''));
-      return Number.isFinite(t) && Date.now() - t > 180 * DAY;
-    }).length;
-    return { total: list.length, fav, withTotp, withAttach, stale };
-  }, [entries]);
-
   /** 最近改动的条目（左栏「最近改动」用）：按 updatedAt 倒序取 5 条 */
   const recentEntries = useMemo(() => (entries || [])
     .slice()
@@ -384,8 +336,7 @@ export function Home() {
     .slice(0, 5),
   [entries]);
 
-  const nothingToday = bugStats.total === 0 && downEnvs.length === 0
-    && failedSets.length === 0 && todayNotes.length === 0;
+  const nothingToday = bugStats.total === 0 && downEnvs.length === 0 && failedSets.length === 0;
 
   /* ---------- 空态收敛（1.30.1） ----------
    * 三张「待办」面板同时为空时合并成一块紧凑空态，判定条件就是下面这一行：
@@ -393,8 +344,8 @@ export function Home() {
    * 任何一条有内容 → 三张面板按原样渲染（各自的清单、页脚时间、跳转都不变）。
    */
   const todoAllEmpty = bugList.length === 0 && downEnvs.length === 0 && failedSets.length === 0;
-  /** 整板都空（连密码库条目和笔记都没有）：左栏「最近改动」、右栏「最近记录」也只剩一行空提示，一起收进合并空态 */
-  const boardAllEmpty = todoAllEmpty && recentEntries.length === 0 && realNotes.length === 0;
+  /** 整板都空（连密码库条目也没有）：合并空态文案点明「还没开始」 */
+  const boardAllEmpty = todoAllEmpty && recentEntries.length === 0;
   /** 首页顶部概览条：一句结论 + 数字摘要 + 最常用入口，避免一上来就是一排同权重面板 */
   const heroPending = bugStats.total + downEnvs.length + failedSets.length + (backupStale ? 1 : 0);
   const heroTitle = heroPending > 0
@@ -416,14 +367,14 @@ export function Home() {
     : null;
 
   return (
-    <div className="content-area">
+    <div className="content-area home-page">
       <Page>
         <PageHead
           icon={<IconHome2 size={16} stroke={1.8} />}
           title="工作台"
           desc={nothingToday
             ? '今天没有需要立刻处理的事，可以安心做手头的活'
-            : '一屏看完今天要处理的事：缺陷、环境、回归、备份、笔记'}
+            : '一屏看完今天要处理的事：缺陷、环境、回归、备份'}
           tools={
             <button className="btn btn-secondary btn-sm" onClick={() => setReloadAt(Date.now())} disabled={loading}>
               <Icons.refresh size={13} /> {loading ? '汇总中…' : '刷新'}
@@ -685,91 +636,6 @@ export function Home() {
               )}
             </Panel>
 
-            {/* ---- 密码库 ---- */}
-            <Panel
-              icon={<Icons.key size={14} />}
-              title="密码库"
-              action={<button className="home-link" onClick={() => go('passwordManager')}>去网址管理</button>}
-            >
-              <div className="home-stats is-3">
-                <div className="home-stat">
-                  <b>{vaultStats.total}</b>
-                  <i>条目</i>
-                </div>
-                <div className="home-stat">
-                  <b>{vaultStats.fav}</b>
-                  <i>收藏</i>
-                </div>
-                <div className="home-stat">
-                  <b className={vaultStats.stale > 0 ? 'is-warn' : ''}>{vaultStats.stale}</b>
-                  <i>超 180 天未改</i>
-                </div>
-              </div>
-              <div className="home-chips">
-                {vaultStats.withTotp > 0 && <span className="home-chip">两步验证 {vaultStats.withTotp}</span>}
-                {vaultStats.withAttach > 0 && <span className="home-chip">带附件 {vaultStats.withAttach}</span>}
-                {vaultStats.withTotp === 0 && vaultStats.withAttach === 0 && (
-                  <span className="home-chip is-mute">还没有配置两步验证或附件</span>
-                )}
-              </div>
-            </Panel>
-
-            {/* ---- 今日笔记 / 最近记录 ----
-                 1.30.1：整板都空时（还没有任何笔记）这张面板也只剩一行空态，
-                 与左栏合并空态重复，收起来 —— 「笔记」入口留在合并空态里。 */}
-            {!boardAllEmpty && (
-              <Panel
-                icon={<Icons.note size={14} />}
-                title={todayNotes.length > 0 ? '今日笔记' : '最近记录'}
-                badge={todayNotes.length > 0 ? <Pill tone="info">{todayNotes.length} 篇</Pill> : undefined}
-                action={todayNotes.length > 0
-                  ? <button className="home-link" onClick={() => go('notes')}>去笔记</button>
-                  : undefined}
-              >
-                {(todayNotes.length > 0 ? todayNotes : recentNotes).length === 0 ? (
-                  <Empty
-                    text="还没有笔记 —— 踩到的坑随手记一条，周报就不用回忆了"
-                    action={<button className="btn btn-ghost btn-sm" onClick={() => go('notes')}>记一条</button>}
-                  />
-                ) : (
-                  <div className="home-items">
-                    {(todayNotes.length > 0 ? todayNotes : recentNotes).slice(0, 4).map(n => (
-                      <Row
-                        key={n.id}
-                        onClick={() => go('notes')}
-                        main={n.title || '（未命名笔记）'}
-                        meta={formatRecent(n.updatedAt)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </Panel>
-            )}
-
-            {/* ---- 最近用例（用例库打开过的文件，localStorage 里只存相对路径） ---- */}
-            {recentCases.length > 0 && (
-              <Panel
-                icon={<Icons.folder size={14} />}
-                title="最近用例"
-                action={<button className="home-link" onClick={() => go('cases')}>去用例库</button>}
-              >
-                <div className="home-items">
-                  {recentCases.slice(0, 5).map(c => (
-                    <Row
-                      key={c.rel}
-                      onClick={() => {
-                        useStore.getState().openCase(c.rel);
-                        go('cases');
-                      }}
-                      main={c.name}
-                      sub={c.rel.split('/').slice(0, -1).join(' / ') || '用例库根目录'}
-                      meta={formatRecent(new Date(c.at).toISOString())}
-                    />
-                  ))}
-                </div>
-              </Panel>
-            )}
-
             {/* ---- 快捷入口 ---- */}
             <Panel icon={<Icons.tool size={14} />} title="快捷入口">
               <div className="home-shortcuts">
@@ -797,7 +663,3 @@ export function Home() {
     </div>
   );
 }
-
-
-
-
