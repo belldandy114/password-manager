@@ -1007,9 +1007,26 @@ export function PerfTest() {
               role="tabpanel"
               id={`perf-panel-${rightTab}`}
               aria-labelledby={`perf-tab-${rightTab}`}
+              className={rightTab === 'run' && result ? 'perf-run-finished' : undefined}
             >
               {rightTab === 'run' ? (
                 <>
+                  {/* 2026-12-30：运行完成后结果优先排在控制台之前，不用往下滚半屏才看到结论与指标；
+                      运行中 result 为空，控制台自然排第一、实时日志照常可见。 */}
+                  {result && (
+                    <ResultPanel
+                      done={result}
+                      record={resultRec}
+                      recordState={resultRecState}
+                      jtlRows={jtlRows}
+                      jmxPath={jmxPath}
+                      outDir={outDir}
+                      onOpenPath={(p) => void openPath(p)}
+                      onRetryRecord={() => { void loadResultRecord(result.runId); }}
+                      onRefreshRecord={() => { void loadResultRecord(result.runId); setRecordsTick(t => t + 1); }}
+                      addToast={addToast}
+                    />
+                  )}
                   <div className="pnl perf-console">
                     <div className="pnl-head perf-console-head">
                       <span className="pnl-title">实时控制台</span>
@@ -1074,21 +1091,6 @@ export function PerfTest() {
                   </div>
 
                   {trialResult && <TrialPanel done={trialResult} />}
-
-                  {result && (
-                    <ResultPanel
-                      done={result}
-                      record={resultRec}
-                      recordState={resultRecState}
-                      jtlRows={jtlRows}
-                      jmxPath={jmxPath}
-                      outDir={outDir}
-                      onOpenPath={(p) => void openPath(p)}
-                      onRetryRecord={() => { void loadResultRecord(result.runId); }}
-                      onRefreshRecord={() => { void loadResultRecord(result.runId); setRecordsTick(t => t + 1); }}
-                      addToast={addToast}
-                    />
-                  )}
                 </>
               ) : rightTab === 'records' ? (
                 <RecordsTab

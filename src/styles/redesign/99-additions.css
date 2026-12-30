@@ -2612,3 +2612,42 @@ html[data-bg='image'] .notes-dirbar .notes-dirpath:hover {
 @media (prefers-reduced-motion: reduce) {
   .perf-page.perf-calm * { transition: none; }
 }
+
+/* ============================================================================
+ * 8) 2026-12-30 三处观感修复（按用户真机截图）
+ *    ① 工作台固定一屏在矮窗口下裁掉 hero 副标题并挤压面板 → 改自然滚动、不压缩
+ *    ② 运行记录表 9 列在右栏 636px 内挤成一团 → 操作列按钮不收缩、列宽紧凑、免横滚
+ *    ③ 运行完成后结果排在 440px 控制台之后要滚半屏 → 结果优先、控制台收矮
+ * ========================================================================== */
+div.content-area.home-page { overflow-y: auto; overflow-x: hidden; }
+div.home-page .pg { height: auto; min-height: 100%; overflow: visible; }
+div.home-page .home-hero { flex: 0 0 auto; }
+div.home-page .home-layout { flex: 1 0 auto; overflow: visible; }
+div.home-page .home-col-main,
+div.home-page .home-col-side { overflow: visible; }
+div.home-page .home-panel { flex: 0 0 auto; }
+
+/* 环境条两行各占一整行，避免 JMeter 与 Java 挤在同一行被同时截断 */
+.perf-page.perf-calm .perf-env-strip .perf-env-row.is-line { flex: 1 1 100%; }
+
+/* 运行记录表：9 列在 636px 右栏内完整显示，操作按钮两行排整齐不再压字 */
+.perf-page.perf-calm .perf-records-tbl { min-width: 0; }
+.perf-page.perf-calm .perf-records-tbl th,
+.perf-page.perf-calm .perf-records-tbl td { padding: 6px 7px; white-space: nowrap; }
+.perf-page.perf-calm .perf-records-tbl th:last-child,
+.perf-page.perf-calm .perf-records-tbl td:last-child { min-width: 196px; }
+.perf-page.perf-calm .perf-hist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: flex-start;
+}
+.perf-page.perf-calm .perf-hist-actions .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 2px 5px;
+  font-size: var(--fs-2xs);
+}
+
+/* 运行完成后：结果已在控制台上方，日志窗收矮，一屏就能看完结论与指标 */
+.perf-page.perf-calm .perf-run-finished .perf-log { height: 220px; }
