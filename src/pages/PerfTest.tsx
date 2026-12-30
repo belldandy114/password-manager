@@ -138,7 +138,7 @@ export function PerfTest() {
   const keepBottomRef = useRef(true);
 
   // 布局：右栏页签 + 左栏折叠
-  const [openEnv, setOpenEnv] = useState(true);
+  const [openEnv, setOpenEnv] = useState(false); // 2026-12-30：环境默认收起
   /** 2026-12-30：环境路径弹窗（自由填写 JMeter / Java 路径） */
   const [envDlg, setEnvDlg] = useState<'jmeter' | 'java' | null>(null);
   const [envPathDraft, setEnvPathDraft] = useState('');
@@ -174,12 +174,12 @@ export function PerfTest() {
     try { localStorage.setItem(`perf-jmx-bak-slot:${p}`, String(slot)); } catch { /* 隐私模式忽略 */ }
   };
 
-  /** 自动探测本机 JMeter / Java */
-  const detect = async () => {
+  /** 自动探测本机 JMeter / Java；首次进页面静默命中缓存，手动重探才提示 */
+  const detect = async (silent = false, force = false) => {
     setDetecting(true);
-    const r = await window.electronAPI.jmeterDetect();
+    const r = await window.electronAPI.jmeterDetect(force ? { force: true } : undefined);
     setDetecting(false);
-    if (!r.success || !r.data) { addToast(r.error || '探测失败', 'error'); return; }
+    if (!r.success || !r.data) { if (!silent) addToast(r.error || '探测失败', 'error'); return; }
     // M4-E：运行期返回的 extra 字段（t8 适配器加了 data.jmeter / data.warning / data.java.javaMajor；src/types 不在本任务 inScope，这里按扩展形状读）
     type DetectExtra = JmeterDetectInfo & {
       warning?: string;
@@ -196,7 +196,7 @@ export function PerfTest() {
       warning: String(data.warning || ''),
       javaMajor: Number(data.java && data.java.javaMajor) || 0,
     });
-    if (data.jmeterPath) addToast('已找到 JMeter', 'success');
+    if (data.jmeterPath && !silent) addToast('已找到 JMeter', 'success');
   };
 
   useEffect(() => {
@@ -211,7 +211,7 @@ export function PerfTest() {
         if (typeof d.data.saveResult === 'boolean') setSaveResult(d.data.saveResult);
         if (typeof d.data.saveLog === 'boolean') setSaveLog(d.data.saveLog);
       }
-      await detect();
+      await detect(true); // 首次进入静默探测（主进程按配置指纹缓存，不重复扫描、不弹 toast）
       const st = await window.electronAPI.jmeterStatus();
       if (st.success && st.data) setRunning(true);
     })();
@@ -397,7 +397,7 @@ export function PerfTest() {
       if (!r.success) { setEnvPathErr(r.error || '路径无效'); return; }
       setEnvDlg(null);
       addToast(envDlg === 'jmeter' ? 'JMeter 路径已保存' : 'JDK 路径已保存', 'success');
-      await detect();
+      await detect(true);
     } finally {
       setEnvPathBusy(false);
     }
@@ -407,6 +407,32 @@ export function PerfTest() {
     const r = await window.electronAPI.jmeterOpenGui();
     if (!r.success) { addToast(r.error || '启动失败', 'error'); return; }
     addToast('已启动 JMeter GUI', 'success');
+  };
+
+  /** 以系统 cmd 运行脚本：复用当前配置自动填全参数，打开独立 CMD 窗口执行 */
+  const runInCmd = async () => {
+    if (!jmeterPath) { addToast('请先选择 jmeter.bat', 'error'); return; }
+    if (!jmxPath) { addToast('请先选择 .jmx 脚本', 'error'); return; }
+    let dir = outDir;
+    if (!dir) {
+      const d = await window.electronAPI.jmxlibDefaultOut();
+      if (d.success && d.data) { dir = d.data.outDir; setOutDir(dir); }
+    }
+    if (!dir) { addToast('请先选择输出目录', 'error'); return; }
+    const jArgs = scriptParams.filter(p => p.value !== '').map(p => `-J${p.name}=${p.value}`);
+    const manual = extraArgs.trim() ? extraArgs.trim().split(/\s+/) : [];
+    const r = await window.electronAPI.jmeterRunCmd({
+      jmeterPath,
+      jmxPath,
+      mode,
+      outDir: dir,
+      threads: threads ? Number(threads) : undefined,
+      loops: loops ? Number(loops) : undefined,
+      extraArgs: [...manual, ...jArgs],
+      javaHome: javaInfo.ok && javaInfo.home ? javaInfo.home : undefined,
+    });
+    if (!r.success) { addToast(r.error || '启动系统 CMD 失败', 'error'); return; }
+    addToast('已在系统 CMD 运行脚本（参数已自动填好）', 'success');
   };
 
   /**
@@ -723,7 +749,7 @@ export function PerfTest() {
           desc="选脚本、配并发、启动本机 JMeter；右侧实时看日志、结果与历史"
           tools={
             <>
-              <button className="btn btn-secondary" onClick={detect} disabled={detecting || running}>
+              <button className="btn btn-secondary" onClick={() => void detect(false, true)} disabled={detecting || running}>
                 <Icons.refresh size={13} />
                 {detecting ? '探测中…' : '重新探测 JMeter'}
               </button>
@@ -733,6 +759,12 @@ export function PerfTest() {
                 disabled={!jmeterPath || running}
                 title={jmeterPath ? '单独打开 JMeter 图形界面，用于编辑脚本（不影响当前运行）' : '先在「环境」里配置 JMeter 路径'}
               >启动 JMeter GUI</button>
+              <button
+                className="btn btn-secondary"
+                onClick={() => void runInCmd()}
+                disabled={!jmeterPath || !jmxPath}
+                title="打开系统 CMD 窗口执行当前脚本，左侧配置的线程/循环/输出目录等参数自动填好"
+              >CMD 运行脚本</button>
               <button
                 className="btn btn-secondary"
                 onClick={() => void startTrial()}
@@ -1290,7 +1322,8 @@ function SideFold({
         <span className="pnl-title">{title}</span>
         {meta && <span className="perf-fold-meta">{meta}</span>}
       </div>
-      {open && <div className="pnl-body">{children}</div>}
+      {/* 收起时保留 DOM（hidden）以便诊断与回归读取文本，视觉与可访问性上完全折叠 */}
+      <div className="pnl-body" hidden={!open}>{children}</div>
     </div>
   );
 }

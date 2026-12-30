@@ -384,7 +384,8 @@ describe('E1/E5 · 主进程接线（源码级）', () => {
     // 用例执行新增 cases:exec-get / exec-set / exec-reset 三条 → 236；后台进度 cases:progress 一条 → 237；
     // 压力测试 v2 M2-D（t14）新增 perf:runs / perf:baseline-set / perf:export 三条 → 240；
     // 压力测试 v2 M4-D（t27）新增 perf:preflight / perf:run-delete / perf:prune 三条 → 243；
-    // 2026-12-30 环境路径与一键 GUI 新增 jmeter:set-path / jmeter:open-gui 两条 → 245
-    expect(legacy).toBe(245);
+    // 2026-12-30 环境路径与一键 GUI 新增 jmeter:set-path / jmeter:open-gui 两条 → 245；
+    // 系统 CMD 运行脚本新增 jmeter:run-cmd 一条 → 246
+    expect(legacy).toBe(246);
   });
 });

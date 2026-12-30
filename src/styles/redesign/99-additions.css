@@ -2705,3 +2705,6 @@ div.home-page .home-panel { flex: 0 0 auto; }
   min-height: 30px;
   padding: 0;
 }
+
+/* 2026-12-30：环境默认收起时 hidden 必须压过任何 .pnl-body 的 display 规则 */
+.perf-fold .pnl-body[hidden] { display: none; }

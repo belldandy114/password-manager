@@ -56,6 +56,10 @@ const {
   validateOutDir,
   validateJmeterPath,
   validateJavaHome,
+  buildJmeterArgs,
+  stamp,
+  pickJmeterLogPath,
+  canWriteDir,
 } = require('./jmeter-args');
 const { detectJava, detectJmeter } = require('./perf-env');
 const { createPerfRunner, inspectScript, preflight } = require('./perf-runner');
@@ -225,19 +229,41 @@ function perfAudit(line) {
   try { console.log(String(line)); } catch { /* 日志失败不影响业务 */ }
 }
 
+/** CMD 单参数引用（含空白或 cmd 元字符时加双引号，内部双引号翻倍） */
+function quoteCmdArg(s) {
+  const str = String(s == null ? '' : s);
+  return /[\s&|^<>()"]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+}
+
+/** 拼系统 cmd 命令行：.bat/.cmd 用 call 前缀，避免批处理后关闭 /K 会话 */
+function buildCmdRunCommand({ jmeterPath, args = [], isScript = false }) {
+  const exe = String(jmeterPath || '').trim();
+  if (!exe) throw new Error('缺少 JMeter 路径');
+  const parts = (Array.isArray(args) ? args : []).map(quoteCmdArg);
+  return `${isScript ? 'call ' : ''}${quoteCmdArg(exe)}${parts.length ? ' ' + parts.join(' ') : ''}`;
+}
+
 function registerJmeterIpc({ loadSettings, saveSettings, getWindow, dataDir }) {
   const histDir = dataDir || app.getPath('userData');
   const runner = createPerfRunner({ loadSettings, appVersion: app.getVersion(), dataDir: histDir });
+  /** 2026-12-30：环境探测结果缓存（按 settings 里的 JMeter/JDK 路径指纹失效；仅 force 才重扫） */
+  let detectCache = { key: '', data: null };
 
   /**
    * 探测：委托 perf-env.detectJmeter（设置 → PATH → 常见目录）。
    * 设置给了但无效 → 不回退（AC-23）：jmeterPath:''、from:'settings'、data.warning 非空，
    * 同时 data.jmeter 给出对象版完整结果（含 JmeterCandidate[]）。
+   * opts.force=true（手动「重新探测」）才绕过缓存重扫；首次进入页面走静默命中。
    */
-  ipcMain.handle('jmeter:detect', async () => {
+  ipcMain.handle('jmeter:detect', async (_event, opts = {}) => {
     const s = loadSettings() || {};
     const configured = String(s.jmeterPath || '').trim();
     const javaHome = String(s.javaHome || '').trim();
+    const cacheKey = `${configured}\0${javaHome}`;
+    const force = !!(opts && opts.force === true);
+    if (!force && detectCache.key === cacheKey && detectCache.data) {
+      return { success: true, data: { ...detectCache.data } };
+    }
     let probe = null;
     try {
       probe = await detectJmeter({ settingsJmeterPath: configured, settingsJavaHome: javaHome });
@@ -278,7 +304,8 @@ function registerJmeterIpc({ loadSettings, saveSettings, getWindow, dataDir }) {
 
     const data = { jmeterPath, from, java, candidates, jmeter };
     if (warning) data.warning = warning;
-    return { success: true, data };
+    detectCache = { key: cacheKey, data };
+    return { success: true, data: { ...data } };
   });
 
   /** 选 jmeter.bat（选完顺手存进设置） */
@@ -364,6 +391,82 @@ function registerJmeterIpc({ loadSettings, saveSettings, getWindow, dataDir }) {
       return { success: true, data: { path: exe } };
     } catch (e) {
       return { success: false, error: '启动 JMeter GUI 失败：' + (e && e.message || String(e)) };
+    }
+  });
+
+  /**
+   * 2026-12-30：以系统 CMD 运行脚本。复用 buildJmeterArgs 自动填全参数，
+   * 打开独立 cmd 窗口执行（/K 保留窗口方便看输出），不占用应用运行序号与 run.json。
+   */
+  ipcMain.handle('jmeter:run-cmd', async (_event, opts = {}) => {
+    if (process.platform !== 'win32') return { success: false, error: '「系统 CMD 运行」仅支持 Windows' };
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const s = loadSettings() || {};
+    const jmeterPath = String(o.jmeterPath || s.jmeterPath || '').trim();
+    const jmxPath = String(o.jmxPath || '').trim();
+    const outDir = String(o.outDir || '').trim();
+    const mode = o.mode === 'report' ? 'report' : 'log';
+    const vJm = validateJmeterPath(jmeterPath);
+    if (!vJm.ok) return { success: false, error: String(vJm.error || 'JMeter 路径无效') };
+    const vJmx = validateJmxPath(jmxPath);
+    if (!vJmx.ok) return { success: false, error: String(vJmx.error || 'JMX 脚本无效') };
+    const vOut = validateOutDir(outDir);
+    if (!vOut.ok) return { success: false, error: String(vOut.error || '输出目录无效') };
+
+    const st = stamp();
+    const absJmx = path.resolve(jmxPath);
+    const runDir = path.join(path.resolve(outDir), `cmd-${st}`);
+    try {
+      fs.mkdirSync(runDir, { recursive: true });
+    } catch (e) {
+      return { success: false, error: `无法创建 CMD 运行目录：${String((e && e.message) || e)}` };
+    }
+    const jtlPath = path.join(runDir, 'result.jtl');
+    const reportDir = mode === 'report' ? path.join(runDir, 'report') : '';
+    const lp = canWriteDir(runDir) ? pickJmeterLogPath(runDir, st) : { ok: false, path: '' };
+    let args;
+    try {
+      args = buildJmeterArgs({
+        jmxPath: absJmx,
+        jtlPath,
+        mode,
+        reportDir,
+        threads: o.threads || undefined,
+        loops: o.loops || undefined,
+        extraArgs: Array.isArray(o.extraArgs) ? o.extraArgs : undefined,
+        logPath: lp.ok ? lp.path : '',
+      });
+    } catch (e) {
+      return { success: false, error: `拼装 JMeter 参数失败：${String((e && e.message) || e)}` };
+    }
+    const isScript = /\.(bat|cmd)$/i.test(jmeterPath);
+    let cmdLine;
+    try {
+      cmdLine = buildCmdRunCommand({ jmeterPath, args, isScript });
+    } catch (e) {
+      return { success: false, error: String((e && e.message) || e) };
+    }
+    const env = Object.assign({}, process.env);
+    const javaHome = String(o.javaHome || s.javaHome || '').trim();
+    if (javaHome) {
+      const vJava = validateJavaHome(javaHome);
+      if (vJava.ok) { env.JAVA_HOME = vJava.home; env.JRE_HOME = vJava.home; }
+    }
+    try {
+      const { spawn } = require('child_process');
+      const child = spawn('cmd.exe', ['/K', cmdLine], {
+        cwd: path.dirname(absJmx),
+        env,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+      });
+      child.on('error', () => { /* 窗口内直接可见 */ });
+      child.unref();
+      perfAudit(`[perf] 系统 CMD 运行脚本 jmx=${path.basename(absJmx)} dir=${runDir}`);
+      return { success: true, data: { command: cmdLine, cwd: path.dirname(absJmx), runDir, jtlPath, reportDir } };
+    } catch (e) {
+      return { success: false, error: `启动系统 CMD 失败：${String((e && e.message) || e)}` };
     }
   });
 
@@ -1018,4 +1121,4 @@ function registerJmeterIpc({ loadSettings, saveSettings, getWindow, dataDir }) {
   });
 }
 
-module.exports = { registerJmeterIpc };
+module.exports = { registerJmeterIpc, buildCmdRunCommand, quoteCmdArg };

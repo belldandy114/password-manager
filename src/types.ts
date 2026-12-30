@@ -2359,7 +2359,7 @@ export interface ElectronAPI {
       error?: string;
     }>;
   // JMeter（非 GUI 运行）
-  jmeterDetect: () => Promise<{ success: boolean; data?: JmeterDetectInfo; error?: string }>;
+  jmeterDetect: (opts?: { force?: boolean }) => Promise<{ success: boolean; data?: JmeterDetectInfo; error?: string }>;
   jmeterPickExe: () => Promise<{ success: boolean; data?: { jmeterPath: string }; error?: string; canceled?: boolean }>;
   jmeterPickScript: () => Promise<{ success: boolean; data?: { jmxPath: string; name: string }; error?: string; canceled?: boolean }>;
   jmeterPickJavaHome: () => Promise<{ success: boolean; data?: { javaHome: string; version: string }; error?: string; canceled?: boolean }>;
@@ -2407,6 +2407,16 @@ export interface ElectronAPI {
     /** M1 可选：机器码（E_BUSY / E_VALIDATE / E_ENV_NO_JAVA / E_PREFLIGHT / E_SEQ / E_PERSIST / E_SPAWN …） */
     code?: string;
   }>;
+  jmeterRunCmd: (opts: {
+    jmeterPath?: string;
+    jmxPath: string;
+    mode?: 'log' | 'report';
+    outDir?: string;
+    threads?: number;
+    loops?: number;
+    extraArgs?: string[];
+    javaHome?: string;
+  }) => Promise<{ success: boolean; data?: { command: string; cwd: string; runDir: string; jtlPath: string; reportDir: string }; error?: string }>;
   jmeterStop: () => Promise<{ success: boolean; error?: string }>;
   jmeterStatus: () => Promise<{
     success: boolean;

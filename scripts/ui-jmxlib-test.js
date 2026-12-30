@@ -183,7 +183,9 @@ const JMX = `<?xml version="1.0" encoding="UTF-8"?>
   const rootShown = await ev(`Array.from(document.querySelectorAll('.jmxlib-row .jmxlib-name')).map(e => e.textContent)`);
   check('导入到根目录的脚本能在列表里看到', Array.isArray(rootShown) && rootShown.some(n => n.includes('根目录脚本')), rootShown);
 
-  // 环境两行都必须是单行（value 与按钮同一行）
+  // 环境默认收起：先展开测真实几何，两行都必须是单行（value 与按钮同一行）
+  await ev(`(() => { const h = document.querySelector('.perf-env-strip .perf-fold-head'); if (h && h.getAttribute('aria-expanded') !== 'true') h.click(); return true; })()`);
+  await sleep(300);
   const envRows = await ev(`Array.from(document.querySelectorAll('.perf-env-row')).map(r => ({ h: Math.round(r.getBoundingClientRect().height), display: getComputedStyle(r).display, value: r.querySelector('.perf-env-value')?.getBoundingClientRect().top, btn: r.querySelector('button')?.getBoundingClientRect().top }))`);
   check('环境每行都是单行（高度 < 44 且值/按钮同一行）', Array.isArray(envRows) && envRows.length >= 2 && envRows.every(r => r.h < 44 && Math.abs((r.value || 0) - (r.btn || 0)) < 12), envRows);
 

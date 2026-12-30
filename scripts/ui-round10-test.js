@@ -1058,7 +1058,8 @@ setTimeout(() => { process.stdout.write('done\\n'); process.exit(0); }, 30000);
 
   /* ================= 9. M4-E：保存开关 / 预检 / 试跑 / 导出 summary / 删除 + 清理 / 环境区 ================= */
 
-  // 9a) 环境区：当前使用路径（来源 手动/自动）+ JMeter 版本 + Java 来源/javaMajor（单行 ellipsis；jmxlib 另测几何）
+  // 9a) 环境区：默认收起，先展开再断言当前使用路径（来源 手动/自动）+ JMeter 版本 + Java 来源/javaMajor
+  await ev(`(() => { const h = document.querySelector('.perf-env-strip .perf-fold-head'); if (h && h.getAttribute('aria-expanded') !== 'true') h.click(); return true; })()`);
   const envWait = await waitUntil(async () => await ev(`(() => {
     const a = document.querySelector('[data-el="perf-env-jmeter"]');
     return !!a && /当前使用：/.test(a.textContent || '');

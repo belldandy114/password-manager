@@ -379,7 +379,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   browserOpen: (data) => ipcRenderer.invoke('browser:open', data),
 
   // JMeter（非 GUI 运行）
-  jmeterDetect: () => ipcRenderer.invoke('jmeter:detect'),
+  jmeterDetect: (opts) => ipcRenderer.invoke('jmeter:detect', opts),
   jmeterPickExe: () => ipcRenderer.invoke('jmeter:pick-exe'),
   jmeterPickScript: () => ipcRenderer.invoke('jmeter:pick-script'),
   jmeterPickJavaHome: () => ipcRenderer.invoke('jmeter:pick-java-home'),
@@ -399,6 +399,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   jmeterDefaults: () => ipcRenderer.invoke('jmeter:defaults'),
   jmeterRemember: (patch) => ipcRenderer.invoke('jmeter:remember', patch),
   jmeterRun: (opts) => ipcRenderer.invoke('jmeter:run', opts),
+  jmeterRunCmd: (opts) => ipcRenderer.invoke('jmeter:run-cmd', opts),
   jmeterStop: () => ipcRenderer.invoke('jmeter:stop'),
   jmeterStatus: () => ipcRenderer.invoke('jmeter:status'),
   jmeterOpenPath: (p) => ipcRenderer.invoke('jmeter:open-path', p),

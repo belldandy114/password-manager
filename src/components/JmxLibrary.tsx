@@ -237,14 +237,7 @@ export function JmxLibrary({ onPick, refreshKey = 0 }: Props) {
     <div className="jmxlib">
       <div className="jmxlib-bar">
         <SearchBox value={query} onChange={setQuery} placeholder="搜索脚本名" />
-        {/* 2026-12-30：工具栏只保留 icon，名称放 title 悬浮显示（读屏与自动化也读 title） */}
-        <button
-          type="button"
-          className="ibtn jmxlib-icon-btn"
-          onClick={() => setDlg({ kind: 'new-script', value: '', form: { url: '', method: 'GET', threads: '10', loops: '1', preset: 'custom', rampUpSec: '1', syncTimer: false } })}
-          title="新建脚本"
-          aria-label="新建脚本"
-        ><Icons.plus size={15} /></button>
+        {/* 2026-12-30：工具栏只保留 icon，名称放 title 悬浮显示；「新建脚本」按钮已按用户要求移除 */}
         <button
           type="button"
           className="ibtn jmxlib-icon-btn"
