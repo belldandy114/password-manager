@@ -2113,16 +2113,17 @@ html[data-bg='image'] .notes-dirbar .notes-dirpath:hover {
 @media (max-width: 1280px) {
   .perf-page .perf-split { grid-template-columns: minmax(0, 1fr); }
 }
+/* 2026-12-30：搜索框 + 4 个纯 icon 按钮同一行显示 */
 .perf-page .perf-side .jmxlib-bar {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: nowrap;
   gap: 6px;
   align-items: center;
 }
 .perf-page .perf-side .jmxlib-bar .search {
-  grid-column: 1 / -1;
+  flex: 1 1 110px;
   min-width: 0;
-  width: 100%;
+  width: auto;
 }
 .perf-page .perf-side .jmxlib-bar .search input {
   width: 100%;
@@ -2364,7 +2365,8 @@ html[data-bg='image'] .notes-dirbar .notes-dirpath:hover {
   padding: 2px 0 6px;
 }
 .perf-page.perf-calm .perf-env-strip .perf-env {
-  gap: 8px 28px;
+  flex-wrap: nowrap;
+  gap: 8px 16px;
 }
 .perf-page.perf-calm .perf-env-strip .perf-env-row.is-line {
   gap: 10px;
@@ -2627,8 +2629,6 @@ div.home-page .home-col-main,
 div.home-page .home-col-side { overflow: visible; }
 div.home-page .home-panel { flex: 0 0 auto; }
 
-/* 环境条两行各占一整行，避免 JMeter 与 Java 挤在同一行被同时截断 */
-.perf-page.perf-calm .perf-env-strip .perf-env-row.is-line { flex: 1 1 100%; }
 
 /* 运行记录表：9 列在 636px 右栏内完整显示，操作按钮两行排整齐不再压字 */
 .perf-page.perf-calm .perf-records-tbl { min-width: 0; }
@@ -2695,11 +2695,13 @@ div.home-page .home-panel { flex: 0 0 auto; }
   overflow-wrap: anywhere;
 }
 
+/* 脚本库工具栏：4 个纯 icon 按钮尺寸（工具栏本身已在上方改为 flex 一行） */
 .perf-page .jmxlib-bar .jmxlib-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 100%;
+  flex: 0 0 auto;
+  width: 32px;
   min-height: 30px;
   padding: 0;
 }
