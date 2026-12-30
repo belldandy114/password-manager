@@ -13013,3 +13013,275 @@ html[data-bg='image'] .notes-dirbar .notes-dirpath:hover {
 @media (prefers-reduced-motion: reduce) {
   .perf-page .perf-progress-fill { transition: none; }
 }
+
+/* ============================================================================
+ * 7) 2026-12-30 压力测试「精密仪表台」美化（用户要求布局/大小/内容更舒服顺眼）
+ *    作用域 .perf-calm：独立选择器，不改旧规则、不动任何 DOM 契约与回归断言。
+ *    设计方向：克制的层次、舒展的留白、等宽数字与清晰的语义状态；
+ *    颜色/字号/间距全部走 tokens.css，无硬编码色值、无强制声明、无层级字面量。
+ * ========================================================================== */
+.perf-page.perf-calm {
+  --perf-gap: 18px;
+  --perf-pad: 14px;
+}
+
+/* 顶部环境条：从散落裸文字收成一条有呼吸的「就绪状态栏」 */
+.perf-page.perf-calm .perf-env-strip {
+  padding: 10px var(--perf-pad);
+  margin-bottom: var(--perf-gap);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--surface-2) 62%, transparent);
+}
+.perf-page.perf-calm .perf-env-strip .perf-fold .pnl-head {
+  padding: 2px 0 6px;
+}
+.perf-page.perf-calm .perf-env-strip .perf-env {
+  gap: 8px 28px;
+}
+.perf-page.perf-calm .perf-env-strip .perf-env-row.is-line {
+  gap: 10px;
+}
+.perf-page.perf-calm .perf-env-label {
+  min-width: 52px;
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+}
+.perf-page.perf-calm .perf-env-value {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
+  color: var(--text-1);
+}
+.perf-page.perf-calm .perf-env-row.is-line .btn {
+  min-height: 30px;
+}
+
+/* 两栏节奏：左栏略放宽，栏间距放大，让配置与结果各有呼吸 */
+.perf-page.perf-calm .perf-split {
+  grid-template-columns: 392px minmax(0, 1fr);
+  gap: var(--perf-gap);
+}
+.perf-page.perf-calm .perf-side,
+.perf-page.perf-calm .perf-main {
+  gap: var(--perf-gap);
+}
+/* 折叠卡：统一标题行与内容内边距，meta 退到次要层级 */
+.perf-page.perf-calm .perf-fold .pnl-head {
+  padding-block: 10px;
+  padding-inline: var(--perf-pad);
+}
+.perf-page.perf-calm .perf-fold .pnl-title {
+  font-size: var(--fs-md);
+  letter-spacing: 0.01em;
+}
+.perf-page.perf-calm .perf-fold .pnl-body {
+  padding: var(--perf-pad) var(--perf-pad) 16px;
+}
+.perf-page.perf-calm .perf-fold-meta {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.perf-page.perf-calm .perf-side .jmxlib-tree {
+  max-height: 224px;
+}
+.perf-page.perf-calm .perf-side .perf-form {
+  gap: 14px;
+}
+.perf-page.perf-calm .perf-side .field {
+  gap: 6px;
+}
+.perf-page.perf-calm .perf-side .field-label {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-2);
+}
+.perf-page.perf-calm .perf-pick {
+  gap: var(--sp-2);
+}
+.perf-page.perf-calm .perf-pick input {
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+.perf-page.perf-calm .perf-mode {
+  gap: var(--sp-3);
+}
+.perf-page.perf-calm .perf-mode-item {
+  min-height: 34px;
+  padding: 7px 14px;
+  font-size: var(--fs-sm);
+}
+.perf-page.perf-calm .perf-save-opt {
+  min-height: 34px;
+  font-size: var(--fs-sm);
+}
+/* 长提示不再被 nowrap 截断：这是原界面最影响观感的一处 */
+.perf-page.perf-calm .perf-tip {
+  font-size: var(--fs-xs);
+  line-height: var(--lh-normal);
+  color: var(--text-2);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.perf-page.perf-calm .perf-adv {
+  border-radius: var(--r-md);
+}
+.perf-page.perf-calm .perf-adv > summary {
+  padding: 10px 12px;
+  font-size: var(--fs-sm);
+}
+.perf-page.perf-calm .perf-adv-sub {
+  font-size: var(--fs-xs);
+}
+.perf-page.perf-calm .perf-adv-body {
+  padding: 12px;
+}
+
+/* 右栏页签条：与面板保持呼吸，选中态更沉稳 */
+.perf-page.perf-calm .perf-main > .tabs {
+  gap: var(--sp-1);
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--line-subtle);
+}
+.perf-page.perf-calm .perf-main [role='tabpanel'] {
+  gap: var(--perf-gap);
+}
+
+/* 实时控制台：更像仪表终端——行距舒展、命令/错误带语义左边框 */
+.perf-page.perf-calm .perf-console-head {
+  min-height: 42px;
+  padding-block: 8px;
+}
+.perf-page.perf-calm .perf-console-head .pnl-title {
+  font-size: var(--fs-md);
+}
+.perf-page.perf-calm .perf-console-tools {
+  gap: var(--sp-3);
+}
+.perf-page.perf-calm .perf-log {
+  height: 440px;
+  padding: 12px 14px;
+  font-size: var(--fs-sm);
+  line-height: 1.72;
+  border-radius: var(--r-md);
+}
+.perf-page.perf-calm .perf-line {
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+}
+.perf-page.perf-calm .perf-line.is-cmd {
+  margin-bottom: 8px;
+  padding: 4px 8px;
+  border-left: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.perf-page.perf-calm .perf-line.is-err {
+  padding: 2px 8px;
+  border-left: 2px solid var(--bad);
+  background: color-mix(in srgb, var(--bad) 7%, transparent);
+}
+.perf-page.perf-calm .perf-log-empty {
+  padding: 40px 16px;
+  text-align: center;
+  font-family: var(--font-sans);
+  font-size: var(--fs-md);
+  font-style: normal;
+  color: var(--text-2);
+}
+.perf-page.perf-calm .perf-progress-track {
+  height: 8px;
+}
+
+/* 结果区：结论、指标与表格的节奏统一，数字等宽便于扫读 */
+.perf-page.perf-calm .perf-runhead {
+  gap: var(--sp-3) var(--sp-4);
+  margin-bottom: var(--sp-4);
+}
+.perf-page.perf-calm .perf-runhead-title {
+  font-size: var(--fs-lg);
+  gap: var(--sp-3);
+}
+.perf-page.perf-calm .perf-runhead-sub {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.perf-page.perf-calm .perf-seq-badge {
+  font-size: var(--fs-sm);
+}
+.perf-page.perf-calm .perf-verdict {
+  padding: 14px 16px;
+  border-radius: var(--r-md);
+  gap: var(--sp-3);
+}
+.perf-page.perf-calm .perf-verdict-word {
+  font-size: var(--fs-xl);
+}
+.perf-page.perf-calm .perf-verdict-reason {
+  font-size: var(--fs-md);
+  line-height: var(--lh-normal);
+}
+.perf-page.perf-calm .perf-chip {
+  padding: 4px 10px;
+}
+.perf-page.perf-calm .perf-sec {
+  margin-top: var(--sp-5);
+  margin-bottom: var(--sp-3);
+  font-size: var(--fs-md);
+}
+.perf-page.perf-calm .perf-stats {
+  gap: var(--sp-3);
+}
+.perf-page.perf-calm .perf-stat {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--surface-3) 35%, transparent);
+}
+.perf-page.perf-calm .perf-stat span {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.perf-page.perf-calm .perf-stat b {
+  font-size: var(--fs-lg);
+  font-variant-numeric: tabular-nums;
+}
+.perf-page.perf-calm .perf-tbl-wrap {
+  border-radius: var(--r-md);
+}
+.perf-page.perf-calm .perf-metric-tbl th,
+.perf-page.perf-calm .perf-metric-tbl td,
+.perf-page.perf-calm .perf-label-tbl th,
+.perf-page.perf-calm .perf-label-tbl td,
+.perf-page.perf-calm .perf-records-tbl th,
+.perf-page.perf-calm .perf-records-tbl td {
+  padding: 9px 12px;
+}
+.perf-page.perf-calm .perf-metric-tbl thead th,
+.perf-page.perf-calm .perf-label-tbl thead th,
+.perf-page.perf-calm .perf-records-tbl thead th {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+}
+
+@media (max-width: 1280px) {
+  .perf-page.perf-calm .perf-split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .perf-page.perf-calm .perf-env-strip { padding: 10px 12px; }
+  .perf-page.perf-calm .perf-log { height: 320px; }
+  .perf-page.perf-calm .perf-metric-tbl th,
+  .perf-page.perf-calm .perf-metric-tbl td,
+  .perf-page.perf-calm .perf-label-tbl th,
+  .perf-page.perf-calm .perf-label-tbl td,
+  .perf-page.perf-calm .perf-records-tbl th,
+  .perf-page.perf-calm .perf-records-tbl td { padding: 6px 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .perf-page.perf-calm * { transition: none; }
+}

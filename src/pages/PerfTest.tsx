@@ -696,11 +696,11 @@ export function PerfTest() {
 
   return (
     <Page>
-      <div className="perf-page">
+      <div className="perf-page perf-calm">
         <PageHead
           icon={<Icons.chart size={18} />}
           title="压力测试"
-          desc="运行本机 JMeter（非 GUI 模式）：选脚本 → 配置并发 → 启动运行；右侧查看实时日志、统计与历史"
+          desc="选脚本、配并发、启动本机 JMeter；右侧实时看日志、结果与历史"
           tools={
             <>
               <button className="btn btn-secondary" onClick={detect} disabled={detecting || running}>
@@ -889,7 +889,7 @@ export function PerfTest() {
                   <div className={`perf-note perf-save-hint${!saveResult && !saveLog ? ' is-warn' : ''}`} data-el="perf-save-hint">
                     {!saveResult && !saveLog
                       ? '两个保存开关都关了：本次只保留 run.json 摘要与对比结论，结果与日志在结束后清理'
-                      : '关闭后对应制品在运行结束时清理；run.json 与对比结论始终保留。'}
+                      : '关闭后对应制品会在结束时清理；run.json 与对比结论始终保留。'}
                   </div>
                 </Field>
 
@@ -1063,7 +1063,7 @@ export function PerfTest() {
                         }}
                       >
                         {lines.length === 0 ? (
-                          <div className="perf-log-empty">点右上角「开始运行」后，这里会像 cmd 一样逐行显示 JMeter 输出</div>
+                          <div className="perf-log-empty">点右上角「开始运行」，JMeter 的输出会在这里逐行滚动</div>
                         ) : lines.map((l, i) => (
                           <div key={i} className={`perf-line${l.stream === 'err' ? ' is-err' : ''}${l.stream === 'cmd' ? ' is-cmd' : ''}`}>
                             {l.line}
