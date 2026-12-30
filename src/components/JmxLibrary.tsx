@@ -19,6 +19,8 @@ interface Props {
   onPick: (absPath: string, rel: string, meta: JmxLibMeta) => void;
   /** 运行完成后调用，用来刷新「最近运行」 */
   refreshKey?: number;
+  /** 仅供测试直接打开弹窗；生产不传（「新建脚本」按钮已移除） */
+  initialDialog?: 'new-script';
 }
 
 const joinWin = (root: string, rel: string) => {
@@ -26,7 +28,7 @@ const joinWin = (root: string, rel: string) => {
   return rel ? `${base}\\${rel.replace(/\//g, '\\')}` : base;
 };
 
-export function JmxLibrary({ onPick, refreshKey = 0 }: Props) {
+export function JmxLibrary({ onPick, refreshKey = 0, initialDialog }: Props) {
   const [root, setRoot] = useState('');
   const [configured, setConfigured] = useState(false);
   const [listing, setListing] = useState<JmxLibListing | null>(null);
@@ -36,7 +38,11 @@ export function JmxLibrary({ onPick, refreshKey = 0 }: Props) {
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'warn' | 'bad'; text: string } | null>(null);
-  const [dlg, setDlg] = useState<{ kind: 'mkdir' | 'mkdir-in' | 'rename' | 'settings' | 'new-script'; rel?: string; value?: string; meta?: JmxLibMeta; form?: { url: string; method: string; threads: string; loops: string; preset: PerfPresetId; rampUpSec: string; syncTimer: boolean } } | null>(null);
+  const [dlg, setDlg] = useState<{ kind: 'mkdir' | 'mkdir-in' | 'rename' | 'settings' | 'new-script'; rel?: string; value?: string; meta?: JmxLibMeta; form?: { url: string; method: string; threads: string; loops: string; preset: PerfPresetId; rampUpSec: string; syncTimer: boolean } } | null>(
+    initialDialog === 'new-script'
+      ? { kind: 'new-script', value: '', form: { url: '', method: 'GET', threads: '10', loops: '1', preset: 'custom', rampUpSec: '1', syncTimer: false } }
+      : null,
+  );
   const [settingsInfo, setSettingsInfo] = useState<JmxInspectResult | null>(null);
 
   const loadRoot = useCallback(async () => {

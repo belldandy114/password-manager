@@ -29,11 +29,8 @@ beforeEach(() => { cleanup(); });
 describe('A2 · 场景预设的界面行为', () => {
   it('切到「瞬时冲击」→ Ramp-Up=0、集合点勾上、提示写明覆盖项', async () => {
     install();
-    const { container, getByText } = render(<JmxLibrary onPick={() => {}} />);
-
-    // 等脚本库加载完（「新建脚本」入口出现）
-    await waitFor(() => expect(getByText('新建脚本')).toBeTruthy());
-    fireEvent.click(getByText('新建脚本'));
+    // 「新建脚本」按钮已按要求移除，测试入口由 initialDialog 直接打开弹窗
+    const { container } = render(<JmxLibrary onPick={() => {}} initialDialog="new-script" />);
 
     const preset = await waitFor(() => {
       const el = document.querySelector('select[aria-label="场景预设"]') as HTMLSelectElement;
@@ -60,9 +57,7 @@ describe('A2 · 场景预设的界面行为', () => {
 
   it('手改 Ramp-Up 会离开预设（否则界面显示「瞬时冲击」但值是 5 秒）', async () => {
     install();
-    const { container, getByText } = render(<JmxLibrary onPick={() => {}} />);
-    await waitFor(() => expect(getByText('新建脚本')).toBeTruthy());
-    fireEvent.click(getByText('新建脚本'));
+    const { container } = render(<JmxLibrary onPick={() => {}} initialDialog="new-script" />);
 
     const preset = await waitFor(() => {
       const el = document.querySelector('select[aria-label="场景预设"]') as HTMLSelectElement;
