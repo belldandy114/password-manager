@@ -2363,6 +2363,10 @@ export interface ElectronAPI {
   jmeterPickExe: () => Promise<{ success: boolean; data?: { jmeterPath: string }; error?: string; canceled?: boolean }>;
   jmeterPickScript: () => Promise<{ success: boolean; data?: { jmxPath: string; name: string }; error?: string; canceled?: boolean }>;
   jmeterPickJavaHome: () => Promise<{ success: boolean; data?: { javaHome: string; version: string }; error?: string; canceled?: boolean }>;
+  /** 2026-12-30：环境弹窗手填 JMeter / Java 路径并校验保存 */
+  jmeterSetPath: (payload: { kind: 'jmeter' | 'java'; path: string }) => Promise<{ success: boolean; data?: { kind: string; path: string }; error?: string }>;
+  /** 2026-12-30：一键启动 JMeter GUI */
+  jmeterOpenGui: () => Promise<{ success: boolean; data?: { path: string }; error?: string }>;
   /** 预检 .jmx 是否支持 -J 覆盖线程数/循环次数 */
   /**
    * 读脚本能力 + **引用的数据文件是否还在**（A3）。

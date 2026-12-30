@@ -2651,3 +2651,55 @@ div.home-page .home-panel { flex: 0 0 auto; }
 
 /* 运行完成后：结果已在控制台上方，日志窗收矮，一屏就能看完结论与指标 */
 .perf-page.perf-calm .perf-run-finished .perf-log { height: 220px; }
+
+/* ============================================================================
+ * 9) 2026-12-30 压力测试交互收口（用户新需求）
+ *    环境状态圆点（绿=匹配 / 红=未配置）、日志错误抓取展示、脚本库工具栏纯 icon
+ * ========================================================================== */
+.perf-page.perf-calm .perf-env-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bad);
+}
+.perf-page.perf-calm .perf-env-dot.is-ok { background: var(--ok); }
+.perf-page.perf-calm .perf-env-row.is-line .perf-env-value { flex: 1 1 auto; }
+
+.perf-page.perf-calm .perf-log-err-btn {
+  flex: 0 0 auto;
+  color: var(--warn);
+}
+.perf-page.perf-calm .perf-log-err-btn.is-on {
+  border-color: var(--warn);
+}
+.perf-page.perf-calm .perf-log-errors {
+  margin: 0 0 var(--sp-3);
+  padding: 10px 12px;
+  border: 1px solid var(--bad);
+  border-left-width: 3px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--bad) 8%, transparent);
+}
+.perf-page.perf-calm .perf-log-errors-head {
+  margin-bottom: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--bad);
+}
+.perf-page.perf-calm .perf-log-error-line {
+  font-family: var(--font-code);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-normal);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
+.perf-page .jmxlib-bar .jmxlib-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 30px;
+  padding: 0;
+}

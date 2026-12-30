@@ -82,7 +82,7 @@ describe('P2-1 工作台空态收敛', () => {
     }
   });
 
-  it('有 1 条未关闭缺陷：缺陷待办 / 环境不可达 / 接口回归三张面板全部重现', async () => {
+  it('有 1 条未关闭缺陷：缺陷待办 / 环境不可达重现，接口回归已隐藏', async () => {
     useZentaoStore.setState({
       bugs: [{
         id: 42, title: '登录偶发 500', status: 'active', severity: '1',
@@ -94,10 +94,11 @@ describe('P2-1 工作台空态收敛', () => {
     const { container } = render(<Home />);
     await waitFor(() => expect(container.textContent).toContain('缺陷待办'));
 
-    // 三张面板按原样回来（不是合并态）
+    // 2026-12-30：接口回归 / 最近改动已隐藏，只留缺陷待办与环境不可达
     expect(container.textContent).toContain('缺陷待办');
     expect(container.textContent).toContain('环境不可达');
-    expect(container.textContent).toContain('接口回归');
+    expect(container.textContent).not.toContain('接口回归');
+    expect(container.textContent).not.toContain('最近改动');
     // 清单行与徽章也是真的渲染出来了，不只是标题
     expect(container.textContent).toContain('登录偶发 500');
     expect(container.textContent).toContain('1 个未关闭');

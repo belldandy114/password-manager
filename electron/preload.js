@@ -383,6 +383,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   jmeterPickExe: () => ipcRenderer.invoke('jmeter:pick-exe'),
   jmeterPickScript: () => ipcRenderer.invoke('jmeter:pick-script'),
   jmeterPickJavaHome: () => ipcRenderer.invoke('jmeter:pick-java-home'),
+  jmeterSetPath: (payload) => ipcRenderer.invoke('jmeter:set-path', payload),
+  jmeterOpenGui: () => ipcRenderer.invoke('jmeter:open-gui'),
   jmeterInspectScript: (p) => ipcRenderer.invoke('jmeter:inspect-script', p),
   codelabDetect: () => ipcRenderer.invoke('codelab:detect'),
   codelabRun: (payload) => ipcRenderer.invoke('codelab:run', payload),

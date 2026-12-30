@@ -18,6 +18,7 @@ import {
 import type { JmxSceneValues, SceneEditField } from '../utils/perf/jmxScene';
 import { parseRunPhase, capRunningProgress, phaseLabel, INITIAL_PHASE } from '../utils/perf/runPhase';
 import type { RunPhaseState } from '../utils/perf/runPhase';
+import { extractLogErrors } from '../utils/perf/logErrors';
 
 /**
  * JMeter 非 GUI 运行页。
@@ -138,6 +139,14 @@ export function PerfTest() {
 
   // 布局：右栏页签 + 左栏折叠
   const [openEnv, setOpenEnv] = useState(true);
+  /** 2026-12-30：环境路径弹窗（自由填写 JMeter / Java 路径） */
+  const [envDlg, setEnvDlg] = useState<'jmeter' | 'java' | null>(null);
+  const [envPathDraft, setEnvPathDraft] = useState('');
+  const [envPathErr, setEnvPathErr] = useState('');
+  const [envPathBusy, setEnvPathBusy] = useState(false);
+  /** 日志错误摘要展开（2026-12-30） */
+  const [showLogErrors, setShowLogErrors] = useState(false);
+  const logErrors = useMemo(() => extractLogErrors(lines), [lines]);
   const [openLib, setOpenLib] = useState(true);
   const [openRun, setOpenRun] = useState(true);
   /** 右栏页签：默认「运行结果」（见文件头第 2 条约束） */
@@ -372,21 +381,32 @@ export function PerfTest() {
     setParseProgress(null);
   };
 
-  const pickExe = async () => {
-    const r = await window.electronAPI.jmeterPickExe();
-    if (r.canceled) return;
-    if (!r.success || !r.data) { addToast(r.error || '选择失败', 'error'); return; }
-    setJmeterPath(r.data.jmeterPath);
-    addToast('JMeter 路径已保存', 'success');
-    await detect();
+  /** 打开环境路径弹窗：预填当前路径，允许自由填写后用同一套校验写回 */
+  const openEnvDlg = (kind: 'jmeter' | 'java') => {
+    setEnvDlg(kind);
+    setEnvPathErr('');
+    setEnvPathDraft(kind === 'jmeter' ? jmeterPath : (javaInfo.home || ''));
   };
 
-  const pickJavaHome = async () => {
-    const r = await window.electronAPI.jmeterPickJavaHome();
-    if (r.canceled) return;
-    if (!r.success || !r.data) { addToast(r.error || '选择失败', 'error'); return; }
-    addToast('JDK 已保存', 'success');
-    await detect();
+  const saveEnvPath = async () => {
+    if (!envDlg || envPathBusy) return;
+    setEnvPathBusy(true);
+    setEnvPathErr('');
+    try {
+      const r = await window.electronAPI.jmeterSetPath({ kind: envDlg, path: envPathDraft });
+      if (!r.success) { setEnvPathErr(r.error || '路径无效'); return; }
+      setEnvDlg(null);
+      addToast(envDlg === 'jmeter' ? 'JMeter 路径已保存' : 'JDK 路径已保存', 'success');
+      await detect();
+    } finally {
+      setEnvPathBusy(false);
+    }
+  };
+
+  const openJmeterGui = async () => {
+    const r = await window.electronAPI.jmeterOpenGui();
+    if (!r.success) { addToast(r.error || '启动失败', 'error'); return; }
+    addToast('已启动 JMeter GUI', 'success');
   };
 
   /**
@@ -709,6 +729,12 @@ export function PerfTest() {
               </button>
               <button
                 className="btn btn-secondary"
+                onClick={() => void openJmeterGui()}
+                disabled={!jmeterPath || running}
+                title={jmeterPath ? '单独打开 JMeter 图形界面，用于编辑脚本（不影响当前运行）' : '先在「环境」里配置 JMeter 路径'}
+              >启动 JMeter GUI</button>
+              <button
+                className="btn btn-secondary"
                 onClick={() => void startTrial()}
                 disabled={!!trialDisabledReason}
                 title={trialDisabledReason || '强制 1 线程 1 循环，不保存制品、不占序号、不写入运行记录'}
@@ -727,7 +753,8 @@ export function PerfTest() {
           }
         />
 
-        {/* 环境探测结果：整页顶部通栏，不再占用左栏纵向空间 */}
+        {/* 2026-12-30：环境只显示 JMeter / Java 两项，状态圆点绿=匹配红=未配置；
+            旁边按钮弹窗显示路径并可自由填写/选择。保留 data-el 与 r10 断言口径。 */}
         <div className="perf-env-strip">
           <SideFold
             title="环境"
@@ -738,38 +765,22 @@ export function PerfTest() {
             <div className="perf-env">
               <div className="perf-env-row is-line">
                 <span className="perf-env-label">JMeter</span>
+                <span className={`perf-env-dot${jmeterPath ? ' is-ok' : ' is-bad'}`} aria-hidden="true" title={jmeterPath ? '匹配成功' : '未配置'} />
                 <span className={`perf-env-value${jmeterPath ? '' : ' is-empty'}`} title={jmeterRowTitle} data-el="perf-env-jmeter">
                   {jmeterRowText}
                 </span>
-                <button className="btn btn-secondary btn-sm" onClick={pickExe}>选择</button>
+                <button className="btn btn-secondary btn-sm" onClick={() => openEnvDlg('jmeter')} title="查看或修改 JMeter 路径">路径</button>
               </div>
               <div className="perf-env-row is-line">
                 <span className="perf-env-label">Java</span>
+                <span className={`perf-env-dot${javaInfo.ok ? ' is-ok' : ' is-bad'}`} aria-hidden="true" title={javaInfo.ok ? '匹配成功' : '未配置'} />
                 <span className={`perf-env-value${javaInfo.ok ? '' : ' is-warn'}`} title={javaInfo.exe || javaInfo.home} data-el="perf-env-java">
                   {javaInfo.ok
                     ? `${javaInfo.version || 'java'}${detectMeta.javaMajor ? ` · Java ${detectMeta.javaMajor}` : ''} · 来源：${javaInfo.source === 'settings' ? '手动' : '自动'}${javaInfo.home ? ` · ${javaInfo.home}` : ''}`
                     : '未找到可用的 Java（建议 JDK 17）'}
                 </span>
-                <button className="btn btn-secondary btn-sm" onClick={pickJavaHome}>选择</button>
+                <button className="btn btn-secondary btn-sm" onClick={() => openEnvDlg('java')} title="查看或修改 JDK 路径">路径</button>
               </div>
-              {candidates.length > 1 && (
-                <div className="perf-env-row is-line perf-env-extra">
-                  <span className="perf-env-label">其他</span>
-                  <span className="perf-env-value">
-                    {candidates.slice(0, 3).map(c => (
-                      <button key={c} className="perf-cand" title={c} onClick={() => setJmeterPath(c)}>
-                        {c.split(/[\\/]/).slice(-2).join('/')}
-                      </button>
-                    ))}
-                  </span>
-                </div>
-              )}
-              {javaInfo.envHome && javaInfo.envHomeOk === false && (
-                <div className="perf-tip is-warn perf-env-extra">JAVA_HOME 不可用，运行时已改用上方 JDK</div>
-              )}
-              {detectMeta.warning && (
-                <div className="perf-tip is-warn perf-env-extra" data-el="perf-env-warning" title={detectMeta.warning}>{detectMeta.warning}</div>
-              )}
             </div>
           </SideFold>
         </div>
@@ -1040,6 +1051,13 @@ export function PerfTest() {
                           </span>
                         ) : null}
                         <span className="perf-console-hint" title={consoleHintTitle}>{consoleHintText}</span>
+                        {logErrors.length > 0 && (
+                          <button
+                            className={`btn btn-ghost btn-sm perf-log-err-btn${showLogErrors ? ' is-on' : ''}`}
+                            onClick={() => setShowLogErrors(v => !v)}
+                            title="把日志里的错误信息抓出来单独显示"
+                          >日志错误 {logErrors.length}</button>
+                        )}
                         {running ? <Pill tone="info">运行中</Pill> : lines.length > 0 ? (
                           <button
                             className="btn btn-ghost btn-sm"
@@ -1049,6 +1067,16 @@ export function PerfTest() {
                       </span>
                     </div>
                     <div className="pnl-body perf-console-body">
+                      {showLogErrors && logErrors.length > 0 && (
+                        <div className="perf-log-errors" role="status" data-el="perf-log-errors">
+                          <div className="perf-log-errors-head">
+                            日志错误（{logErrors.length} 条）· 已从输出中抓取
+                          </div>
+                          {logErrors.map((e, i) => (
+                            <div key={i} className="perf-log-error-line">{e.line}</div>
+                          ))}
+                        </div>
+                      )}
                       {/* M3-D：解析进度（jmeter:progress phase=parse 时条件渲染；完成/停止即卸载；文本不设 aria-live） */}
                       {parseProgress && (
                         <div
@@ -1109,6 +1137,52 @@ export function PerfTest() {
             </div>
           </section>
         </div>
+
+        {/* 环境路径弹窗：显示当前路径，可自由输入或从本机选择 */}
+        <Modal
+          open={!!envDlg}
+          onClose={() => { if (!envPathBusy) setEnvDlg(null); }}
+          title={envDlg === 'java' ? 'JDK 路径' : 'JMeter 路径'}
+          size="md"
+          footer={
+            <>
+              <button className="btn btn-secondary" disabled={envPathBusy} onClick={() => setEnvDlg(null)}>取消</button>
+              <button className="btn btn-primary" disabled={envPathBusy || !envPathDraft.trim()} onClick={() => void saveEnvPath()}>
+                {envPathBusy ? '校验中…' : '保存'}
+              </button>
+            </>
+          }
+        >
+          <div className="form-group">
+            <label>{envDlg === 'java' ? 'JDK 目录（含 bin\\java.exe）' : 'jmeter.bat 路径'}</label>
+            <div className="jmxlib-dir-row">
+              <input
+                value={envPathDraft}
+                onChange={e => setEnvPathDraft(e.target.value)}
+                placeholder={envDlg === 'java' ? '例如 C:\\Program Files\\Java\\jdk-17' : '例如 D:\\apache-jmeter-5.6.3\\bin\\jmeter.bat'}
+                aria-label="环境路径"
+              />
+              <button
+                className="btn btn-secondary btn-sm"
+                disabled={envPathBusy}
+                onClick={async () => {
+                  const r = envDlg === 'java'
+                    ? await window.electronAPI.jmeterPickJavaHome()
+                    : await window.electronAPI.jmeterPickExe();
+                  if (r.canceled) return;
+                  if (!r.success) { setEnvPathErr(r.error || '选择失败'); return; }
+                  setEnvPathErr('');
+                  const p = envDlg === 'java'
+                    ? (r.data as { javaHome?: string } | undefined)?.javaHome
+                    : (r.data as { jmeterPath?: string } | undefined)?.jmeterPath;
+                  if (p) setEnvPathDraft(p);
+                }}
+              >浏览选择</button>
+            </div>
+            <div className="input-hint">可直接粘贴路径；保存前会用与主进程探测相同的规则校验，绿点表示匹配成功。</div>
+            {envPathErr && <div className="dev-banner is-error" role="alert"><div className="text-sm">{envPathErr}</div></div>}
+          </div>
+        </Modal>
 
         {/* 改参数弹窗：form 编辑 → confirm 列全 from → to → 写回（.bak 轮转备份） */}
         <Modal

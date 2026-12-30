@@ -222,7 +222,7 @@ const JMX = `<?xml version="1.0" encoding="UTF-8"?>
   await sleep(300);
 
   // 模态在视口中央（1.27.0 修：不能再被页面 transform 带到页面底部）
-  await ev(`(() => { const b = [...document.querySelectorAll('.jmxlib-bar button')].find(x => x.textContent.includes('新建文件夹')); if (b) b.click(); return true; })()`);
+  await ev(`(() => { const b = [...document.querySelectorAll('.jmxlib-bar button')].find(x => x.getAttribute('title') === '新建文件夹'); if (b) b.click(); return true; })()`);
   await sleep(500);
   const center = await ev(`(() => {
     const ov = document.querySelector('.modal-overlay');

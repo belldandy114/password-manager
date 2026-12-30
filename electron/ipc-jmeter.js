@@ -316,6 +316,58 @@ function registerJmeterIpc({ loadSettings, saveSettings, getWindow, dataDir }) {
   });
 
   /**
+   * 2026-12-30：手动输入 JMeter / Java 路径（环境弹窗里自由填写）。
+   * 与 pick-exe / pick-java-home 走同一套校验与保存口径，返回 detect 结果供界面刷新状态圆点。
+   */
+  ipcMain.handle('jmeter:set-path', async (_e, payload = {}) => {
+    const kind = payload.kind === 'java' ? 'java' : 'jmeter';
+    const raw = String(payload.path || '').trim();
+    if (!raw) return { success: false, error: '路径不能为空' };
+    const check = kind === 'java' ? validateJavaHome(raw) : validateJmeterPath(raw);
+    if (!check.ok) return { success: false, error: /** @type {any} */ (check).error };
+    const s = loadSettings() || {};
+    if (kind === 'java') {
+      const probe = await detectJava(raw);
+      if (!probe.ok) {
+        const first = Array.isArray(probe.candidates) ? probe.candidates[0] : null;
+        return { success: false, error: `这个目录里的 java 跑不起来：${(first && first.error) || '未知原因'}` };
+      }
+      s.javaHome = raw;
+    } else {
+      s.jmeterPath = raw;
+    }
+    saveSettings(s);
+    return { success: true, data: { kind, path: raw } };
+  });
+
+  /**
+   * 2026-12-30：一键启动 JMeter GUI（不带 -n，单独进程，不接管输出）。
+   * 必须先有可用 jmeterPath；只从已保存的设置读取，不接受渲染层任意路径。
+   */
+  ipcMain.handle('jmeter:open-gui', async () => {
+    const s = loadSettings() || {};
+    const exe = String(s.jmeterPath || '').trim();
+    if (!exe) return { success: false, error: '尚未配置 JMeter 路径，请先在「环境」里选择或填写' };
+    const check = validateJmeterPath(exe);
+    if (!check.ok) return { success: false, error: /** @type {any} */ (check).error };
+    try {
+      const { spawn } = require('child_process');
+      const child = spawn(exe, [], {
+        cwd: path.dirname(exe),
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+      });
+      child.on('error', () => { /* 启动失败由用户直接看桌面反馈，不污染主进程 */ });
+      child.unref();
+      console.log('[perf] 启动 JMeter GUI：' + exe);
+      return { success: true, data: { path: exe } };
+    } catch (e) {
+      return { success: false, error: '启动 JMeter GUI 失败：' + (e && e.message || String(e)) };
+    }
+  });
+
+  /**
    * 预检脚本是否支持 -J 覆盖线程/循环（inspectScript 已迁入 perf-runner，输出字段不变）。
    * 数据文件检查只有一份实现（perf-runner.inspectScript），原先在本文件里的：
    *   checkDatasets(jmxPath, datasetRefsOf(text))

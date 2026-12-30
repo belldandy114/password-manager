@@ -279,7 +279,7 @@ export function Home() {
     push(bugStats.overdue, '已超期', 'bad');
     push(bugStats.verify, '待验证', 'warn');
     push(bugStats.open, scopeLabel, 'info');
-    return out.slice(0, 8);
+    return out.slice(0, 3);
   }, [bugStats, scopeLabel]);
 
   /* ---------- 2. 环境不可达 ---------- */
@@ -509,7 +509,7 @@ export function Home() {
                   />
                 ) : (
                   <div className="home-items">
-                    {downEnvs.slice(0, 6).map(d => (
+                    {downEnvs.slice(0, 3).map(d => (
                       <Row
                         key={d.id}
                         tone="bad"
@@ -519,9 +519,9 @@ export function Home() {
                         meta={d.error || (d.ms != null ? `${d.ms} ms` : '')}
                       />
                     ))}
-                    {downEnvs.length > 6 && (
+                    {downEnvs.length > 3 && (
                       <button className="home-more" onClick={() => go('environments')}>
-                        还有 {downEnvs.length - 6} 个不可达
+                        还有 {downEnvs.length - 3} 个不可达
                       </button>
                     )}
                   </div>
@@ -529,75 +529,8 @@ export function Home() {
                 {probeAt && <div className="home-panel-foot">上次巡检 {formatAt(probeAt)}</div>}
               </Panel>
   
-              {/* ---- 接口回归 ---- */}
-              <Panel
-                icon={<Icons.link size={14} />}
-                title="接口回归"
-                hasItems={failedSets.length > 0}
-                badge={failedSets.length > 0
-                  ? <Pill tone="bad">{failedSets.length} 个失败</Pill>
-                  : <Pill tone="ok">没有失败</Pill>}
-                action={<button className="home-link" onClick={() => go('apiClient')}>去接口调试</button>}
-              >
-                {failedSets.length === 0 ? (
-                  <Empty
-                    text={regSets.length === 0
-                      ? '还没有配置回归集 —— 在「接口调试」里把几条请求存成回归集'
-                      : '已配置的回归集最近一次都通过了'}
-                  />
-                ) : (
-                  <div className="home-items">
-                    {failedSets.slice(0, 5).map(({ set, sum }) => (
-                      <Row
-                        key={set.id}
-                        tone="bad"
-                        onClick={() => go('apiClient')}
-                        main={set.name}
-                        sub={sum ? `${sum.fail} / ${sum.total} 条失败` : '上次运行失败'}
-                        meta={set.lastRunAt ? formatRecent(set.lastRunAt) : ''}
-                      />
-                    ))}
-                  </div>
-                )}
-              </Panel>
   
               </>
-            )}
-
-            {/* ---- 最近改动（1.25.1 补）----
-                左栏三张卡在「今天没事」时只有三行字，左下会留一大块空白。
-                这里补一条真正有用的清单：最近改过的密码条目 ——
-                早上开工前扫一眼「昨天动过哪些系统」，比看空白强。
-                1.30.1：整板都空时这张面板也只剩一行「还没有条目」，收进上面的合并空态
-                （入口留在合并空态的「网址管理」），避免首屏出现第二块空态。 */}
-            {!boardAllEmpty && (
-              <Panel
-                icon={<Icons.clock size={14} />}
-                title="最近改动"
-                hasItems={recentEntries.length > 0}
-                action={recentEntries.length > 0
-                  ? <button className="home-link" onClick={() => go('passwordManager')}>去网址管理</button>
-                  : undefined}
-              >
-                {recentEntries.length === 0 ? (
-                  <Empty
-                    text="密码库里还没有条目"
-                    action={<button className="btn btn-ghost btn-sm" onClick={() => go('passwordManager')}>新增一条</button>}
-                  />
-                ) : (
-                  <div className="home-items">
-                    {recentEntries.map(e => (
-                      <Row
-                        key={e.id}
-                        onClick={() => go('passwordManager')}
-                        main={e.name || '（未命名）'}
-                        sub={[ENV_LABEL[e.envType] || e.envType, e.url ? e.url.replace(/^https?:\/\//, '') : ''].filter(Boolean).join(' · ')}
-                        meta={formatRecent(e.updatedAt)}
-                      />
-                    ))}
-                  </div>
-                )}
-              </Panel>
             )}
           </div>
 
